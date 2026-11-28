@@ -210,6 +210,14 @@ public sealed class HarvestPlan
     public HarvestPlanTotals Totals { get; set; } = new();
     public List<HarvestStop> Stops { get; set; } = new();
 
+    /// <summary>
+    /// The goals a sample stop is measured against, written for the harvester: it leaves a monster once the Collector's
+    /// own gamedata.json shows each item with <see cref="SampleDropGoal"/> credited drops or <see cref="SampleKillGoal"/>
+    /// eligible kills (it counts nothing itself).
+    /// </summary>
+    public long KillGoal => SampleKillGoal;
+    public long DropGoal => SampleDropGoal;
+
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
@@ -381,6 +389,7 @@ public sealed class HarvestPlan
                 continue;
             }
             var items = new List<string>();
+            var dropsNeeded = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var scripts = new SortedSet<string>(StringComparer.Ordinal);
             long kills = 0, measuredKills = long.MaxValue;
             foreach (var (itemName, itemScripts) in farm.Items.OrderBy(i => i.Key, StringComparer.OrdinalIgnoreCase))
@@ -403,6 +412,7 @@ public sealed class HarvestPlan
                     continue;
                 }
                 items.Add(itemName);
+                dropsNeeded[itemName] = (int)(revisitAll ? SampleDropGoal : Math.Max(1, SampleDropGoal - drop.CreditedDropEvents));
                 scripts.UnionWith(itemScripts);
                 kills = Math.Max(kills, revisitAll ? SampleKillGoal : SampleKillGoal - eligible);
                 measuredKills = Math.Min(measuredKills, eligible);
@@ -419,6 +429,7 @@ public sealed class HarvestPlan
                 MonsterId = spawn.MonsterID,
                 Level = spawn.Level,
                 Items = items,
+                ItemDrops = dropsNeeded,
                 Kills = (int)kills,
                 Scripts = scripts.Count,
                 Priority = scripts.Count,
@@ -466,6 +477,12 @@ public sealed class HarvestStop
 
     /// <summary>Sample stops: items whose rate is measured (only names the official drop list has, when it is known).</summary>
     public List<string> Items { get; set; } = new();
+
+    /// <summary>
+    /// Sample stops: credited drops each item still needs to reach <see cref="HarvestPlan.SampleDropGoal"/>; the harvester
+    /// leaves once the Collector's data shows that many more for every item, so common drops need few kills.
+    /// </summary>
+    public Dictionary<string, int> ItemDrops { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Sample stops: kills still needed to reach <see cref="HarvestPlan.SampleKillGoal"/> eligible kills.</summary>
     public int Kills { get; set; }

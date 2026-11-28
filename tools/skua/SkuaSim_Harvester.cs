@@ -1,6 +1,6 @@
 /*
 name: SkuaSim Harvester
-description: Visits the maps, shops and quests listed in a SkuaSim harvest plan so the SkuaSim Collector plugin records them (cells, monsters, official drop lists, shops, quests). Run it on every army client at the same time: they share one progress file and split the work. It only fights to open rooms that must be cleared in order (option) and in drop-sampling mode; it never accepts or completes quests and never buys anything. Your character name is never written.
+description: Visits the maps, shops and quests listed in a SkuaSim harvest plan so the SkuaSim Collector plugin records them (cells, monsters, official drop lists, shops, quests). Run it on every army client at the same time: they share one progress file and split the work. Always private rooms. It only fights to open rooms that must be cleared in order (option) and in drop-sampling mode; it never accepts or completes quests and never buys anything. Your character name is never written.
 tags: skuasim, collector, data, harvest, army, tool
 */
 //cs_include Scripts/CoreBots.cs
@@ -18,7 +18,7 @@ using Skua.Core.Options;
 /// </summary>
 public class SkuaSimHarvester
 {
-    public const string Version = "1";
+    public const string Version = "2";
 
     // Fights use CoreBots exactly like the other scripts: the account's CBO Solo class, its AdvancedSkills.json set and mode.
     private CoreBots Core => CoreBots.Instance;
@@ -33,8 +33,6 @@ public class SkuaSimHarvester
         new Option<string>("PlanFile", "Plan file",
             "harvest_plan.json made by 'skuasim harvest-plan' (empty = %LOCALAPPDATA%\\SkuaSim Harvest\\harvest_plan.json, a folder cloud sync never touches).", ""),
         new Option<int>("MaxStops", "Stops per client", "How many stops this client does before it stops (0 = until the plan is done).", 0),
-        new Option<bool>("PrivateRooms", "Private rooms",
-            "Join private rooms (map-<number>). Off = public rooms, which also records how full rooms get; a full or failed public join retries in a private room.", false),
         new Option<int>("CellDwellMs", "Time per cell (ms)", "How long to stay in each cell so the monsters load.", 1000),
         new Option<int>("RequestGapMs", "Time between requests (ms)",
             "Pause after each drop-list, shop or quest request, to stay well below AQW's packet spam limit.", 1000),
@@ -43,8 +41,12 @@ public class SkuaSimHarvester
             "When a map refuses a jump ahead (doomvault: \"No skipping ahead\"), kill the monsters of the current room and try again, with the equipped class. Gives up when they are too strong.", true),
         new Option<bool>("SampleDrops", "Sample drop rates (layer B)",
             "Instead of visiting, farm the plan's sample stops: each client kills one monster alone in a private room so the Collector measures its drop rates. Uses the equipped class.", false),
-        new Option<int>("KillsPerStop", "Kills per sample stop",
-            "Kills per claimed sample stop; the next plan asks for more where the rate is still not measured.", 100),
+        new Option<string>("CollectorData", "Collector data file",
+            "The SkuaSim Collector's gamedata.json (empty = <Skua folder>\\SkuaSim\\gamedata.json, where the plugin saves). " +
+            "Sampling counts nothing itself: it stays on a monster until this file shows every item measured.", ""),
+        new Option<int>("CheckMinutes", "Check the Collector every (min)",
+            "How often sampling reads the Collector's data to see if the monster is done. Two checks in a row with no new " +
+            "kill of the monster in the data end the stop (too strong, or the Collector is off or paused).", 2),
         new Option<bool>("PickUpDrops", "Pick up drops while sampling",
             "Off = reject drops (the Collector still counts them), so items never reach their max stack.", false),
     };
@@ -59,6 +61,8 @@ public class SkuaSimHarvester
     private string _client = "";
     private readonly Random _rooms = new();
     private Mutex? _lock;
+    private string _collectorData = "";
+    private long _killGoal = 300, _dropGoal = 10;
 
     public void ScriptMain(IScriptInterface bot)
     {
@@ -85,6 +89,20 @@ public class SkuaSimHarvester
         var plan = JObject.Parse(File.ReadAllText(planPath));
         var stops = (plan["stops"] as JArray ?? new JArray()).OfType<JObject>()
             .Where(s => ((string?)s["kind"] ?? "visit") == kind).ToList();
+        _killGoal = (long?)plan["killGoal"] ?? 300;
+        _dropGoal = (long?)plan["dropGoal"] ?? 10;
+        if (sampling)
+        {
+            _collectorData = (Bot.Config.Get<string>("CollectorData") ?? "").Trim();
+            if (_collectorData.Length == 0)
+                _collectorData = Path.Combine(Skua.Core.Models.ClientFileSources.SkuaDIR, "SkuaSim", "gamedata.json");
+            if (!File.Exists(_collectorData))
+            {
+                Log($"No Collector data at {_collectorData}: sampling needs the SkuaSim Collector plugin on (it decides when a monster is done). " +
+                    "Set 'Collector data file' if it saves elsewhere.");
+                return;
+            }
+        }
         _progressPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(planPath))!, ProgressFileName);
         _lock = new Mutex(false, @"Local\SkuaSimHarvester");
 
@@ -188,37 +206,76 @@ public class SkuaSimHarvester
 
     /// <summary>
     /// Layer B: kills the stop's monster alone, in a private room, so every kill is this client's own (drops are shared
-    /// per kill, so clients in one room would record one kill N times). Gives up when the monster is too strong.
+    /// per kill, so clients in one room would record one kill N times). The harvester counts nothing: the Collector is
+    /// the only judge. Every <c>CheckMinutes</c> it reads the Collector's gamedata.json and leaves once each item is
+    /// measured there (<c>dropGoal</c> credited drops or <c>killGoal</c> eligible kills, or the drops/kills the plan said
+    /// were still missing, counted from what the file had when the stop began). Two checks in a row with no new credited
+    /// kill of the monster end the stop (too strong, or the Collector is off). (Counting Bot.Kill.Monster returns did not
+    /// work: it also returns when the target is merely lost, so "100/100" stops gave the Collector 15–30 kills.)
     /// </summary>
     private (string Status, string Note) Sample(JObject stop)
     {
         var map = (string)stop["map"]!;
         var cell = (string?)stop["cell"] ?? "Enter";
         var monster = (string)stop["monster"]!;
+        var monsterId = (int?)stop["monsterId"] ?? 0;
         var items = (stop["items"] as JArray ?? new JArray()).Select(t => (string)t!).ToList();
-        var target = Math.Min(Math.Max(1, (int?)stop["kills"] ?? 100), Math.Max(1, Bot.Config!.Get<int>("KillsPerStop")));
+        var killsNeeded = Math.Max(1, (long?)stop["kills"] ?? _killGoal);
 
         var maxed = items.Where(name => Bot.Inventory.Items.Any(i =>
             string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase) && i.MaxStack > 0 && i.Quantity >= i.MaxStack)).ToList();
         if (maxed.Count == items.Count)
             return ("skipped", $"every sampled item is at max stack in the inventory ({string.Join(", ", maxed)}); sample it on another account");
+        // An item at max stack cannot drop here, so only the others decide when the stop is done.
+        var sampled = items.Except(maxed, StringComparer.OrdinalIgnoreCase).ToList();
+        var dropsNeeded = sampled.ToDictionary(n => n, n => Math.Max(1, (long?)stop["itemDrops"]?[n] ?? _dropGoal), StringComparer.OrdinalIgnoreCase);
 
-        if (!JoinMap(map, forcePrivate: true))
+        var start = ReadCollector(monsterId);
+        if (start == null)
+            return ("failed", $"could not read the Collector data at {_collectorData}");
+        if (Done(start, start, sampled, dropsNeeded, killsNeeded))
+            return ("done", $"already measured in the Collector's data: {Describe(start, start, sampled, maxed)}");
+
+        if (!JoinMap(map))
             return ("failed", $"could not join {map}");
         Bot.Map.Jump(cell, "Left");
         Bot.Wait.ForCellChange(cell);
         if (!string.Equals(Bot.Player.Cell, cell, StringComparison.OrdinalIgnoreCase))
             return ("failed", $"could not reach {map}/{cell} (the map may need its rooms cleared in order)");
 
+        var interval = TimeSpan.FromMinutes(Math.Max(1, Bot.Config!.Get<int>("CheckMinutes")));
+        var nextCheck = DateTime.UtcNow + interval;
+        var last = start;
+        var latest = start;
+        var checksWithoutKills = 0;
         var rejectBefore = Bot.Options.RejectAllDrops;
         Bot.Options.RejectAllDrops = !Bot.Config.Get<bool>("PickUpDrops");
         StartClassSkills();
-        int kills = 0, deaths = 0, noSpawn = 0;
+        int deaths = 0, noSpawn = 0;
         string? gaveUp = null;
+        var measured = false;
         try
         {
-            while (kills < target && !Bot.ShouldExit)
+            while (!Bot.ShouldExit)
             {
+                if (DateTime.UtcNow >= nextCheck)
+                {
+                    nextCheck = DateTime.UtcNow + interval;
+                    var now = ReadCollector(monsterId);
+                    if (now != null)
+                    {
+                        latest = now;
+                        if (Done(start, now, sampled, dropsNeeded, killsNeeded)) { measured = true; break; }
+                        checksWithoutKills = now.Kills > last.Kills ? 0 : checksWithoutKills + 1;
+                        last = now;
+                        if (checksWithoutKills >= 2)
+                        {
+                            gaveUp = $"no new kill of {monster} reached the Collector's data in {checksWithoutKills * interval.TotalMinutes:0} min " +
+                                     $"(too strong at level {Bot.Player.Level}, or the Collector is off or paused)";
+                            break;
+                        }
+                    }
+                }
                 if (!Bot.Player.Alive)
                 {
                     if (++deaths >= 5) { gaveUp = $"too strong: died {deaths} times (level {Bot.Player.Level})"; break; }
@@ -237,15 +294,9 @@ public class SkuaSimHarvester
                     if (++noSpawn >= 3) { gaveUp = "the monster did not spawn in its cell"; break; }
                     continue;
                 }
+                noSpawn = 0;
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(120));
                 Bot.Kill.Monster(monster, limit.Token);
-                if (limit.IsCancellationRequested && Bot.Player.Alive)
-                {
-                    gaveUp = $"too strong: one kill took over 2 minutes (level {Bot.Player.Level})";
-                    break;
-                }
-                if (Bot.Player.Alive)
-                    kills++;
             }
         }
         finally
@@ -254,8 +305,8 @@ public class SkuaSimHarvester
             Bot.Options.RejectAllDrops = rejectBefore;
         }
 
-        var note = $"{kills}/{target} kill(s) of {monster} in {map}/{cell}, {deaths} death(s); items: {string.Join(", ", items)}" +
-                   (maxed.Count > 0 ? $" (at max stack, not sampled here: {string.Join(", ", maxed)})" : "");
+        var note = $"{monster} in {map}/{cell}, {deaths} death(s); Collector: {Describe(start, latest, sampled, maxed)}" +
+                   (measured ? "; every item measured" : "");
         if (gaveUp != null)
             return ("failed", gaveUp + "; " + note);
         if (Bot.ShouldExit)
@@ -263,16 +314,99 @@ public class SkuaSimHarvester
         return ("done", note);
     }
 
-    private bool JoinMap(string map, bool forcePrivate = false)
+    /// <summary>What the Collector's gamedata.json holds for one monster: credited kills and, per item, credited drops and eligible kills.</summary>
+    private sealed class CollectorMonster
     {
-        if (string.Equals(Bot.Map.Name, map, StringComparison.OrdinalIgnoreCase) && Bot.Map.Loaded &&
-            (!forcePrivate || Bot.Map.PlayerCount <= 1))
+        public long Kills;
+        public Dictionary<string, (long Drops, long Eligible)> Items = new(StringComparer.OrdinalIgnoreCase);
+
+        public (long Drops, long Eligible) Item(string name) => Items.TryGetValue(name, out var v) ? v : (0, Kills);
+    }
+
+    /// <summary>
+    /// An item is measured when the Collector has <c>dropGoal</c> credited drops or <c>killGoal</c> eligible kills for it,
+    /// or, since the stop began, the drops the plan said it still needed or the kills the stop asked for (the plan also
+    /// counts data shared by other testers, which this file may not have).
+    /// </summary>
+    private bool Done(CollectorMonster start, CollectorMonster now, List<string> items, Dictionary<string, long> dropsNeeded, long killsNeeded) =>
+        items.All(name =>
+        {
+            var (drops, eligible) = now.Item(name);
+            var (drops0, eligible0) = start.Item(name);
+            return drops >= _dropGoal || eligible >= _killGoal || drops - drops0 >= dropsNeeded[name] || eligible - eligible0 >= killsNeeded;
+        });
+
+    private static string Describe(CollectorMonster start, CollectorMonster now, List<string> items, List<string> maxed) =>
+        $"{now.Kills - start.Kills} new credited kill(s) ({now.Kills} in all); " +
+        string.Join(", ", items.Select(n => $"{n} {now.Item(n).Drops} drop(s) in {now.Item(n).Eligible} kill(s)")) +
+        (maxed.Count > 0 ? $"; at max stack, not sampled here: {string.Join(", ", maxed)}" : "");
+
+    /// <summary>
+    /// Reads one monster ("id:&lt;ID&gt;") from the Collector's gamedata.json, streaming past everything else (the file is
+    /// tens of MB). The Collector replaces the file while saving, so a busy file is retried. Null when it cannot be read.
+    /// </summary>
+    private CollectorMonster? ReadCollector(int monsterId)
+    {
+        var key = "id:" + monsterId;
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(_collectorData, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new JsonTextReader(new StreamReader(stream));
+                var result = new CollectorMonster();
+                while (reader.Read())
+                {
+                    if (reader.TokenType != JsonToken.PropertyName || reader.Depth != 1)
+                        continue;
+                    var section = (string?)reader.Value;
+                    reader.Read();
+                    if (section != "Monsters")
+                    {
+                        reader.Skip();
+                        continue;
+                    }
+                    while (reader.Read() && reader.TokenType == JsonToken.PropertyName)
+                    {
+                        var name = (string?)reader.Value;
+                        reader.Read();
+                        if (name != key)
+                        {
+                            reader.Skip();
+                            continue;
+                        }
+                        var mon = JObject.Load(reader);
+                        result.Kills = (long?)mon["CreditedKills"] ?? 0;
+                        foreach (var drop in (mon["Drops"] as JObject ?? new JObject()).Properties().Select(p => p.Value).OfType<JObject>())
+                        {
+                            var item = (string?)drop["ItemName"];
+                            if (!string.IsNullOrEmpty(item))
+                                result.Items[item] = ((long?)drop["CreditedDropEvents"] ?? 0, (long?)drop["CreditedEligibleKills"] ?? 0);
+                        }
+                        break;
+                    }
+                    return result; // the monster is not in the data yet: nothing measured
+                }
+                return result;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                Bot.Sleep(1000);
+            }
+        }
+        return null;
+    }
+
+
+    /// <summary>Always a private room (map-<number>): public rooms put the army in front of other players.</summary>
+    private bool JoinMap(string map)
+    {
+        if (string.Equals(Bot.Map.Name, map, StringComparison.OrdinalIgnoreCase) && Bot.Map.Loaded && Bot.Map.PlayerCount <= 1)
             return true;
-        var privateFirst = forcePrivate || Bot.Config!.Get<bool>("PrivateRooms");
         for (var attempt = 0; attempt < 2 && !Bot.ShouldExit; attempt++)
         {
             LeaveCombat();
-            var room = privateFirst || attempt > 0 ? $"{map}-{_rooms.Next(10_000, 99_999)}" : map;
+            var room = $"{map}-{_rooms.Next(10_000, 99_999)}";
             Bot.Map.Join(room, "Enter", "Spawn");
             Bot.Wait.ForMapLoad(map, 20);
             if (string.Equals(Bot.Map.Name, map, StringComparison.OrdinalIgnoreCase) && Bot.Map.Loaded)
@@ -446,10 +580,20 @@ public class SkuaSimHarvester
 
     // ---- shared progress file (one per plan folder, every client on this PC uses it under one mutex) ----
 
-    /// <summary>The first stop nobody is working on (or whose claim went stale: a client stopped without releasing it).</summary>
-    private JObject? Claim(List<JObject> stops) => Update(progress =>
+    /// <summary>
+    /// The first stop nobody is working on (or whose claim went stale: a client stopped without releasing it), stops on
+    /// the map this client is already in first (no new join).
+    /// </summary>
+    private JObject? Claim(List<JObject> stops)
     {
-        var now = DateTime.UtcNow;
+        var here = Bot.Map.Name ?? "";
+        var ordered = stops.Where(s => string.Equals((string?)s["map"], here, StringComparison.OrdinalIgnoreCase))
+            .Concat(stops.Where(s => !string.Equals((string?)s["map"], here, StringComparison.OrdinalIgnoreCase))).ToList();
+        return Claim(ordered, DateTime.UtcNow);
+    }
+
+    private JObject? Claim(List<JObject> stops, DateTime now) => Update(progress =>
+    {
         foreach (var stop in stops)
         {
             var key = (string?)stop["key"];

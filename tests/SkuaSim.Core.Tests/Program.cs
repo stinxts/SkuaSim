@@ -1221,6 +1221,8 @@ internal static class CoreTests
               "1": { "MapID": 1, "MonsterID": 990101, "Name": "Harvest Slime", "Cell": "r1", "Level": 1, "MaxHP": 100 },
               "2": { "MapID": 2, "MonsterID": 990101, "Name": "Harvest Slime", "Cell": "r1", "Level": 1, "MaxHP": 100 },
               "3": { "MapID": 3, "MonsterID": 990102, "Name": "Harvest Bat", "Cell": "r2", "Level": 1, "MaxHP": 100 } } } },
+          "Monsters": { "id:990101": { "Key": "id:990101", "ID": 990101, "Name": "Harvest Slime", "Level": 1, "MaxHP": 100, "KillCount": 10,
+            "Drops": { "990401": { "ItemID": 990401, "ItemName": "Slime Gel", "DropEvents": 10, "TrackedDropEvents": 10, "EligibleKills": 10, "RateBasis": "all_kills" } } } },
           "Shops": {
             "990201": { "ID": 990201, "Name": "Harvest Shop", "Items": [ { "ShopItemID": 1, "ID": 990301, "Name": "Harvest Token", "Cost": 10 } ] },
             "990202": { "ID": 990202, "Name": "Loose Shop", "Items": [ { "ShopItemID": 2, "ID": 990302, "Name": "Loose Token", "Cost": 10 } ] }
@@ -1298,35 +1300,72 @@ internal static class CoreTests
         Directory.CreateDirectory(Path.GetDirectoryName(samplePlanPath)!);
         File.WriteAllText(samplePlanPath, samplePlan.ToJson());
 
-        var sampled = runner.Run(new SimulationRunOptions
+        // The harvester counts nothing: it reads the Collector's gamedata.json ("CollectorData") and leaves a monster
+        // only when that file shows each item measured. In a run no Collector writes, so two checks without a new kill
+        // end the stop; data that is already measured ends it before the join.
+        string CollectorFile(string name, long creditedKills, long gelDrops)
+        {
+            var path = Path.Combine(dir, name + "_collector.json");
+            File.WriteAllText(path, $$"""
+            { "SchemaVersion": 4, "Maps": { "zzharvesta": { "Name": "zzharvesta" } },
+              "Monsters": {
+                "id:990102": { "Key": "id:990102", "CreditedKills": 999 },
+                "id:990101": { "Key": "id:990101", "ID": 990101, "Name": "Harvest Slime", "CreditedKills": {{creditedKills}},
+                  "Drops": { "990401": { "ItemID": 990401, "ItemName": "Slime Gel", "CreditedDropEvents": {{gelDrops}}, "CreditedEligibleKills": {{creditedKills}} } } } },
+              "Items": {} }
+            """);
+            return path;
+        }
+        SimulationReport RunSampling(string name, string collectorFile) => runner.Run(new SimulationRunOptions
         {
             ScriptPath = harvester,
             GameDataPath = gameDataPath,
             Scenario = new Scenario
             {
-                Name = "Harvester sampling",
+                Name = name,
                 Player = new PlayerSetup { Username = "SecretHarvester", Level = 100, MaxHealth = 10_000, DamagePerSecond = 8_000 },
                 Options = new(StringComparer.OrdinalIgnoreCase)
                 {
                     ["SkipOption"] = System.Text.Json.JsonSerializer.SerializeToElement(true),
                     ["PlanFile"] = System.Text.Json.JsonSerializer.SerializeToElement(samplePlanPath),
                     ["SampleDrops"] = System.Text.Json.JsonSerializer.SerializeToElement(true),
-                    ["KillsPerStop"] = System.Text.Json.JsonSerializer.SerializeToElement(5)
+                    ["CollectorData"] = System.Text.Json.JsonSerializer.SerializeToElement(collectorFile),
+                    ["CheckMinutes"] = System.Text.Json.JsonSerializer.SerializeToElement(1)
                 },
                 Limits = new LimitsSetup { MaxVirtualMinutes = 30 }
             }
         });
+        var sampleProgressPath = Path.Combine(Path.GetDirectoryName(samplePlanPath)!, "harvest_progress.json");
+        Assert(samples[0].ItemDrops.GetValueOrDefault("Slime Gel") == 8, $"Slime Gel has 2 of its 10 credited drops: 8 still needed, got {samples[0].ItemDrops.GetValueOrDefault("Slime Gel")}");
+        Assert(samplePlan.ToJson().Contains("\"killGoal\": 300") && samplePlan.ToJson().Contains("\"dropGoal\": 10"), "The plan must carry the goals the harvester checks");
+
+        var sampled = RunSampling("Harvester sampling, no Collector writing", CollectorFile("static", 40, 2));
         Assert(sampled.Outcome == SimulationOutcome.Completed, $"Sampling must complete ({sampled.Outcome}: {sampled.StopReason} {sampled.ExceptionText})");
         Assert(sampled.UnimplementedCalls.Count == 0, $"Sampling must only use simulated API members, touched: {string.Join(", ", sampled.UnimplementedCalls.Keys)}");
-        var sampleProgressText = File.ReadAllText(Path.Combine(Path.GetDirectoryName(samplePlanPath)!, "harvest_progress.json"));
-        var sampleProgress = System.Text.Json.JsonDocument.Parse(sampleProgressText).RootElement;
-        var sampleEntry = sampleProgress.GetProperty("sample:zzharvesta:990101:40");
-        Assert(sampleEntry.GetProperty("status").GetString() == "done" && sampleEntry.GetProperty("note").GetString()!.Contains("5/5 kill(s) of Harvest Slime"),
-            $"The sample stop must kill 5 Harvest Slimes (KillsPerStop): {sampleProgressText}");
+        var sampleProgressText = File.ReadAllText(sampleProgressPath);
+        var sampleEntry = System.Text.Json.JsonDocument.Parse(sampleProgressText).RootElement.GetProperty("sample:zzharvesta:990101:40");
+        var sampleNote = sampleEntry.GetProperty("note").GetString()!;
+        Assert(sampleEntry.GetProperty("status").GetString() == "failed" && sampleNote.Contains("no new kill of Harvest Slime reached the Collector's data in 2 min") &&
+               sampleNote.Contains("0 new credited kill(s) (40 in all)") && sampleNote.Contains("Slime Gel 2 drop(s) in 40 kill(s)"),
+            $"With no Collector saving, the stop must end after two checks and report the Collector's numbers: {sampleProgressText}");
+        Assert(sampled.Kills > 5, $"The harvester must keep killing until the checks (it counts nothing itself), got {sampled.Kills} kill(s)");
         Assert(!sampleProgressText.Contains("\"map:", StringComparison.Ordinal), "Sampling must leave the visit stops alone");
-        Assert(sampled.Kills == 5, $"Exactly 5 kills expected, got {sampled.Kills}");
         Assert(sampled.ScriptLogs.Any(l => l.Text.Contains("Skills: ") && l.Text.Contains("CoreBots Solo class")),
             "Sampling must fight with the CBO Solo class through CoreBots.EquipClass (AdvancedSkills.json), never a made-up rotation");
+
+        File.Delete(sampleProgressPath);
+        var measuredRun = RunSampling("Harvester sampling, already measured", CollectorFile("measured", 60, 10));
+        var measuredNote = System.Text.Json.JsonDocument.Parse(File.ReadAllText(sampleProgressPath)).RootElement
+            .GetProperty("sample:zzharvesta:990101:40");
+        Assert(measuredRun.Outcome == SimulationOutcome.Completed && measuredRun.Kills == 0 &&
+               measuredNote.GetProperty("status").GetString() == "done" &&
+               measuredNote.GetProperty("note").GetString()!.Contains("already measured in the Collector's data"),
+            $"A monster the Collector already measured must be left without a join or a kill ({measuredRun.Kills} kills): {measuredNote}");
+
+        File.Delete(sampleProgressPath);
+        var noData = RunSampling("Harvester sampling, no Collector", Path.Combine(dir, "missing_collector.json"));
+        Assert(noData.Kills == 0 && noData.ScriptLogs.Any(l => l.Text.Contains("No Collector data at")) && !File.Exists(sampleProgressPath),
+            "Without the Collector's data, sampling must not start");
 
         // --all revisits what is captured; blocked joins are classified by the stored server message; reset / retry.
         visited.Shops[990201] = new SkuaSim.Collector.Models.CapturedShop { ID = 990201, Name = "Harvest Shop" };
