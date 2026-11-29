@@ -262,6 +262,9 @@ public sealed partial class PacketCollectorEngine
         _currentClassCp = -1;
         _classRankHint = 0;
         _lastSelfHp = -1;
+        _sta.Clear();
+        _tempSta = null;
+        _wDps = null;
         // Drops after a login never belong to the previous character's kills.
         FinalizeDueCreditedKillsLocked(DateTime.UtcNow, all: true);
         _lastCreditedKill = null;
@@ -409,10 +412,23 @@ public sealed partial class PacketCollectorEngine
         }
     }
 
+    // Merged character stats from "stu" (RAM only). The server sends only the keys that changed (census: 289 key sets,
+    // most of one or two keys such as "$cai" when an aura changes), so a snapshot reads this merged state, never one
+    // packet alone: a partial packet once recorded every stat it did not carry as 0.
+    private readonly Dictionary<string, double> _sta = new(StringComparer.Ordinal);
+    private Dictionary<string, Dictionary<string, int>>? _tempSta;
+    private int? _wDps;
+
+    /// <summary>The totals a snapshot needs: the six primary stats, attack power and spell power.</summary>
+    private static readonly string[] CoreStatKeys = { "$STR", "$INT", "$END", "$DEX", "$WIS", "$LCK", "$ap", "$sp" };
+
+    /// <summary>Totals kept in their own snapshot fields; every other "$" key goes to <see cref="CapturedLevelStatSnapshot.Modifiers"/>.</summary>
+    private static readonly HashSet<string> NamedStatKeys = new(StringComparer.Ordinal)
+        { "$STR", "$INT", "$END", "$DEX", "$WIS", "$LCK", "$ap", "$sp", "$tha", "$tcr", "$scm", "$tdo", "$thi" };
+
     internal void HandleStatUpdatePacket(JObject dataObj)
     {
-        var sta = dataObj["sta"] as JObject ?? dataObj;
-        if (sta["$STR"] == null && sta["$INT"] == null && sta["$ap"] == null && sta["$sp"] == null)
+        if (dataObj["sta"] is not JObject sta)
             return;
 
         lock (_sync)
@@ -421,30 +437,77 @@ public sealed partial class PacketCollectorEngine
             if (uid > 0 && _selfPlayerEntityId > 0 && uid != _selfPlayerEntityId)
                 return;
 
+            var carriesCore = false;
+            foreach (var p in sta.Properties())
+            {
+                if (p.Name.Length < 2 || (p.Name[0] != '$' && p.Name[0] != '_') ||
+                    p.Value.Type is not (JTokenType.Integer or JTokenType.Float))
+                    continue;
+                _sta[p.Name] = p.Value.Value<double>();
+                if (Array.IndexOf(CoreStatKeys, p.Name) >= 0)
+                    carriesCore = true;
+            }
+            if (dataObj["tempSta"] is JObject temp)
+                _tempSta = temp.Properties().Where(s => s.Value is JObject).ToDictionary(
+                    s => s.Name,
+                    s => ((JObject)s.Value).Properties().Where(v => v.Value.Type is JTokenType.Integer or JTokenType.Float)
+                        .ToDictionary(v => v.Name, v => (int)Math.Round(v.Value.Value<double>()), StringComparer.Ordinal),
+                    StringComparer.Ordinal);
+            if (dataObj["wDPS"] is { Type: JTokenType.Integer or JTokenType.Float } wdps)
+                _wDps = (int)Math.Round(wdps.Value<double>());
+
+            // A snapshot when the primary stats / AP / SP changed (gear, level, class) and every one of them is known.
+            if (!carriesCore || CoreStatKeys.Any(k => !_sta.ContainsKey(k)))
+                return;
             if (IsClassSyncPending() || string.IsNullOrWhiteSpace(_currentClassName) || _currentLevel <= 0)
                 return;
 
+            int Stat(string key) => (int)Math.Round(_sta.GetValueOrDefault(key));
+            double Total(string key, double fallback) => _sta.TryGetValue(key, out var v) ? v : fallback;
             var cls = GetOrCreateClassDelta(_currentClassName);
             RecordStatSnapshotDelta(
                 cls,
                 _currentLevel,
                 _currentMaxHealth,
-                str: ParseInt(sta["$STR"]),
-                intl: ParseInt(sta["$INT"]),
-                end: ParseInt(sta["$END"]),
-                dex: ParseInt(sta["$DEX"]),
-                wis: ParseInt(sta["$WIS"]),
-                lck: ParseInt(sta["$LCK"]),
-                ap: ParseInt(sta["$ap"]),
-                sp: ParseInt(sta["$sp"]),
-                haste: ParseDoubleSafe(sta["$tha"], 0),
-                critChance: ParseDoubleSafe(sta["$tcr"], 0),
-                critMult: ParseDoubleSafe(sta["$scm"], 1.5),
-                evasionChance: ParseDoubleSafe(sta["$tdo"], 0));
+                str: Stat("$STR"),
+                intl: Stat("$INT"),
+                end: Stat("$END"),
+                dex: Stat("$DEX"),
+                wis: Stat("$WIS"),
+                lck: Stat("$LCK"),
+                ap: Stat("$ap"),
+                sp: Stat("$sp"),
+                haste: Total("$tha", 0),
+                critChance: Total("$tcr", 0),
+                critMult: Total("$scm", 1.5),
+                evasionChance: Total("$tdo", 0),
+                extras: CurrentStatExtras());
 
             SchemaSampler.TryCapture("stu_sample", "stu", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
         }
     }
+
+    /// <summary>The v5 snapshot fields from the merged stu state (fresh copies: the snapshot must not share the RAM state).</summary>
+    private StatExtras CurrentStatExtras()
+    {
+        var modifiers = _sta.Where(p => p.Key[0] == '$' && !NamedStatKeys.Contains(p.Key))
+            .ToDictionary(p => p.Key[1..], p => p.Value, StringComparer.Ordinal);
+        var bases = _sta.Where(p => p.Key[0] == '_')
+            .ToDictionary(p => p.Key[1..], p => (int)Math.Round(p.Value), StringComparer.Ordinal);
+        return new StatExtras(
+            _sta.TryGetValue("$thi", out var hit) ? hit : null,
+            modifiers.Count > 0 ? modifiers : null,
+            bases.Count > 0 ? bases : null,
+            _tempSta?.ToDictionary(s => s.Key, s => new Dictionary<string, int>(s.Value, StringComparer.Ordinal), StringComparer.Ordinal),
+            _wDps);
+    }
+
+    private sealed record StatExtras(
+        double? HitChance,
+        Dictionary<string, double>? Modifiers,
+        Dictionary<string, int>? BaseStats,
+        Dictionary<string, Dictionary<string, int>>? ItemStats,
+        int? WeaponDps);
 
     internal void HandlePlayerCombatTick(JObject dataObj, HashSet<int> procsRecordedThisTick)
     {
@@ -694,10 +757,15 @@ public sealed partial class PacketCollectorEngine
         double haste,
         double critChance,
         double critMult,
-        double evasionChance)
+        double evasionChance,
+        StatExtras? extras = null)
     {
         if (str <= 0 && intl <= 0 && end <= 0 && dex <= 0 && wis <= 0 && lck <= 0 && ap <= 0 && sp <= 0)
             return;
+        // Skua's PlayerStats path carries no stu extras: take them from the merged stu state, so it never replaces a
+        // snapshot with one that lost them.
+        if (extras == null && CoreStatKeys.All(_sta.ContainsKey))
+            extras = CurrentStatExtras();
 
         cls.SamplesObserved++;
         cls.LastSeenUtc = DateTime.UtcNow;
@@ -722,7 +790,12 @@ public sealed partial class PacketCollectorEngine
             CriticalChance = critChance,
             CriticalMultiplier = critMult > 0 ? critMult : 1.5,
             EvasionChance = evasionChance,
-            EnhancementSignature = sig
+            EnhancementSignature = sig,
+            HitChance = extras?.HitChance,
+            Modifiers = extras?.Modifiers == null ? null : new Dictionary<string, double>(extras.Modifiers, StringComparer.Ordinal),
+            BaseStats = extras?.BaseStats == null ? null : new Dictionary<string, int>(extras.BaseStats, StringComparer.Ordinal),
+            ItemStats = extras?.ItemStats?.ToDictionary(s => s.Key, s => new Dictionary<string, int>(s.Value, StringComparer.Ordinal), StringComparer.Ordinal),
+            WeaponDps = extras?.WeaponDps
         };
 
         cls.StatsByLevel[level] = Snapshot(cls.StatsByLevel.TryGetValue(level, out var prev) ? prev.Samples + 1 : 1);

@@ -189,6 +189,12 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                 }
             }
         }
+        else if (string.Equals(name, "packetFromServer", StringComparison.Ordinal))
+        {
+            // Raw server messages; only SmartFox XML system messages are read (room caps, step 1: sampled, not stored).
+            if (args[0] is string rawServer && rawServer.StartsWith("<", StringComparison.Ordinal))
+                EnqueueWork(() => _engine.ProcessServerXml(rawServer));
+        }
         else if (string.Equals(name, "packet", StringComparison.Ordinal))
         {
             if (args[0] is string rawPacket && !string.IsNullOrWhiteSpace(rawPacket))
@@ -554,6 +560,34 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         }
     }
 
+    private DateTime _armyMapCapsWriteUtc = DateTime.MinValue;
+
+    /// <summary>
+    /// Room caps learned by Army Farmer Joe (ArmyMapCaps.txt in the Skua options folder): read again whenever the file
+    /// changed. A local file read; the collector still sends nothing to the server.
+    /// </summary>
+    private void ImportArmyMapCapsIfChanged()
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(ClientFileSources.SkuaOptionsDIR))
+                return;
+            var path = Path.Combine(ClientFileSources.SkuaOptionsDIR, PacketCollectorEngine.ArmyMapCapsFileName);
+            if (!File.Exists(path))
+                return;
+            var written = File.GetLastWriteTimeUtc(path);
+            if (written <= _armyMapCapsWriteUtc)
+                return;
+            _armyMapCapsWriteUtc = written;
+            _engine.ImportArmyMapCaps(File.ReadAllLines(path), written);
+        }
+        catch
+        {
+            // The file is being written by an Army script: read it at the next flush.
+            _armyMapCapsWriteUtc = DateTime.MinValue;
+        }
+    }
+
     public GameDatabase? FlushSafe()
     {
         try
@@ -575,6 +609,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                 }
                 catch { }
             }
+
+            ImportArmyMapCapsIfChanged();
 
             if (!_engine.HasPendingChanges())
                 return null;

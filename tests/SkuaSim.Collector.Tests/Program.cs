@@ -1,3 +1,4 @@
+using Newtonsoft.Json.Linq;
 using System.Reflection;
 using Skua.Core.Interfaces;
 using SkuaSim.Collector;
@@ -949,7 +950,7 @@ try
     var v2Store = new GameDatabaseStore(v2Path) { QuestHintsProvider = () => hints };
     var migrated = v2Store.FlushDelta(new GameDatabase());
     var mv = migrated.Monsters["id:700"];
-    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 3, "Database must be migrated v1->v2->v3->v4 with one log entry per step");
+    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 4, "Database must be migrated v1->v2->v3->v4->v5 with one log entry per step");
     Assert(mv.Drops[4].RateSource == DropRates.SourceLegacy && mv.Drops[3].RateSource == DropRates.SourceNone,
         "Migrated rates are legacy (an unverified one has no source)");
     Assert(v2Store.LastMigrationBackupPath != null && File.Exists(v2Store.LastMigrationBackupPath) &&
@@ -1084,8 +1085,8 @@ try
     var v3Store = new GameDatabaseStore(v3Path);
     var mergedV3 = v3Store.FlushDelta(v3Delta);
     var mm = mergedV3.Monsters["id:901"].Drops[77002];
-    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 2 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
-        "A v2 file must be backed up and migrated to v3, then v4");
+    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 3 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
+        "A v2 file must be backed up and migrated to v3, then v4 and v5");
     Assert(mm.EligibleKills == 20 && mm.EstimatedDropChance is { } mmRate && Math.Abs(mmRate - 0.5) < 0.001,
         $"Legacy per-quest counts must not be summed (eligible={mm.EligibleKills}, chance={mm.EstimatedDropChance})");
     var mergedWolf = mergedV3.Monsters["id:900"];
@@ -1479,6 +1480,141 @@ try
     Assert(journalMidway.Contains("chaoscrypt-95968") && journalMidway.Contains(f1.ClientToken) && !File.ReadAllText(journalPath).Contains("chaoscrypt-95968"),
         "The journal file holds the open kill (room + anonymous tokens) and is emptied once it is counted");
     Console.WriteLine($"   OK: {knightKills} knight kills from 12 credits, shared drop counted once, quest union, file journal");
+
+    Console.WriteLine("13. Testing schema v5 (merged stu state: partial packets, every stu key, v4->v5 migration)...");
+    {
+        static string StuPext(string dataObj) => "{\"params\":{\"type\":\"json\",\"dataObj\":" + dataObj + "}}";
+        // Real anonymized stu payloads from packet_schemas.json: a full packet (oaklore, with tempSta and wDPS) and a
+        // partial one (ultrawarden: LCK, AP and SP changed, the other primaries omitted).
+        const string fullStu = """
+        {"tempSta":{"ba":{"INT":47,"LCK":19,"WIS":19,"END":9},"he":{"INT":58,"LCK":23,"WIS":23,"END":12},"Weapon":{"INT":71,"LCK":28,"WIS":28,"END":15},"ar":{"INT":58,"LCK":23,"WIS":23,"END":12}},
+         "sta":{"$cdi":1,"$WIS":181,"$cpi":1,"_INT":194,"$ap":70,"$cpo":1,"$cao":1.1,"$tcr":0.2882,"_END":118,"$scm":2.8232,"$cdo":1.2,"$smb":0,"$cai":1,"$LCK":181,"_WIS":88,"$cho":1,"_DEX":65,"$STR":35,"$tha":0.2142,"$chi":1,"$dsh":50,"$cmo":1.6258,"$INT":428,"$sp":983,"$shb":0,"_LCK":88,"$DEX":65,"$cmc":1,"$cmi":0.3742,"_STR":35,"$thi":0.0794,"$END":166,"$tdo":0.1744},
+         "cmd":"stu","wDPS":77}
+        """;
+        const string partialStu = """
+        {"cmd":"stu","sta":{"$thi":0.2224,"$tha":0.414,"$LCK":630,"$ap":1073,"$scm":5.5,"$sp":1073,"$tcr":0.3705,"$tdo":0.2519}}
+        """;
+        PacketCollectorEngine Engine()
+        {
+            var e = new PacketCollectorEngine();
+            e.SetPlayerCombatContext(selfEntityId: 4242, className: "Stu Mage", level: 50, maxHealth: 1800,
+                weaponEnhPattern: 6, weaponEnhLevel: 50, classEnhPattern: 6, classEnhLevel: 50);
+            return e;
+        }
+
+        // Partial packet alone: not every primary stat is known yet, so no snapshot (v4 recorded STR/INT/END/DEX/WIS = 0).
+        var alone = Engine();
+        alone.ProcessExtensionPacketJson(StuPext(partialStu));
+        var aloneDelta = alone.TakeDeltaSnapshot();
+        Assert(!aloneDelta.Classes.TryGetValue("Stu Mage", out var aloneCls) || aloneCls.StatsByLevel.Count == 0,
+            "A partial stu packet alone must not record a snapshot");
+
+        // Full then partial: the partial packet's keys replace those values, the others stay from the full packet.
+        var mergedEngine = Engine();
+        mergedEngine.ProcessExtensionPacketJson(StuPext(fullStu));
+        mergedEngine.ProcessExtensionPacketJson(StuPext(partialStu));
+        var mergedDelta = mergedEngine.TakeDeltaSnapshot();
+        var snap = mergedDelta.Classes["Stu Mage"].StatsByLevel[50];
+        Assert(snap is { Strength: 35, Intellect: 428, Endurance: 166, Dexterity: 65, Wisdom: 181, Luck: 630, AttackPower: 1073, SpellPower: 1073 } &&
+               Math.Abs(snap.Haste - 0.414) < 1e-9 && Math.Abs(snap.CriticalMultiplier - 5.5) < 1e-9 && Math.Abs(snap.HitChance!.Value - 0.2224) < 1e-9,
+            $"Merged stats: STR/INT/END/DEX/WIS from the full packet, LCK/AP/SP/haste/crit/hit from the partial one; got STR {snap.Strength} LCK {snap.Luck} AP {snap.AttackPower}");
+        Assert(snap.Modifiers != null && snap.Modifiers["cao"] == 1.1 && snap.Modifiers["cdo"] == 1.2 && snap.Modifiers["dsh"] == 50 &&
+               snap.Modifiers["cmi"] == 0.3742 && !snap.Modifiers.ContainsKey("STR") && !snap.Modifiers.ContainsKey("tha") && snap.Modifiers.Count == 14,
+            $"Every other $ key is kept without the $ (14 in this packet); got [{string.Join(", ", snap.Modifiers?.Keys ?? Enumerable.Empty<string>())}]");
+        Assert(snap.BaseStats != null && snap.BaseStats["INT"] == 194 && snap.BaseStats["STR"] == 35 && snap.BaseStats.Count == 6 &&
+               snap.ItemStats != null && snap.ItemStats["Weapon"]["INT"] == 71 && snap.ItemStats.Count == 4 && snap.WeaponDps == 77,
+            "Base stats (_STR…), per-piece stats (tempSta) and wDPS are kept");
+
+        // Store merge: a newer snapshot without the v5 fields keeps the older ones.
+        var dir = Path.Combine(tempDir, "v5");
+        Directory.CreateDirectory(dir);
+        var v5Store = new GameDatabaseStore(Path.Combine(dir, "gamedata.json"));
+        v5Store.FlushDelta(mergedDelta);
+        var plain = new GameDatabase();
+        plain.Classes["Stu Mage"] = new CapturedClassProfile { Name = "Stu Mage" };
+        plain.Classes["Stu Mage"].StatsByLevel[50] = new CapturedLevelStatSnapshot { Level = 50, Samples = 1, Strength = 36, Intellect = 430, Endurance = 166, Dexterity = 65, Wisdom = 181, Luck = 630 };
+        var afterPlain = v5Store.FlushDelta(plain).Classes["Stu Mage"].StatsByLevel[50];
+        Assert(afterPlain.Strength == 36 && afterPlain.Modifiers?["cao"] == 1.1 && afterPlain.WeaponDps == 77,
+            "Merging a snapshot without v5 fields updates the stats and keeps the stu extras");
+
+        // v4 -> v5: only snapshots with 3+ primary stats at 0 (recorded from partial packets) are removed.
+        var v4 = new GameDatabase { SchemaVersion = 4 };
+        var ap = new CapturedClassProfile { Name = "ArchPaladin" };
+        ap.StatsByLevel[100] = new CapturedLevelStatSnapshot { Level = 100, Luck = 629, AttackPower = 966, SpellPower = 966 };
+        ap.StatsByLevel[99] = new CapturedLevelStatSnapshot { Level = 99, Strength = 400, Intellect = 120, Endurance = 300, Dexterity = 200, Wisdom = 100, Luck = 0 };
+        ap.StatsByProfile["L100|R10|bad"] = new CapturedLevelStatSnapshot { Level = 100, Luck = 629, SpellPower = 966 };
+        ap.StatsByProfile["L99|R10|ok"] = new CapturedLevelStatSnapshot { Level = 99, Strength = 400, Intellect = 120, Endurance = 300, Dexterity = 200, Wisdom = 100, Luck = 50 };
+        v4.Classes["ArchPaladin"] = ap;
+        var log = GameDatabaseMigrations.MigrateToCurrent(v4, null);
+        Assert(v4.SchemaVersion == 5 && log.Count == 1 && log[0].Contains("removed 2 stat snapshot") &&
+               ap.StatsByLevel.Keys.SequenceEqual(new[] { 99 }) && ap.StatsByProfile.Keys.SequenceEqual(new[] { "L99|R10|ok" }),
+            $"v4->v5 removes only the partial-packet snapshots (a single 0 stays); log: {string.Join(" | ", log)}");
+        Console.WriteLine("   OK: partial stu packets merge into the full state, every stu key kept, 2 bad v4 snapshots removed");
+    }
+
+    Console.WriteLine("14. Testing SmartFox system message sampling (room caps step 1: counted and sampled, names never kept)...");
+    {
+        var sysEng = new PacketCollectorEngine();
+        sysEng.SchemaSampler.Enabled = true;
+        sysEng.SetPlayerCombatContext(selfEntityId: 777, className: "Mage", level: 50, selfUsername: "SecretSys");
+        // NOT a captured packet: the SmartFox 1.x message format the AQW client's library reads (rmList/roomAdd/joinOK,
+        // maxu/ucnt). It only checks counting and privacy; the room-cap parser waits for real samples.
+        sysEng.ProcessServerXml("<msg t='sys'><body action='roomAdd' r='0'><rm id='4321' priv='0' temp='1' game='0' ucnt='3' maxu='10' maxs='0'>" +
+                                "<n><![CDATA[battleon-12345]]></n><vars><var n='owner' t='s'><![CDATA[SecretSys]]></var></vars></rm></body></msg>");
+        sysEng.ProcessServerXml("<msg t='sys'><body action='joinOK' r='4321'><pid id='0'/><vars/><uLs r='4321'>" +
+                                "<u i='777' m='0'><n><![CDATA[SecretSys]]></n><vars/></u><u i='888' m='0'><n><![CDATA[OtherPlayer]]></n><vars/></u></uLs></body></msg>");
+        sysEng.ProcessServerXml("<msg t='sys'><body action='roomAdd' r='0'><rm id='99' ucnt='1' maxu='10'><n><![CDATA[house-SecretSys]]></n></rm></body></msg>");
+        sysEng.ProcessServerXml("<msg t='sys'><body action='pubMsg' r='4321'><user id='888'/><txt><![CDATA[hello SecretSys]]></txt></body></msg>");
+        sysEng.ProcessServerXml("not xml at all");
+        sysEng.ProcessServerXml("<msg t='sys'><body action='broken'");
+        var sysPath = Path.Combine(tempDir, "sys_packet_schemas.json");
+        sysEng.SchemaSampler.FlushToFiles(sysPath);
+        var sysText = File.ReadAllText(sysPath);
+        Assert(!sysText.Contains("SecretSys") && !sysText.Contains("OtherPlayer") && !sysText.Contains("hello") && !sysText.Contains("owner"),
+            "SmartFox samples must never keep user names, variables or message text");
+        var sysDoc = JObject.Parse(sysText);
+        long Count(string k) => (long?)sysDoc["CommandCounts"]?[k] ?? 0;
+        Assert(Count("sysxml:sys:roomAdd") == 2 && Count("sysxml:sys:joinOK") == 1 && Count("sysxml:sys:pubMsg") == 1 && Count("sysxml:<unreadable>") == 1,
+            $"Every system action is counted by name; got {sysDoc["CommandCounts"]}");
+        var roomAdds = sysDoc["Categories"]?["sysxml_roomAdd"] as JArray;
+        var rooms = roomAdds?.SelectMany(s => s["Payload"]?["rooms"] as JArray ?? new JArray()).OfType<JObject>().ToList() ?? new();
+        Assert(rooms.Any(r => (double?)r["maxu"] == 10 && (double?)r["ucnt"] == 3 && (string?)r["name"] == "battleon-#" && (int?)r["vars"] == 1) &&
+               rooms.Any(r => (string?)r["name"] == "<REDACTED>"),
+            $"Room numbers are kept, a map room's name as map-#, any other name redacted; got {roomAdds}");
+        var joinOk = sysDoc["Categories"]?["sysxml_joinOK"]?[0]?["Payload"];
+        Assert((int?)joinOk?["users"] == 2 && sysDoc["Categories"]?["sysxml_pubMsg"] == null,
+            $"joinOK keeps only the user count; chat-like actions are never sampled; got {joinOk}");
+        Console.WriteLine("   OK: system actions counted, room numbers sampled, names/variables/text never kept");
+    }
+
+    Console.WriteLine("15. Testing room caps learned by Army Farmer Joe (ArmyMapCaps.txt: newest value per map, merge by write time)...");
+    {
+        // Lines from a real ArmyMapCaps.txt (map=cap, appended as CoreArmyFJ learns; the last value of a map counts),
+        // plus lines the reader must skip.
+        var capLines = new[] { "elemental=6", "elemental=5", "elemental=5", "pyramid=6", "battleoff=5", "battleoff=6", "warhorc=5",
+                               "broken line", "bad=x", "zero=0", "=6", "space map=6" };
+        var capEng = new PacketCollectorEngine();
+        var firstWrite = new DateTime(2026, 11, 27, 10, 0, 0, DateTimeKind.Utc);
+        Assert(capEng.ImportArmyMapCaps(capLines, firstWrite) == 4, "Four maps are read; malformed lines are skipped");
+        var capDelta = capEng.TakeDeltaSnapshot();
+        Assert(capDelta.RoomCaps["elemental"] is { Cap: 5, Measurements: 3, Source: "ArmyMapCaps.txt" } &&
+               capDelta.RoomCaps["battleoff"].Cap == 6 && capDelta.RoomCaps["pyramid"].Cap == 6 && capDelta.Maps.Count == 0,
+            "The last value of each map wins (elemental 6 -> 5, battleoff 5 -> 6), counted measurements; no map entry is created");
+
+        var capDir = Path.Combine(tempDir, "roomcaps");
+        Directory.CreateDirectory(capDir);
+        var capStore = new GameDatabaseStore(Path.Combine(capDir, "gamedata.json"));
+        capStore.FlushDelta(capDelta);
+        var olderEng = new PacketCollectorEngine();
+        olderEng.ImportArmyMapCaps(new[] { "elemental=7" }, firstWrite.AddHours(-1));
+        var newerEng = new PacketCollectorEngine();
+        newerEng.ImportArmyMapCaps(new[] { "pyramid=4" }, firstWrite.AddHours(1));
+        capStore.FlushDelta(olderEng.TakeDeltaSnapshot());
+        var capDb = capStore.FlushDelta(newerEng.TakeDeltaSnapshot());
+        Assert(capDb.RoomCaps["elemental"].Cap == 5 && capDb.RoomCaps["pyramid"].Cap == 4 && capDb.RoomCaps["warhorc"].Cap == 5,
+            "Merging keeps the value from the newest file write (an older import never overwrites)");
+        Console.WriteLine("   OK: 4 room caps read, newest value per map, merge by write time");
+    }
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }

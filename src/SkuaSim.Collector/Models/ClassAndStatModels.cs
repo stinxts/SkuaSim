@@ -87,6 +87,27 @@ public sealed class CapturedLevelStatSnapshot
     public double CriticalMultiplier { get; set; }
     public double EvasionChance { get; set; }
     public string EnhancementSignature { get; set; } = "";
+
+    // ---- v5: the rest of the "stu" packet (what the client's Stats Overview is built from). Key meanings are read
+    // from the names only (e.g. "cai"/"cao" look like all-damage in/out), not verified; the raw keys are kept. ----
+
+    /// <summary>"$thi" (hit chance, by its name). Null in v4 snapshots.</summary>
+    public double? HitChance { get; set; }
+
+    /// <summary>
+    /// Every other "$" total of the merged stu state, without the "$": cai, cao, cpi, cpo, cmi, cmo, cdi, cdo, chi, cho,
+    /// cmc, dsh, shb, smb, and any key the server adds later. Null in v4 snapshots.
+    /// </summary>
+    public Dictionary<string, double>? Modifiers { get; set; }
+
+    /// <summary>"_STR", "_INT"…: the base primary stats (without "_"). Null until a full stu packet was seen.</summary>
+    public Dictionary<string, int>? BaseStats { get; set; }
+
+    /// <summary>"tempSta": stats given by each piece ("Weapon", "ar", "he", "ba" as sent) → stat → value.</summary>
+    public Dictionary<string, Dictionary<string, int>>? ItemStats { get; set; }
+
+    /// <summary>"wDPS" of the character's weapon as sent with stu. Null when not seen.</summary>
+    public int? WeaponDps { get; set; }
 }
 
 /// <summary>

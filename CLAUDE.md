@@ -36,6 +36,10 @@ dotnet run --project src\SkuaSim.UI
   the requests; it fights only to clear rooms that open in order and in drop-sampling mode, always through CoreBots
   (`SetOptions`, `EquipClass(ClassType.Solo)`: the CBO class and AdvancedSkills.json, never a made-up rotation), and must
   never accept/complete quests, buy, or write the character name.
+- `skuasim bench-plan --guide <xlsx>` (`Data/ClassGuide.cs` reads the user's classes guide, `Data/ClassBenchPlan.cs`) writes the
+  work list of `tools\skua\SkuaSim_ClassBench.cs` (every class on the classhall Testing Dummy, 10 × 2 min per test; it may
+  re-enhance any item, craft consumables and run GoldFarm.cs, by user decision); Core test 29 runs it in the simulator. It
+  includes `UltrasLW/CoreLoneWolf.cs` (presets, skill engine), so it needs that folder; it must never write the character name.
 
 ## Layout
 
@@ -89,7 +93,7 @@ dotnet run --project src\SkuaSim.UI
 - **Verify before parsing:** confirm real packet keys from `packet_schemas.json` samples (allowlist in
   `PacketSchemaSampler.ProtocolCommands`, plus the command census) before writing a parser, and build tests from
   those real anonymized samples, never from invented packets.
-- **`gamedata.json` is versioned** (`GameDatabase.CurrentSchemaVersion`, now 4). A schema change needs a migration step in
+- **`gamedata.json` is versioned** (`GameDatabase.CurrentSchemaVersion`, now 5). A schema change needs a migration step in
   `Storage/GameDatabaseMigrations.cs` (chained by `MigrateToCurrent`); the store writes a dated backup first, and a
   migration only deletes provably wrong records. Quest-gated denominators come from `CreditedKillsByActiveQuestSet` (v4; legacy `KillsByActiveQuestSet`) (never sum
   per-quest counts: a kill made with several required quests active must count once).

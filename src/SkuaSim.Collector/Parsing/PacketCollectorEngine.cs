@@ -147,7 +147,8 @@ public sealed partial class PacketCollectorEngine
                 || _delta.XpToNextLevel.Count > 0
                 || _delta.SellPrices.Count > 0
                 || _delta.Pvp.Count > 0
-                || _delta.ServerMessages.Count > 0;
+                || _delta.ServerMessages.Count > 0
+                || _delta.RoomCaps.Count > 0;
         }
     }
 

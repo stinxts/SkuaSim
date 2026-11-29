@@ -520,6 +520,16 @@ public sealed partial class GameDatabaseStore
             }
         }
 
+        // 8a. Room caps (Army Farmer Joe's ArmyMapCaps.txt): the newest source write wins, like CoreArmyFJ's last line.
+        target.RoomCaps ??= new(StringComparer.OrdinalIgnoreCase);
+        foreach (var (map, src) in source.RoomCaps ?? new())
+        {
+            if (src == null || src.Cap <= 0 || string.IsNullOrWhiteSpace(map))
+                continue;
+            if (!target.RoomCaps.TryGetValue(map, out var dst) || src.UpdatedUtc >= dst.UpdatedUtc)
+                target.RoomCaps[map] = new CapturedRoomCap { Cap = src.Cap, Source = src.Source, UpdatedUtc = src.UpdatedUtc, Measurements = src.Measurements };
+        }
+
         // 8b. Collector builds that produced the data (flush counts)
         target.CollectorVersions ??= new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var (version, flushes) in source.CollectorVersions ?? new Dictionary<string, long>())

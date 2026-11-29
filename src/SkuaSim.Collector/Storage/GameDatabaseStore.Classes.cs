@@ -125,6 +125,12 @@ public sealed partial class GameDatabaseStore
                             dstSnap.EvasionChance = srcSnap.EvasionChance;
                             if (!string.IsNullOrWhiteSpace(srcSnap.EnhancementSignature))
                                 dstSnap.EnhancementSignature = srcSnap.EnhancementSignature;
+                            // v5 stu fields: the newest known values (a snapshot without them keeps the older ones).
+                            dstSnap.HitChance = srcSnap.HitChance ?? dstSnap.HitChance;
+                            dstSnap.Modifiers = srcSnap.Modifiers ?? dstSnap.Modifiers;
+                            dstSnap.BaseStats = srcSnap.BaseStats ?? dstSnap.BaseStats;
+                            dstSnap.ItemStats = srcSnap.ItemStats ?? dstSnap.ItemStats;
+                            dstSnap.WeaponDps = srcSnap.WeaponDps ?? dstSnap.WeaponDps;
                         }
                     }
                 }
@@ -139,6 +145,14 @@ public sealed partial class GameDatabaseStore
                             + (dstCls.StatsByProfile.TryGetValue(statKey, out var old) ? old.Samples : 0);
                         dstCls.StatsByProfile[statKey] = srcSnap;
                         srcSnap.Samples = samples;
+                        if (old != null)
+                        {
+                            srcSnap.HitChance ??= old.HitChance;
+                            srcSnap.Modifiers ??= old.Modifiers;
+                            srcSnap.BaseStats ??= old.BaseStats;
+                            srcSnap.ItemStats ??= old.ItemStats;
+                            srcSnap.WeaponDps ??= old.WeaponDps;
+                        }
                     }
                 }
 

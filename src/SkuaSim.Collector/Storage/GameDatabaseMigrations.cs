@@ -71,7 +71,46 @@ public static class GameDatabaseMigrations
             lines.Add(MigrateToV3(db));
         if (db.SchemaVersion < 4)
             lines.Add(MigrateToV4(db));
+        if (db.SchemaVersion < 5)
+            lines.Add(MigrateToV5(db));
         return lines;
+    }
+
+    /// <summary>
+    /// v4 → v5. Stat snapshots gain the rest of the "stu" packet (hit chance, the damage/heal/mana modifiers, base stats,
+    /// per-piece stats, weapon DPS), empty in old snapshots. The only records deleted are provably wrong snapshots: a
+    /// partial stu packet (the server sends only the keys that changed) that carried AP or SP was recorded as if every
+    /// stat it lacked were 0, so those snapshots have three or more of the six primary stats at exactly 0, which no real
+    /// character has.
+    /// </summary>
+    public static string MigrateToV5(GameDatabase db)
+    {
+        if (db.SchemaVersion >= 5)
+            return "already v5";
+
+        static bool PartialPacket(CapturedLevelStatSnapshot s) =>
+            new[] { s.Strength, s.Intellect, s.Endurance, s.Dexterity, s.Wisdom, s.Luck }.Count(v => v == 0) >= 3;
+
+        int removed = 0;
+        foreach (var cls in db.Classes.Values)
+        {
+            foreach (var level in cls.StatsByLevel?.Where(p => PartialPacket(p.Value)).Select(p => p.Key).ToList() ?? new())
+            {
+                cls.StatsByLevel!.Remove(level);
+                removed++;
+            }
+            foreach (var key in cls.StatsByProfile?.Where(p => PartialPacket(p.Value)).Select(p => p.Key).ToList() ?? new())
+            {
+                cls.StatsByProfile!.Remove(key);
+                removed++;
+            }
+        }
+
+        db.SchemaVersion = 5;
+        var summary = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z v4->v5: removed {removed} stat snapshot(s) recorded from partial stu " +
+                      "packets (3+ primary stats at 0). New: hit chance, stu modifiers, base stats, per-piece stats and weapon DPS in stat snapshots; room caps per map (RoomCaps, from Army Farmer Joe's ArmyMapCaps.txt).";
+        db.MigrationLog.Add(summary);
+        return summary;
     }
 
     /// <summary>

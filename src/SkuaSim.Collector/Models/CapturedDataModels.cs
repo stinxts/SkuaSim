@@ -32,7 +32,7 @@ public sealed class GameDatabase
     /// legacy data and only used until enough credited kills exist (<see cref="CapturedDropStat.RateSource"/>).
     /// </para>
     /// </summary>
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public DateTime LastUpdatedUtc { get; set; } = DateTime.UtcNow;
@@ -71,6 +71,14 @@ public sealed class GameDatabase
 
     /// <summary>Faction ID -> name (additive in v3; no player reputation is stored).</summary>
     public Dictionary<int, CapturedFaction> Factions { get; set; } = new();
+
+    /// <summary>
+    /// Room player cap per map (v5), learned by Army Farmer Joe (Scripts/Prototypes/ArmyFarmerJoe/CoreArmyFJ.cs): when a join is refused
+    /// "destination room is full", an account inside that room records its player count in ArmyMapCaps.txt
+    /// (Skua options folder). The client has no cap of its own (world.areaData.intMaxPlayers reads 0). The collector
+    /// only reads that local file; a map's newest value wins, as in CoreArmyFJ.
+    /// </summary>
+    public Dictionary<string, CapturedRoomCap> RoomCaps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Collector build -> number of flushes it merged into this file (additive in v3), e.g. <c>"1.1.0+19e923d": 812</c>.
@@ -884,6 +892,18 @@ public sealed class CapturedSellPrice
     public int Quantity { get; set; }
     public long Samples { get; set; }
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>A map's room player cap and where it came from.</summary>
+public sealed class CapturedRoomCap
+{
+    public int Cap { get; set; }
+    /// <summary>E.g. "ArmyMapCaps.txt" (Army Farmer Joe).</summary>
+    public string Source { get; set; } = "";
+    /// <summary>When the source was last written with this value (the file's write time).</summary>
+    public DateTime UpdatedUtc { get; set; }
+    /// <summary>How many times the source recorded a cap for this map (its lines for the map).</summary>
+    public int Measurements { get; set; }
 }
 
 /// <summary>
