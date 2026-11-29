@@ -867,8 +867,28 @@ public sealed class SimServiceProvider : IServiceProvider
         }
     }
 
+    private static readonly SimPluginManager Plugins = new();
+
     public object? GetService(Type serviceType) =>
-        serviceType == typeof(ILogService) ? _logService : null;
+        serviceType == typeof(ILogService) ? _logService
+        : serviceType == typeof(IPluginManager) ? Plugins
+        : null;
+}
+
+/// <summary>
+/// No Skua plugin runs in a simulation: every lookup finds none (UltrasLW's CoreLoneWolf asks for "Function Based Skills"
+/// before starting its skill engine; a missing plugin means it is off).
+/// </summary>
+public sealed class SimPluginManager : IPluginManager
+{
+    public List<IPluginContainer> Containers { get; } = new();
+    public void Initialize() { }
+    public Exception Load(string path) => new NotSupportedException("Skua plugins are not loaded in a simulation.");
+    public void Unload(ISkuaPlugin plugin) { }
+    public void Unload(string path) { }
+    public IPluginContainer GetContainer(ISkuaPlugin plugin) => null!;
+    public IPluginContainer GetContainer(string name) => null!;
+    public IPluginContainer GetContainer<T>() where T : ISkuaPlugin => null!;
 }
 
 public sealed class SimLogService : ILogService

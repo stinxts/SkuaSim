@@ -61,6 +61,7 @@ internal static class CoreTests
             TestDiagnosticGeneratorAndBugReport(runner, tempDir);
             TestFarmTargetsWithCarriedOverQuests(runner, tempDir);
             TestHarvestPlanAndHarvester(runner, tempDir);
+            TestClassBenchPlanAndScript(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -1447,6 +1448,204 @@ internal static class CoreTests
             "--reset must move the progress aside so the next run starts from zero");
         Console.WriteLine($"   OK: {plan.Stops.Count} stops planned from 2 scripts; harvester visited, requested drop lists once per monster type and resumed; " +
                           "sampling plan kept only the normal drop and the sampler killed 5 in a private room");
+    }
+
+    /// <summary>
+    /// skuasim bench-plan and tools/skua/SkuaSim_ClassBench.cs: the classes guide is read in both sheet layouts (a small
+    /// workbook made here with the guide's cell positions, not the guide itself), and the bench runs in the simulator:
+    /// builds → rotations → consumables per class, one prepared item per enhancement, Acheron left out, a class without a
+    /// rotation listed, UltrasLW duplicates recorded once, the UltrasLW skill engine started, nothing named, resumable.
+    /// </summary>
+    private static void TestClassBenchPlanAndScript(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("29. Testing the class bench plan (classes guide) and the Skua class bench...");
+        var dir = Path.Combine(tempDir, "bench");
+        Directory.CreateDirectory(dir);
+
+        // ---- the guide: compact sheet, detailed sheet, Chrono Index, a non-class sheet ----
+        var xlsx = Path.Combine(dir, "guide.xlsx");
+        WriteTestWorkbook(xlsx, new()
+        {
+            ["Enhancements"] = new() { ["A1"] = "Awe Enhancements" },
+            ["Zz Compact"] = new()
+            {
+                ["A2"] = "Zz Compact", ["F2"] = "Basic", ["H2"] = "Full DPS\n(mana issues)", ["J2"] = "Paid", ["N2"] = "Tips",
+                ["N4"] = "\n- Spam [2]\n\n- Combo: [54 - 3]",
+                ["G5"] = " Lucky", ["I5"] = " Lucky", ["K5"] = " Wizard",
+                ["G11"] = " Lucky Spiral Carve", ["I11"] = " Ravenous", ["K11"] = " Acheron",
+                ["G17"] = " Lucky", ["I17"] = " Forge", ["K17"] = " Pneuma",
+                ["G23"] = " Lucky", ["I23"] = " Lament /\n/ Vainglory (potions)", ["K23"] = " Penitence",
+                ["D6"] = " Fate Tonic", ["D9"] = " Battle Elixir (dps) /\n/ Keen Elixir (farming)", ["D12"] = " Felicitous Philtre",
+                ["A17"] = "Support / Farming", ["A19"] = "Difficulty", ["B19"] = "★★☆☆☆", ["A25"] = "Group", ["B25"] = "★★★★★"
+            },
+            ["Zz Detail"] = new()
+            {
+                ["A2"] = "Zz Detail", ["E2"] = " Class", ["H2"] = " Weapon", ["A17"] = "Tank Melee", ["A19"] = "DPS",
+                ["A22"] = "ᅠDifficulty", ["B22"] = "★★★☆☆",
+                ["A57"] = "Ultra Bosses", ["E57"] = " Early Game", ["H57"] = " Full DPS",
+                ["E59"] = " Lucky", ["H59"] = " Lucky", ["E64"] = " Lucky Awe Blast", ["H64"] = " Dauntless",
+                ["E69"] = " Lucky", ["H69"] = " Vim", ["E74"] = " Lucky", ["H74"] = " Vainglory",
+                ["D82"] = " - Fate Tonic\n - Battle Elixir\n - Felicitous Philtre", ["G82"] = " - Might Tonic\n - Scroll of Enrage\n - REQUIRED FOR DODGING"
+            },
+            ["Chrono Index"] = new()
+            {
+                ["A1"] = "Class", ["C1"] = " Weapon", ["E1"] = " Class", ["G1"] = " Helm", ["I1"] = " Cape",
+                ["A3"] = "Zz Chrono", ["C3"] = " Dauntless", ["E3"] = " Lucky", ["G3"] = " Forge", ["I3"] = " Vainglory"
+            }
+        });
+        var guide = ClassGuide.Read(xlsx);
+        var plan = ClassBenchPlan.Build(guide, "guide.xlsx", new DateTime(2026, 11, 28, 0, 0, 0, DateTimeKind.Utc));
+        BenchClass PlanClass(string n) => plan.Classes.Single(c => c.Name == n);
+        var compact = PlanClass("Zz Compact");
+        Assert(compact.Builds.Select(b => b.Name).SequenceEqual(new[] { "Basic", "Full DPS", "Full DPS (Vainglory)" }),
+            $"Compact sheet: Basic, Full DPS (note dropped) and its Vainglory variant; the Acheron build left out; got [{string.Join(", ", compact.Builds.Select(b => b.Name))}]");
+        Assert(compact.Skipped.Single().Contains("Acheron") && plan.Unread.Count == 0,
+            $"The Acheron build is skipped and every text is understood: skipped [{string.Join("; ", compact.Skipped)}], unread [{string.Join("; ", plan.Unread)}]");
+        var basic = compact.Builds[0];
+        var full = compact.Builds[1];
+        Assert(basic.Weapon!.Pattern == "Lucky" && basic.Weapon.Special == "Spiral_Carve" && basic.Helm!.Pattern == "Lucky" && basic.Helm.Special == null &&
+               full.Weapon!.Pattern == null && full.Weapon.Special == "Ravenous" && full.Helm!.Special == "Forge" && full.Cape!.Special == "Lament",
+            "Enhancement texts map to CoreAdvanced names: Lucky + Spiral_Carve, Ravenous, Forge helm, Lament");
+        Assert(compact.ConsumableSets.Count == 2 && compact.ConsumableSets[0].SequenceEqual(new[] { "Fate Tonic", "Battle Elixir", "Felicitous Philtre" }) &&
+               compact.ConsumableSets[1][1] == "Keen Elixir",
+            $"Consumables: first choice of each line, then the Keen Elixir alternative, notes dropped; got [{string.Join(" ; ", compact.ConsumableSets.Select(s => string.Join("+", s)))}]");
+        Assert(compact.Combos.SequenceEqual(new[] { "5 | 4 | 3" }) && compact.Role == "Support / Farming" &&
+               compact.Ratings["difficulty"] == 2 && compact.Ratings["group"] == 5,
+            $"Combo [54 - 3] → \"5 | 4 | 3\", role and star ratings read; got [{string.Join(", ", compact.Combos)}] {compact.Role}");
+        var detail = PlanClass("Zz Detail");
+        Assert(detail.Builds.Count == 2 && detail.Builds[0].Weapon!.Special == "Awe_Blast" && detail.Builds[1].Helm!.Special == "Vim" &&
+               detail.Role == "Tank Melee / DPS" && detail.Ratings["difficulty"] == 3,
+            $"Detailed sheet: the row-57 builds, role and ratings (padded label) read; got {detail.Builds.Count} build(s), {detail.Role}");
+        Assert(detail.ConsumableSets.Count == 2 && detail.ConsumableSets[1].SequenceEqual(new[] { "Might Tonic" }),
+            $"Scrolls and all-caps notes are not bench consumables; got [{string.Join(" ; ", detail.ConsumableSets.Select(s => string.Join("+", s)))}]");
+        Assert(PlanClass("Zz Chrono").Builds.Single().Weapon!.Special == "Dauntless" && plan.Classes.All(c => c.Name != "Enhancements"),
+            "The Chrono Index row adds a build; non-class sheets are ignored");
+        Assert(ClassBenchPlan.FromJson(plan.ToJson()).Classes.Count == plan.Classes.Count, "The plan survives a JSON round-trip");
+
+        // ---- the Skua script in the simulator ----
+        var benchPlan = new ClassBenchPlan { Rounds = 2, RoundSeconds = 10, Guide = "guide.xlsx" };
+        benchPlan.Classes.Add(new BenchClass
+        {
+            Name = "Zz Bench Mage",
+            Builds =
+            {
+                new BenchBuild { Name = "Lucky", Class = new() { Pattern = "Lucky" }, Weapon = new() { Pattern = "Lucky", Special = "Spiral_Carve" },
+                    Helm = new() { Pattern = "Lucky" }, Cape = new() { Special = "Vainglory" } },
+                new BenchBuild { Name = "Forge", Class = new() { Pattern = "Wizard" }, Weapon = new() { Special = "Ravenous" },
+                    Helm = new() { Special = "Forge" }, Cape = new() { Special = "Lament" } },
+                new BenchBuild { Name = "Paid", Class = new() { Pattern = "Lucky" }, Weapon = new() { Special = "Acheron" } }
+            },
+            ConsumableSets = { new() { "Fate Tonic", "Battle Elixir", "Felicitous Philtre" } },
+            Combos = { "1 | 2 | 3 | 4" }
+        });
+        benchPlan.Classes.Add(new BenchClass { Name = "Zz No Rotation" });
+        var planPath = Path.Combine(dir, "run", ClassBenchPlan.DefaultFileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(planPath)!);
+        File.WriteAllText(planPath, benchPlan.ToJson());
+        var skillsPath = Path.Combine(dir, "AdvancedSkills.json");
+        File.WriteAllText(skillsPath, """
+        { "Zz Bench Mage": { "Base": { "skillUseMode": "WaitForCooldown", "skillTimeout": 100, "skills": [ { "skillId": 1, "rules": [] } ] },
+                             "Atk": { "skillUseMode": "UseIfAvailable", "skillTimeout": 100, "skills": [ { "skillId": 2, "rules": [] } ] } } }
+        """);
+        ItemSetup Gear(string name, string category, int pattern, int proc = 0) =>
+            new() { Name = name, Category = category, EnhancementLevel = 100, EnhancementPatternID = pattern, ProcID = proc };
+        var bench = RepoFile("tools", "skua", "SkuaSim_ClassBench.cs");
+        SimulationReport Run() => runner.Run(new SimulationRunOptions
+        {
+            ScriptPath = bench,
+            Scenario = new Scenario
+            {
+                Name = "Class bench",
+                Player = new PlayerSetup { Username = "SecretBencher", Level = 100, Gold = 50_000_000, Class = "Zz Bench Mage" },
+                Inventory =
+                {
+                    Gear("Zz Bench Mage", "Class", 9), Gear("Zz No Rotation", "Class", 9),
+                    Gear("Draco Knight", "Class", 9), Gear("Dragon Knight", "Class", 9),
+                    // Already enhanced: Lucky Spiral Carve (pattern 9, proc 2), Ravenous (Forge pattern, proc 15), Lucky and
+                    // Forge helms, Vainglory (24) and Lament (30) capes; one more sword for Draco Knight's Valiance.
+                    Gear("Zz Sword A", "Sword", 9, 2), Gear("Zz Sword B", "Sword", 10, 15), Gear("Zz Sword C", "Sword", 10, 9),
+                    Gear("Zz Helm A", "Helm", 9), Gear("Zz Helm B", "Helm", 10),
+                    Gear("Zz Cape A", "Cape", 24), Gear("Zz Cape B", "Cape", 30),
+                    new() { Name = "Fate Tonic", Category = "Item", Quantity = 99, MaxStack = 300 },
+                    new() { Name = "Potent Battle Elixir", Category = "Item", Quantity = 99, MaxStack = 300 },
+                    new() { Name = "Felicitous Philtre", Category = "Item", Quantity = 99, MaxStack = 300 },
+                    // Draco Knight's UltrasLW consumables, stocked: crafting goes through PotionBuyer's Alchemy grind.
+                    new() { Name = "Sage Tonic", Category = "Item", Quantity = 99, MaxStack = 300 },
+                    new() { Name = "Potent Destruction Elixir", Category = "Item", Quantity = 99, MaxStack = 300 },
+                    new() { Name = "Potent Honor Potion", Category = "Item", Quantity = 99, MaxStack = 300 }
+                },
+                Options = new(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["PlanFile"] = System.Text.Json.JsonSerializer.SerializeToElement(planPath),
+                    ["AdvancedSkillsFile"] = System.Text.Json.JsonSerializer.SerializeToElement(skillsPath),
+                    ["SkipOption"] = System.Text.Json.JsonSerializer.SerializeToElement(true)
+                },
+                Limits = new LimitsSetup { MaxVirtualMinutes = 240 }
+            }
+        });
+
+        var first = Run();
+        Assert(first.Outcome == SimulationOutcome.Completed, $"The bench must complete ({first.Outcome}: {first.StopReason} {first.ExceptionText})");
+        Assert(first.UnimplementedCalls.Count == 0, $"The bench must only use simulated API members, touched: {string.Join(", ", first.UnimplementedCalls.Keys)}");
+        var resultsPath = Path.Combine(Path.GetDirectoryName(planPath)!, "class_bench_results.json");
+        var resultsText = File.ReadAllText(resultsPath);
+        Assert(!resultsText.Contains("SecretBencher", StringComparison.OrdinalIgnoreCase), "The results must never contain the character name");
+        var results = System.Text.Json.JsonDocument.Parse(resultsText).RootElement;
+        string ClassStatus(string n) => results.GetProperty("classes").GetProperty(n).GetProperty("status").GetString()!;
+        Assert(ClassStatus("Zz Bench Mage") == "done" && ClassStatus("Zz No Rotation") == "untested" &&
+               ClassStatus("Draco Knight") == "done" && ClassStatus("Dragon Knight") == "duplicate" &&
+               results.GetProperty("classes").GetProperty("Dragon Knight").GetProperty("duplicateOf").GetString() == "Draco Knight",
+            $"Statuses: Zz Bench Mage done, Zz No Rotation untested, Dragon Knight a duplicate of Draco Knight (UltrasLW); got {results.GetProperty("classes")}");
+        var tests = results.GetProperty("tests").EnumerateObject().ToDictionary(p => p.Name, p => p.Value);
+        var mage = tests.Where(t => t.Key.StartsWith("Zz Bench Mage|", StringComparison.Ordinal)).ToList();
+        string Stage(System.Text.Json.JsonElement t) => t.GetProperty("stage").GetString()!;
+        Assert(mage.Count(t => Stage(t.Value) == "build") == 3 && mage.Count(t => Stage(t.Value) == "rotation") == 2 &&
+               mage.Count(t => Stage(t.Value) == "consumables") == 1,
+            $"Zz Bench Mage: 3 builds (one skipped), the best build with the 2 other rotations, then 1 consumable set; got [{string.Join(", ", mage.Select(t => t.Key))}]");
+        Assert(mage.Single(t => t.Key.Contains("|Paid|")).Value.GetProperty("note").GetString()!.Contains("Acheron"),
+            "The Acheron build is skipped with the reason");
+        var done = mage.Where(t => t.Value.GetProperty("status").GetString() == "done").Select(t => t.Value).ToList();
+        Assert(done.Count == 5 && done.All(t => t.GetProperty("rounds").GetArrayLength() == 2 && t.GetProperty("summary").GetProperty("meanDps").GetDouble() > 0),
+            "Every finished test has the plan's 2 rounds and a positive mean DPS (from the dummy's HP)");
+        var consumableTest = done.Single(t => Stage(t) == "consumables");
+        Assert(consumableTest.GetProperty("consumables").EnumerateArray().Select(x => x.GetString()).Contains("Battle Elixir"),
+            "The consumable test keeps the guide's names (the alias picks the item)");
+        var items = results.GetProperty("items").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetProperty("item").GetString());
+        Assert(items["weapon|Lucky|Spiral_Carve"] == "Zz Sword A" && items["weapon|-|Ravenous"] == "Zz Sword B" && items["helm|-|Forge"] == "Zz Helm B" &&
+               items["cape|-|Vainglory"] == "Zz Cape A" && items["cape|-|Lament"] == "Zz Cape B" && items["helm|Lucky|-"] == "Zz Helm A",
+            $"One item per enhancement, taken already enhanced (Forge-family specials keyed without a pattern); got {results.GetProperty("items")}");
+        Assert(tests.Keys.Any(k => k.StartsWith("Draco Knight|build|UltrasLW DracoKnight|UltrasLW DracoKnight|", StringComparison.Ordinal)),
+            $"Draco Knight runs its UltrasLW preset with the UltrasLW skill engine; got [{string.Join(", ", tests.Keys.Where(k => k.StartsWith("Draco", StringComparison.Ordinal)))}]");
+        Assert(first.ScriptLogs.Any(l => l.Text.Contains("Restoring the gear")), "The gear equipped before the bench is restored");
+
+        var second = Run();
+        Assert(second.Outcome == SimulationOutcome.Completed && second.ScriptLogs.Any(l => l.Text.Contains("This run did 0 test(s)")),
+            "A finished bench must not test again");
+        Console.WriteLine($"   OK: guide read ({plan.Classes.Count} classes, both layouts); bench ran {done.Count} Zz Bench Mage test(s) + Draco Knight, " +
+                          "listed the class without rotation, recorded the UltrasLW duplicate and resumed with nothing left");
+    }
+
+    /// <summary>A minimal .xlsx (inline strings) with the given sheets → cells, enough for <see cref="ClassGuide.ReadWorkbook"/>.</summary>
+    private static void WriteTestWorkbook(string path, Dictionary<string, Dictionary<string, string>> sheets)
+    {
+        using var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create);
+        void Entry(string name, string text)
+        {
+            using var w = new StreamWriter(zip.CreateEntry(name).Open());
+            w.Write(text);
+        }
+        var names = sheets.Keys.ToList();
+        Entry("xl/workbook.xml",
+            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>" +
+            string.Concat(names.Select((n, i) => $"<sheet name=\"{System.Security.SecurityElement.Escape(n)}\" sheetId=\"{i + 1}\" r:id=\"rId{i + 1}\"/>")) + "</sheets></workbook>");
+        Entry("xl/_rels/workbook.xml.rels",
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+            string.Concat(names.Select((_, i) => $"<Relationship Id=\"rId{i + 1}\" Target=\"worksheets/sheet{i + 1}.xml\"/>")) + "</Relationships>");
+        for (var i = 0; i < names.Count; i++)
+            Entry($"xl/worksheets/sheet{i + 1}.xml",
+                "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row>" +
+                string.Concat(sheets[names[i]].Select(c => $"<c r=\"{c.Key}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{System.Security.SecurityElement.Escape(c.Value)}</t></is></c>")) +
+                "</row></sheetData></worksheet>");
     }
 
     private static void TestFarmTargetsWithCarriedOverQuests(SimulationRunner runner, string tempDir)

@@ -38,8 +38,56 @@ internal static class CliEntry
             "snapshot" => RunSnapshot(rest, installation),
             "bug-report" => RunBugReport(rest, installation),
             "harvest-plan" => RunHarvestPlan(rest, installation),
+            "bench-plan" => RunBenchPlan(rest),
             _ => RunUnknown(cmd, installation)
         };
+    }
+
+    /// <summary>
+    /// Work list for tools\skua\SkuaSim_ClassBench.cs from the user's classes guide (.xlsx): per class the builds,
+    /// consumable sets and combos to test. Default: %LOCALAPPDATA%\SkuaSim Bench\class_bench_plan.json, where the Skua script
+    /// looks for it.
+    /// </summary>
+    private static int RunBenchPlan(string[] args)
+    {
+        var guidePath = GetOption(args, "--guide");
+        if (string.IsNullOrWhiteSpace(guidePath) || !File.Exists(guidePath))
+        {
+            Console.Error.WriteLine("Error: give the classes guide spreadsheet with --guide <file.xlsx>.");
+            return 1;
+        }
+        var outPath = Path.GetFullPath(GetOption(args, "--out") ?? GetOption(args, "-o")
+                                       ?? Path.Combine(ClassBenchPlan.DefaultFolder, ClassBenchPlan.DefaultFileName));
+        GuideReadResult guide;
+        try
+        {
+            guide = ClassGuide.Read(guidePath);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or System.Xml.XmlException)
+        {
+            Console.Error.WriteLine($"Error: could not read {Path.GetFileName(guidePath)}: {ex.Message}");
+            return 1;
+        }
+        var plan = ClassBenchPlan.Build(guide, Path.GetFileName(guidePath), DateTime.UtcNow);
+        Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
+        File.WriteAllText(outPath, plan.ToJson());
+
+        Console.WriteLine($"Classes         : {plan.Classes.Count:N0} ({guide.Classes.Count:N0} sheets + {guide.ChronoIndex.Count:N0} {ClassGuide.ChronoIndexSheet} rows)");
+        Console.WriteLine($"Builds          : {plan.Classes.Sum(c => c.Builds.Count):N0} to test, {plan.Classes.Sum(c => c.Skipped.Count):N0} left out " +
+                          $"({string.Join(", ", plan.ExcludedEnhancements)} excluded)");
+        Console.WriteLine($"Consumable sets : {plan.Classes.Sum(c => c.ConsumableSets.Count):N0}");
+        Console.WriteLine($"Combos          : {plan.Classes.Sum(c => c.Combos.Count):N0} explicit guide combos");
+        Console.WriteLine($"Target          : {plan.Monster} ({plan.Map} {plan.Cell}), {plan.Rounds} rounds x {plan.RoundSeconds} s per test");
+        if (plan.Unread.Count > 0)
+        {
+            Console.WriteLine($"Not understood  : {plan.Unread.Count:N0} guide text(s)");
+            foreach (var u in plan.Unread.Take(15))
+                Console.WriteLine($"  {u}");
+            if (plan.Unread.Count > 15)
+                Console.WriteLine($"  ... ({plan.Unread.Count - 15} more in the plan file)");
+        }
+        Console.WriteLine($"Plan written to {outPath}");
+        return 0;
     }
 
     /// <summary>
@@ -866,6 +914,8 @@ internal static class CliEntry
         Console.WriteLine("                                 story scripts to run) and harvest_story_playlist.json (those story scripts as a Skua playlist");
         Console.WriteLine("                                 for the VibeSkua Scheduler). --all: also what is already captured; --reset: archive the progress and");
         Console.WriteLine("                                 start from zero; --retry-failed: try failed stops again (both refuse while clients run; --force)");
+        Console.WriteLine("  skuasim bench-plan --guide <classes guide.xlsx> [--out <file.json>]   Read the builds, consumables and combos of the");
+        Console.WriteLine("                                 classes guide for tools\\skua\\SkuaSim_ClassBench.cs (default: %LOCALAPPDATA%\\SkuaSim Bench\\class_bench_plan.json)");
         Console.WriteLine();
         Console.WriteLine("Run Options:");
         Console.WriteLine("  --scenario, -s <file.json>     Scenario JSON file describing player/world state");
