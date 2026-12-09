@@ -53,7 +53,8 @@ public sealed class CombatApi : ApiBase
 
     public bool AttackPlayer(string name) => false;
 
-    public void CancelAutoAttack() => World.ClearTarget();
+    // Stops the client's auto attack loop only; CancelTarget drops the target.
+    public void CancelAutoAttack() => World.CancelAutoAttack();
 
     public void CancelTarget() => World.ClearTarget();
 
@@ -341,7 +342,7 @@ public sealed class SkillsApi : ApiBase
 
     public int SkillTimeout { get; set; } = -1;
     public int SkillInterval { get; set; } = 100;
-    public bool TimerRunning { get; private set; } = true;
+    public bool TimerRunning => World.SkillExecutorRunning;
     public SkillUseMode SkillUseMode { get; set; } = SkillUseMode.UseIfAvailable;
 
     public bool CanUseSkill(int index)
@@ -359,15 +360,18 @@ public sealed class SkillsApi : ApiBase
         if (!CanUseSkill(index))
             return false;
         World.RecordManualSkillUse(index);
+        // A skill on the target starts combat but does not switch the auto attack loop on (Combat.Attack does).
         if (World.Target is { Alive: true } target)
-            World.Attack(target);
+            World.EngageWithSkill(target);
         return true;
     }
 
-    public void Resume() => TimerRunning = true;
-    public void Pause() => TimerRunning = false;
-    public void LoadAdvanced(string skills, int skillTimeout, SkillUseMode skillMode) => TimerRunning = true;
-    public void LoadAdvanced(string className, bool autoEquip, ClassUseMode useMode)
+    public void Resume() => World.SetSkillExecutorRunning(true);
+    public void Pause() => World.SetSkillExecutorRunning(false);
+    public void LoadAdvanced(string skills, int skillTimeout, SkillUseMode skillMode) =>
+        World.SetRotation(SkillRotation.Parse(skills, skillMode.ToString()), $"skill string \"{skills}\"");
+    public void LoadAdvanced(string className, bool autoEquip, ClassUseMode useMode) => LoadAdvanced(className, useMode.ToString(), autoEquip);
+    public void LoadAdvanced(string className, string mode, bool autoEquip)
     {
         if (autoEquip && !string.IsNullOrWhiteSpace(className))
         {
@@ -375,14 +379,25 @@ public sealed class SkillsApi : ApiBase
             if (item != null)
                 World.Equip(item.ID);
         }
-        TimerRunning = true;
+        World.SetRotation(Ctx.AdvancedSkills.Find(className, mode), $"class '{className}' mode {mode}");
     }
-    public void LoadAdvanced(string className, string mode, bool autoEquip) => LoadAdvanced(className, autoEquip, ClassUseMode.Base);
     // Skua: StartAdvanced = LoadAdvanced + Start (the skill thread). CoreBots.EquipClass uses the class form.
-    public void StartAdvanced(string skills, int skillTimeout, SkillUseMode skillMode) => LoadAdvanced(skills, skillTimeout, skillMode);
-    public void StartAdvanced(string className, bool autoEquip, ClassUseMode useMode) => LoadAdvanced(className, autoEquip, useMode);
-    public void StartAdvanced(string className, string mode, bool autoEquip) => LoadAdvanced(className, mode, autoEquip);
-    public void Start() => TimerRunning = true;
-    public void Stop() => TimerRunning = false;
+    public void StartAdvanced(string skills, int skillTimeout, SkillUseMode skillMode)
+    {
+        LoadAdvanced(skills, skillTimeout, skillMode);
+        Start();
+    }
+    public void StartAdvanced(string className, bool autoEquip, ClassUseMode useMode)
+    {
+        LoadAdvanced(className, autoEquip, useMode);
+        Start();
+    }
+    public void StartAdvanced(string className, string mode, bool autoEquip)
+    {
+        LoadAdvanced(className, mode, autoEquip);
+        Start();
+    }
+    public void Start() => World.SetSkillExecutorRunning(true);
+    public void Stop() => World.SetSkillExecutorRunning(false);
     public void UseBaseProvider() { }
 }

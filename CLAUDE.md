@@ -46,7 +46,9 @@ dotnet run --project src\SkuaSim.UI
     watchdog), `SimulationRunner` (compile → load → run thread → report), `SimulationTrace`.
   - `Proxies/ProxyHub.cs` — `DispatchProxy` that routes every Skua interface member to handlers in `Api/`.
   - `Api/` — the fake Skua APIs. Unimplemented members return defaults and are counted in the report.
-  - `World/` — `SimWorld` (all game state and mechanics), `StatEngine` (AQW stat formulas).
+  - `World/` — `SimWorld` (all game state and mechanics), `StatEngine` (AQW stat formulas). Combat deals the class DPS
+    scaled by the damage sources that fire (`SimWorld.AutoAttack.cs`: auto attack loop, a non-automatic slot 0, the skill
+    executor and the rotation loaded from Skua's (User)AdvancedSkills.json by `SkillRotation.cs`).
   - `Scenarios/` — scenario JSON model + real AQW boost-gear and enhancement-unlock catalogs.
 - `src/SkuaSim.Cli`, `src/SkuaSim.UI` (Avalonia 12 + CommunityToolkit.Mvvm) — thin front-ends over Core.
 - `tools/skua/` — Skua scripts the user runs in Skua/VibeSkua (`SkuaSim_Diagnostic.cs`); `docs/` — bug report template, tester guide.

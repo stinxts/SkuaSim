@@ -60,6 +60,7 @@ internal static class CoreTests
             TestQuestGateNamesResolved(runner, tempDir);
             TestDiagnosticGeneratorAndBugReport(runner, tempDir);
             TestFarmTargetsWithCarriedOverQuests(runner, tempDir);
+            TestAutoAttackAndSkillRotations(installation, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -814,6 +815,151 @@ internal static class CoreTests
             $"Expected realistic Lv1->Lv{nat.FinalState.Level} HP scaling (>400), got MaxHP={nat.FinalState.MaxHealth}");
 
         Console.WriteLine($"   OK: YnR Dodges={ynr1.FinalState.PlayerDodges}, AP Healed={ap.FinalState.TotalHealingDone}/Crits={ap.FinalState.PlayerCrits}, Nat LvUp 1->{nat.FinalState.Level} HP={nat.FinalState.MaxHealth}");
+    }
+
+    /// <summary>
+    /// Auto attack: a class whose slot 0 is not automatic (auto: false, like Chrono ShadowHunter's "Fire!") deals only
+    /// its other skills' share when the rotation never uses skill 0, the full DPS when it does, and nothing with the
+    /// executor stopped until the script fires skill 0. An automatic slot 0 keeps hitting with the executor stopped
+    /// until Combat.CancelAutoAttack, which keeps the target. Rotations come from UserAdvancedSkills.json first.
+    /// </summary>
+    private static void TestAutoAttackAndSkillRotations(SkuaInstallation installation, string tempDir)
+    {
+        Console.WriteLine("28. Testing auto attack: non-automatic slot 0, skill rotations, executor stop and CancelAutoAttack...");
+        var dataPath = Path.Combine(tempDir, "autoattack_gamedata.json");
+        File.WriteAllText(dataPath, """
+        {
+          "SchemaVersion": 5,
+          "Classes": {
+            "Test Gunslinger": {
+              "Name": "Test Gunslinger",
+              "Skills": [
+                { "Slot": 0, "SkillID": 1, "Name": "Fire!", "Type": "aa", "Damage": 1.05, "CooldownMs": 150, "MpCost": 15, "Auto": false },
+                { "Slot": 1, "SkillID": 2, "Name": "Reload", "Type": "i", "Damage": 0, "CooldownMs": 6000 },
+                { "Slot": 2, "SkillID": 3, "Name": "Tracer Rounds", "Type": "i", "Damage": 0, "CooldownMs": 3000, "MpCost": 5 },
+                { "Slot": 3, "SkillID": 4, "Name": "FMJ Rounds", "Type": "p", "Damage": 1.47, "CooldownMs": 1500, "MpCost": 5 },
+                { "Slot": 4, "SkillID": 5, "Name": "Silver Bullet", "Type": "p", "Damage": 0.3, "CooldownMs": 6000, "MpCost": 5 }
+              ]
+            }
+          }
+        }
+        """);
+        // The user's file has the class (Farm without skill 0); the downloaded file's Base would be shadowed by it.
+        var userSkills = Path.Combine(tempDir, "UserAdvancedSkills.json");
+        File.WriteAllText(userSkills, """
+        { "": {}, "Test Gunslinger": {
+            "Farm": { "skillUseMode": "UseIfAvailable", "skills": [ { "skillId": 1, "rules": [ { "type": "Aura", "auraName": "Rounds Empty" } ] }, { "skillId": 2 }, { "skillId": 3 }, { "skillId": 4 } ] },
+            "Base": { "skillUseMode": "WaitForCooldown", "skills": [ { "skillId": 0 }, { "skillId": 3 }, { "skillId": 0 }, { "skillId": 1 }, { "skillId": 4 } ] } } }
+        """);
+        var defaultSkills = Path.Combine(tempDir, "AdvancedSkills.json");
+        File.WriteAllText(defaultSkills, """{ "Test Gunslinger": { "Base": { "skills": [ { "skillId": 4 } ] } } }""");
+
+        var script = Path.Combine(tempDir, "AutoAttackBot.cs");
+        File.WriteAllText(script, """
+        using Skua.Core.Interfaces;
+        using Skua.Core.Models.Skills;
+
+        public class AutoAttackBot
+        {
+            int last = -1;
+            int Delta(IScriptInterface bot)
+            {
+                var hp = bot.Player.Target?.HP ?? -1;
+                var d = last < 0 ? 0 : last - hp;
+                last = hp;
+                return d;
+            }
+
+            public void ScriptMain(IScriptInterface bot)
+            {
+                var cls = bot.Player.CurrentClass?.Name;
+                if (cls == "Test Gunslinger")
+                    bot.Skills.StartAdvanced(cls, false, ClassUseMode.Farm);
+                bot.Combat.Attack("Training Dummy");
+                Delta(bot);
+                bot.Sleep(10000);
+                var first = Delta(bot);
+                if (cls == "Test Gunslinger")
+                {
+                    bot.Skills.StartAdvanced(cls, false, ClassUseMode.Base);
+                    bot.Sleep(10000);
+                    var withSlot0 = Delta(bot);
+                    bot.Skills.Stop();
+                    bot.Sleep(10000);
+                    var stopped = Delta(bot);
+                    for (int i = 0; i < 20; i++) { bot.Skills.UseSkill(0); bot.Sleep(500); }
+                    var manual0 = Delta(bot);
+                    bot.Log($"FARM={first} BASE={withSlot0} STOPPED={stopped} MANUAL0={manual0}");
+                }
+                else
+                {
+                    bot.Skills.Stop();
+                    bot.Sleep(10000);
+                    var autoOnly = Delta(bot);
+                    bot.Combat.CancelAutoAttack();
+                    bot.Sleep(10000);
+                    var cancelled = Delta(bot);
+                    var target = bot.Player.HasTarget;
+                    // A class in no rotations file: Skua loads no skills, only the auto attack hits.
+                    bot.Skills.StartAdvanced(cls, false, ClassUseMode.Base);
+                    bot.Combat.Attack("Training Dummy");
+                    bot.Sleep(10000);
+                    var missing = Delta(bot);
+                    bot.Log($"FULL={first} AUTOONLY={autoOnly} CANCELLED={cancelled} MISSING={missing} TARGET={target}");
+                }
+            }
+        }
+        """);
+
+        SimulationReport Run(string cls) => new SimulationRunner(installation).Run(new SimulationRunOptions
+        {
+            ScriptPath = script,
+            GameDataPath = dataPath,
+            AdvancedSkillsPaths = [userSkills, defaultSkills],
+            Scenario = new Scenario
+            {
+                Name = "Auto attack",
+                Seed = 7,
+                Player = new PlayerSetup { Level = 100, Class = cls, ClassRank = 10, Invulnerable = true, DamagePerSecond = 1000 },
+                Location = new LocationSetup { Map = "dummyarena", Cell = "r1", Pad = "Left" },
+                Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["dummyarena"] = new MapSetup
+                    {
+                        Cells = new List<string> { "Enter", "r1" },
+                        Monsters = new List<MonsterSetup> { new() { Name = "Training Dummy", Cell = "r1", MaxHP = 5_000_000, Level = 1 } }
+                    }
+                },
+                Limits = new LimitsSetup { MaxVirtualMinutes = 10, MaxRealSeconds = 60 }
+            }
+        });
+
+        int Value(string log, string key) => int.Parse(System.Text.RegularExpressions.Regex.Match(log, key + @"=(-?\d+)").Groups[1].Value);
+
+        var gun = Run("Test Gunslinger");
+        Assert(gun.Outcome == SimulationOutcome.Completed, $"Gunslinger run failed: {gun.ExceptionText ?? gun.StopReason}");
+        var g = gun.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("FARM=")) ?? "";
+        Assert(g.Length > 0, "Gunslinger result log missing");
+        int farm = Value(g, "FARM"), full = Value(g, "BASE"), stopped = Value(g, "STOPPED"), manual0 = Value(g, "MANUAL0");
+        Assert(farm > 0 && full > farm * 1.6, $"A rotation with skill 0 must deal about twice the damage of one without it (Fire! is half the class damage): {g}");
+        Assert(stopped == 0, $"Executor stopped + non-automatic slot 0: no damage expected: {g}");
+        Assert(manual0 > 0 && manual0 < full, $"Skills.UseSkill(0) alone must deal the slot-0 share only: {g}");
+        Assert(gun.Warnings.Any(w => w.Text.Contains("'Fire!' is not automatic") && w.Text.Contains("UserAdvancedSkills.json: Test Gunslinger/Farm")),
+            "Expected the non-automatic slot 0 warning naming the user's Farm rotation");
+        Assert(gun.Warnings.Any(w => w.Text.Contains("deals no damage")), "Expected the no-damage warning while nothing fires");
+
+        var war = Run("Warrior");
+        Assert(war.Outcome == SimulationOutcome.Completed, $"Warrior run failed: {war.ExceptionText ?? war.StopReason}");
+        var w = war.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("FULL=")) ?? "";
+        int wFull = Value(w, "FULL"), autoOnly = Value(w, "AUTOONLY"), cancelled = Value(w, "CANCELLED");
+        Assert(autoOnly > 0 && autoOnly < wFull, $"Executor stopped: an automatic slot 0 keeps hitting, with its share only: {w}");
+        Assert(cancelled == 0 && w.Contains("TARGET=True"), $"CancelAutoAttack stops the hits and keeps the target: {w}");
+        Assert(!war.Warnings.Any(x => x.Text.Contains("is not automatic")), "An automatic slot 0 must not warn");
+        var missing = Value(w, "MISSING");
+        Assert(missing > 0 && missing < wFull * 0.6, $"A class in no rotations file must deal the auto attack share only: {w}");
+        Assert(war.Warnings.Any(x => x.Text.Contains("No skill rotation for class 'Warrior'")), "Expected the missing-rotation warning");
+
+        Console.WriteLine($"   OK: gunslinger {g}; warrior {w}");
     }
 
     private static void TestCatalogClassCalibration(SkuaInstallation installation, string tempDir)

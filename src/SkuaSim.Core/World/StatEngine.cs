@@ -549,7 +549,8 @@ public static class StatEngine
                         Range = c.Range,
                         MinTargets = c.MinTargets,
                         MaxTargets = c.MaxTargets,
-                        Auto = c.Auto || i == 0,
+                        // As captured (the packet's "auto"): a non-automatic slot 0 only fires when the rotation uses it.
+                        Auto = c.Auto,
                         IsOk = i <= 2 || (i == 3 && rank >= 2) || (i == 4 && rank >= 3) || (i == 5 && rank >= 5),
                         Locked = !((i <= 2) || (i == 3 && rank >= 2) || (i == 4 && rank >= 3) || (i == 5 && rank >= 5))
                     });

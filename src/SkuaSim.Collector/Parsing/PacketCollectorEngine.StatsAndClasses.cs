@@ -377,7 +377,8 @@ public sealed partial class PacketCollectorEngine
                         range: ParseInt(so["range"], 300),
                         minTargets: Math.Max(1, ParseInt(so["tgtMin"], 1)),
                         maxTargets: Math.Max(1, ParseInt(so["tgtMax"], 1)),
-                        auto: ParseBool(so["auto"])));
+                        // Slot 0 without the key keeps the old assumption (automatic); real samples always carry it.
+                        auto: ParseBool(so["auto"], fallback: i == 0)));
                 }
 
                 if (skills.Count > 0)
@@ -868,7 +869,8 @@ public sealed partial class PacketCollectorEngine
             Range = range > 0 ? range : 300,
             MinTargets = Math.Max(1, minTargets),
             MaxTargets = Math.Max(1, maxTargets),
-            Auto = auto || slot == 0,
+            // Kept as sent: some classes have a non-automatic slot 0 (e.g. Chrono ShadowHunter's "Fire!").
+            Auto = auto,
             IsHealHint = isHeal,
             IsDotOrHotHint = isDotHot,
             IsSelfBuffHint = isSelfBuff

@@ -24,6 +24,11 @@ public sealed class SimulationRunOptions
     /// <summary>Local AQW server list (default: servers.json next to gamedata.json). A scenario "servers" list wins.</summary>
     public string? ServersPath { get; init; }
     /// <summary>
+    /// Skill rotations files in priority order (default: the Skua data folder's UserAdvancedSkills.json, then
+    /// AdvancedSkills.json, then Scripts\Skills\AdvancedSkills.json).
+    /// </summary>
+    public IReadOnlyList<string>? AdvancedSkillsPaths { get; init; }
+    /// <summary>
     /// Frozen data snapshot (name under data\snapshots\ or folder path); overrides the scenario's <c>dataSnapshot</c>
     /// and every data path above.
     /// </summary>
@@ -292,6 +297,10 @@ public sealed class SimulationRunner
             if (ctx.Calendar == null)
                 trace.Warn($"AE calendar server boosts are enabled but no calendar was found at '{calendarPath}'. Run 'skuasim calendar-update' first; no calendar boosts are applied.");
         }
+
+        // Skill rotations: the snapshot's copies (never the live files), else the Skua data folder's.
+        var advancedSkillsPaths = snapshot?.AdvancedSkillsPaths ?? options.AdvancedSkillsPaths ?? DefaultAdvancedSkillsPaths(_installation);
+        ctx.AdvancedSkills = World.AdvancedSkillSets.Load(advancedSkillsPaths, trace.Warn);
 
         // Server list: the scenario's, else the snapshot's copy (never the live file), else data\servers.json.
         if (scenario.Servers is { Count: > 0 } scenarioServers)
@@ -834,6 +843,17 @@ public sealed class SimulationRunner
     /// <summary>Where the local AQW server list lives: next to the AE calendar (normally the workspace "data\" folder).</summary>
     public string FindDefaultServersPath() =>
         Path.Combine(Path.GetDirectoryName(FindDefaultCalendarPath())!, AqwServerList.DefaultFileName);
+
+    /// <summary>
+    /// Skua's skill rotations files in priority order: the user's edits (UserAdvancedSkills.json), then the downloaded
+    /// AdvancedSkills.json (data folder, else Scripts\Skills\).
+    /// </summary>
+    public static IReadOnlyList<string> DefaultAdvancedSkillsPaths(SkuaInstallation installation) =>
+    [
+        Path.Combine(installation.UserDataDirectory, DataSnapshot.UserAdvancedSkillsFileName),
+        Path.Combine(installation.UserDataDirectory, DataSnapshot.AdvancedSkillsFileName),
+        Path.Combine(installation.ScriptsDirectory, "Skills", DataSnapshot.AdvancedSkillsFileName)
+    ];
 
     private sealed class SimScriptLoadContext : AssemblyLoadContext
     {

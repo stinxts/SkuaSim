@@ -131,15 +131,6 @@ public sealed partial class SimWorld
             Health = Math.Min(MaxHealth, Health + healed);
     }
 
-    public void RecordManualSkillUse(int index)
-    {
-        lock (Sync)
-        {
-            if (index >= 0 && index < Skills.Length)
-                Skills[index].LastUse = Now;
-        }
-    }
-
     public bool EnhanceItem(int targetItemId, int shopEnhItemId, int shopId)
     {
         lock (Sync)

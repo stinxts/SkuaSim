@@ -1258,7 +1258,13 @@ public sealed partial class SimWorld
 
     // ================================================================ Combat
 
-    public bool Attack(SimMonster? monster)
+    /// <summary>Attacks a monster and starts the auto attack loop (Skua's Combat.Attack, Kill and Hunt).</summary>
+    public bool Attack(SimMonster? monster) => Engage(monster, startAutoAttack: true);
+
+    /// <summary>Engages a monster with a skill (Skills.UseSkill): combat starts, the auto attack state is left as it is.</summary>
+    public bool EngageWithSkill(SimMonster? monster) => Engage(monster, startAutoAttack: false);
+
+    private bool Engage(SimMonster? monster, bool startAutoAttack)
     {
         lock (Sync)
         {
@@ -1267,6 +1273,8 @@ public sealed partial class SimWorld
             ApplyNaturalOutOfCombatRegen();
             if (Target != monster)
                 Trace.Info($"Attacking {monster.Name} (MapID {monster.MapID}, HP {monster.HP}/{monster.MaxHP})");
+            if (startAutoAttack)
+                AutoAttacking = true;
             Target = monster;
             InCombatUntilMs = Now + 2000;
             if (!_combatTickerActive)
@@ -1287,7 +1295,10 @@ public sealed partial class SimWorld
     public void ClearTarget()
     {
         lock (Sync)
+        {
             Target = null;
+            AutoAttacking = false;
+        }
     }
 
     public void ExitCombat()
@@ -1295,6 +1306,7 @@ public sealed partial class SimWorld
         lock (Sync)
         {
             Target = null;
+            AutoAttacking = false;
             InCombatUntilMs = Now;
         }
     }
@@ -1309,12 +1321,22 @@ public sealed partial class SimWorld
             if (!Alive || target == null || !target.Alive || !Eq(target.Cell, Cell))
             {
                 if (target != null && !target.Alive)
+                {
                     Target = null;
+                    AutoAttacking = false;
+                }
                 _combatTickerActive = false;
                 return false;
             }
 
             var damage = RollCombatDamageTick(target, out var isCrit);
+            // The roll always happens (same RNG sequence); the share only scales it when a damage source does not fire.
+            var share = DamageSourceShare();
+            if (share < 1.0)
+            {
+                damage = (int)Math.Round(damage * share);
+                isCrit &= damage > 0;
+            }
             target.Engaged = true;
             if (BossMechanics.ProtectorFor(MapName, target, Map?.Monsters) is { } protector)
             {
@@ -1328,7 +1350,8 @@ public sealed partial class SimWorld
             }
             else if (_lastInvulnerableNote == target)
                 _lastInvulnerableNote = null;
-            PlayerAttacks++;
+            if (share > 0)
+                PlayerAttacks++;
             if (isCrit)
                 PlayerCrits++;
             TotalDamageDealt += damage;
@@ -1341,6 +1364,7 @@ public sealed partial class SimWorld
             if (target.HP <= 0)
             {
                 Target = null;
+                AutoAttacking = false;
                 _combatTickerActive = false;
                 OnMonsterDeath(target);
                 return false;

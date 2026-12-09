@@ -40,6 +40,8 @@ public sealed class SimContext
     public SimWorld World { get; }
 
     /// <summary>Local AE calendar snapshot (only loaded when the scenario enables calendar server boosts).</summary>
+    /// <summary>Skua's class skill rotations (UserAdvancedSkills.json, AdvancedSkills.json), from the install or the snapshot.</summary>
+    public SkuaSim.Core.World.AdvancedSkillSets AdvancedSkills { get; set; } = SkuaSim.Core.World.AdvancedSkillSets.Empty;
     public AeCalendar? Calendar { get; set; }
     public string? CalendarPath { get; set; }
 

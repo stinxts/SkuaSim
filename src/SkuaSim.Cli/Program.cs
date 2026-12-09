@@ -670,7 +670,8 @@ internal static class CliEntry
         var serversPath = GetOption(args, "--servers") ?? runner.FindDefaultServersPath();
         try
         {
-            var snapshot = DataSnapshot.Create(name, gameDataPath, questDataPath, calendarPath, root, DateTime.UtcNow, GetOption(args, "--note"), serversPath);
+            var snapshot = DataSnapshot.Create(name, gameDataPath, questDataPath, calendarPath, root, DateTime.UtcNow, GetOption(args, "--note"), serversPath,
+                SimulationRunner.DefaultAdvancedSkillsPaths(installation));
             var m = snapshot.Manifest;
             Console.WriteLine($"Snapshot {snapshot.Describe()} saved to {snapshot.Directory}");
             foreach (var f in m.Files)

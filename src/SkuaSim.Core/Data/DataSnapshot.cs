@@ -47,6 +47,8 @@ public sealed class DataSnapshot
     public const string ManifestFileName = "snapshot.json";
     public const string GameDataFileName = "gamedata.json";
     public const string QuestDataFileName = "QuestData.json";
+    public const string UserAdvancedSkillsFileName = "UserAdvancedSkills.json";
+    public const string AdvancedSkillsFileName = "AdvancedSkills.json";
 
     private static readonly JsonSerializerOptions ManifestJson = new() { WriteIndented = true };
 
@@ -66,6 +68,9 @@ public sealed class DataSnapshot
     public string CalendarPath => Path.Combine(Directory, AeCalendar.DefaultFileName);
     /// <summary>Server list inside the snapshot (may be absent: the run then uses the synthesized stand-in, never the live one).</summary>
     public string ServersPath => Path.Combine(Directory, AqwServerList.DefaultFileName);
+    /// <summary>Skill rotations inside the snapshot, in priority order (absent in older snapshots: no rotations, never the live files).</summary>
+    public IReadOnlyList<string> AdvancedSkillsPaths =>
+        [Path.Combine(Directory, UserAdvancedSkillsFileName), Path.Combine(Directory, AdvancedSkillsFileName)];
 
     private DataSnapshot(string directory, DataSnapshotManifest manifest)
     {
@@ -111,7 +116,8 @@ public sealed class DataSnapshot
     /// already exists (snapshots are never overwritten). <paramref name="createdUtc"/> is metadata only.
     /// </summary>
     public static DataSnapshot Create(string name, string gameDataPath, string? questDataPath, string? calendarPath,
-        string snapshotsRoot, DateTime createdUtc, string? note = null, string? serversPath = null)
+        string snapshotsRoot, DateTime createdUtc, string? note = null, string? serversPath = null,
+        IReadOnlyList<string>? advancedSkillsPaths = null)
     {
         if (!IsValidName(name))
             throw new ArgumentException($"Invalid snapshot name '{name}' (use letters, digits, '-', '_' or '.').", nameof(name));
@@ -146,6 +152,16 @@ public sealed class DataSnapshot
             {
                 sources.Add(Describe(serversPath, Path.GetFullPath(serversPath)));
                 File.Copy(serversPath, Path.Combine(tmp, AqwServerList.DefaultFileName));
+            }
+            // Skill rotations: the first existing file of each name (the user's edits, then the downloaded set).
+            foreach (var path in advancedSkillsPaths ?? [])
+            {
+                var target = Path.Combine(tmp, Path.GetFileName(path));
+                if (File.Exists(path) && !File.Exists(target))
+                {
+                    sources.Add(Describe(path, Path.GetFullPath(path)));
+                    File.Copy(path, target);
+                }
             }
 
             var monsters = catalog.Captured.Monsters.Values;
