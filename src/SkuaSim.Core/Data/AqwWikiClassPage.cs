@@ -196,6 +196,7 @@ public static partial class AqwWikiClassPage
                 record.DesignNotes.Add(new DesignNotesLink { Title = Clean(StripTags(m.Groups["text"].Value)), Url = href });
         }
 
+        header = ExtractReleases(header, record);
         ParseHeader(header, record);
         ParseSkills(skillsHtml, record);
         ParseTrailer(trailer, record);
@@ -252,6 +253,42 @@ public static partial class AqwWikiClassPage
     }
 
     private static readonly string[] SkillLabels = ["Rank Needed", "Mana Cost", "Cooldown", "Cool Down", "Type", "Range", "Description", "Notes", "Note"];
+
+    /// <summary>
+    /// Release tabs above the skills (Dark BattleMage Seasonal / 2014 / 2013, Evolved ClawSuit 11 / 10…): every tab of the
+    /// header's tab view holds bold-label shop fields. Each tab becomes a <see cref="WikiRelease"/>; the header keeps
+    /// only the first tab (the current release). Tab views whose tabs hold no labels (Male/Female pictures) are left alone.
+    /// </summary>
+    private static string ExtractReleases(string header, WikiClassRecord record)
+    {
+        var navAttr = header.IndexOf("class=\"yui-navset\"", StringComparison.Ordinal);
+        if (navAttr < 0)
+            return header;
+        var open = header.LastIndexOf("<div", navAttr, StringComparison.Ordinal);
+        var (inner, end) = open < 0 ? (null, 0) : BalancedDivInner(header, open);
+        if (inner == null)
+            return header;
+        var names = TabNameRegex().Matches(inner).Select(m => Clean(StripTags(m.Groups[1].Value))).ToList();
+        var tabs = new List<string>();
+        for (var pos = inner.IndexOf("<div id=\"wiki-tab-", StringComparison.Ordinal); pos >= 0;)
+        {
+            var (tab, after) = BalancedDivInner(inner, pos);
+            if (tab == null)
+                break;
+            tabs.Add(tab);
+            pos = inner.IndexOf("<div id=\"wiki-tab-", after, StringComparison.Ordinal);
+        }
+        if (names.Count < 2 || tabs.Count != names.Count || tabs.Any(t => !LabelRegex().IsMatch(t)))
+            return header;
+        for (var i = 0; i < tabs.Count; i++)
+        {
+            var (preamble, fields) = Fields(LinesOf(tabs[i]));
+            foreach (var line in preamble.Where(l => !OnlyImageTagsRegex().IsMatch(l)))
+                record.Unparsed.Add(new UnparsedText { Where = "release:" + names[i], Reason = "text before the first label", Text = line });
+            record.Releases.Add(new WikiRelease { Name = names[i], Fields = fields });
+        }
+        return header[..open] + tabs[0] + header[end..];
+    }
 
     /// <summary>The run of top-level collapsible blocks right after a bold "Skills:" label, or null when the page has none.</summary>
     private static (int Start, int End)? LegacySkillBlocks(string content)
@@ -590,6 +627,8 @@ public static partial class AqwWikiClassPage
     // Both nestings occur on the wiki: bold around the underline span (most pages) and the span around the bold (e.g. Royal BattleMage).
     [GeneratedRegex(@"<strong>\s*<span style=""text-decoration: underline;"">(?<t>.*?)</span>\s*</strong>|<span style=""text-decoration: underline;"">\s*<strong>(?<t>.*?)</strong>\s*</span>", RegexOptions.Singleline)]
     private static partial Regex SkillTitleRegex();
+    [GeneratedRegex(@"<li[^>]*>\s*<a[^>]*>\s*<em>(.*?)</em>\s*</a>\s*</li>", RegexOptions.Singleline)]
+    private static partial Regex TabNameRegex();
     [GeneratedRegex(@"<div class=""image-container[^""]*"">.*?</div>", RegexOptions.Singleline)]
     private static partial Regex ImageContainerRegex();
     [GeneratedRegex(@"<img[^>]*src=""[^""]*/image-tags/([A-Za-z0-9_-]+)\.png""[^>]*/?>")]

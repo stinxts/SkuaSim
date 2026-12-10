@@ -224,12 +224,26 @@ public sealed class WikiClassRecord
 
     public List<UnparsedText> Unparsed { get; set; } = new();
 
+    /// <summary>
+    /// Releases shown as tabs above the skills (e.g. Dark BattleMage Seasonal / 2014 / 2013): each tab holds only its
+    /// shop fields (Location, Price, Sellback, Note…) and every release shares the page's one skill list. The first tab
+    /// (the current release) also fills the record's own header fields. Empty for pages without such tabs.
+    /// </summary>
+    public List<WikiRelease> Releases { get; set; } = new();
+
     /// <summary>Names that asked for this page (captured class names, CLI names, list entries).</summary>
     public List<string> RequestedAs { get; set; } = new();
     public ClassLinks Links { get; set; } = new();
 }
 
 /// <summary>One skill or passive block of a class page.</summary>
+/// <summary>One release tab of a class page: its tab title and its bold-label fields, verbatim.</summary>
+public sealed class WikiRelease
+{
+    public string Name { get; set; } = "";
+    public List<WikiField> Fields { get; set; } = new();
+}
+
 public sealed class WikiSkill
 {
     /// <summary>0-based position among the page's skill blocks (actives and passives together, page order).</summary>

@@ -85,6 +85,40 @@ internal static class AqwWikiClassCatalogTests
         Check(entries.Count == 58 && entries.Any(e => e.Slug == "rogue") && entries.Select(e => e.Slug).Distinct().Count() == entries.Count,
             $"list entries: 58 unique incl. rogue (got {entries.Count})");
 
+        // --- /classes, the full class list: 27 list boxes (one per letter, the first one empty) are all read.
+        var all = AqwWikiClassPage.ListEntries(Page("classes"));
+        Check(all.Count == 373 && all.Any(e => e.Title == "Dark BattleMage (Non-Legend)") && all.Any(e => e.Slug == "classic-legion-doomknight-ac"),
+            $"/classes: 373 unique entries from every list box (got {all.Count})");
+
+        // --- Page variants met in the first full download (2026-12-10).
+        // Royal BattleMage: the underline span wraps the bold skill title (other pages: bold around the span).
+        var rbm = AqwWikiClassPage.ParseClass(Page("royal-battlemage"), "royal-battlemage", Fetched);
+        Check(rbm.ParseStatus == WikiParseStatus.Complete &&
+              rbm.Skills.Select(s => s.Name).SequenceEqual(["Arcane Strike", "Arcane Devastation", "Arcane Fire", "Explosive Shield", "Enchanted Blade"]),
+            "Royal BattleMage skill titles in both nestings: " + string.Join(", ", rbm.Skills.Select(s => s.Name)));
+        // Classic Legion DoomKnight (AC): no skills div, the skill blocks follow the bold "Skills:" label.
+        var cldk = AqwWikiClassPage.ParseClass(Page("classic-legion-doomknight-ac"), "classic-legion-doomknight-ac", Fetched);
+        Check(cldk.ParseStatus == WikiParseStatus.Complete &&
+              cldk.Skills.Select(s => s.Name).SequenceEqual(["Auto Attack", "Touch of Doom", "Soul Siphon", "Legion Dark Blast", "Imminent Doom"]) &&
+              cldk.Passives.Select(p => p.Name).SequenceEqual(["Dages' Favor", "Strength of the Legion", "Doom Armor"]) && cldk.HasRank10Passive,
+            $"CLDK legacy layout ({cldk.ParseStatus}: {string.Join(" | ", cldk.ParseProblems)})");
+        // Troll Spellsmith (0 AC): "Rank Needed: Rank 10".
+        var troll = AqwWikiClassPage.ParseClass(Page("troll-spellsmith-0-ac"), "troll-spellsmith-0-ac", Fetched);
+        Check(troll.ParseStatus == WikiParseStatus.Complete && troll.Passives.Single(p => p.Name == "Troll Control").RankNeeded == 10,
+            "Troll Control: 'Rank 10' read as rank 10");
+        // Dark BattleMage (Non-Legend): three release tabs with shop fields above one shared skill list.
+        var dbm = AqwWikiClassPage.ParseClass(Page("dark-battlemage-non-legend"), "dark-battlemage-non-legend", Fetched);
+        Check(dbm.ParseStatus == WikiParseStatus.Complete && dbm.Skills.Count == 5 && dbm.Passives.Count == 3,
+            $"DBM complete with one skill list ({dbm.ParseStatus}: {string.Join(" | ", dbm.ParseProblems)})");
+        Check(dbm.Releases.Select(r => r.Name).SequenceEqual(["Dark BattleMage (Seasonal Version)", "Dark BattleMage (2014 Version)", "Dark BattleMage (2013 Version)"]),
+            "DBM releases: " + string.Join(", ", dbm.Releases.Select(r => r.Name)));
+        Check(dbm.Releases[2].Fields.Any(f => f.Label == "Note" && f.Raw.Contains("Dark BattleMage 13", StringComparison.Ordinal)) &&
+              dbm.Releases[1].Fields.Any(f => f.Label == "Locations") && dbm.Releases[1].Fields.All(f => f.Label != "Stat Model"),
+            "each release keeps its own fields (2013: Note; 2014: Locations, no Stat Model)");
+        Check(dbm.StatModel == "Power Caster" && dbm.Fields.Count(f => f.Label == "Price") == 1 && dbm.Fields.Single(f => f.Label == "Price").Raw == "2,000 AC",
+            "the header holds the first (current) release only");
+        Check(rogue.Releases.Count == 0 && cldk.Releases.Count == 0, "pages without release tabs have no releases");
+
         // --- robots.txt as served on 2026-12-10: class pages allowed, the paging patterns disallowed.
         var robots = RobotsRules.Parse(File.ReadAllText(Path.Combine(fixtures, "robots.txt")), AqwWikiFetcher.UserAgent);
         Check(robots.Allows("/rogue") && !robots.Allows("/classes/p/2/p/3/"), "robots.txt rules");

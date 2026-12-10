@@ -212,8 +212,10 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
   then the wiki list `--list classes` (373 pages, 279 classes known, 277 with a page: 272 complete, 5 partial, 0 failed;
   list boxes are read all, not only the first; older pages with skill blocks right after a bold "Skills:" label; "Special
   Skills", "Alpha Starting Weapon", "Tank Melee", "Stat Mode"). Partial, by hand: the markup errors above, ClawSuit
-  (Jacknife Frost "Mana Cost" without a colon), Glacial Berserker (AC) ("Old" item text inside the skills div). Open:
-  pages with version tabs (Dark BattleMage (Non-Legend), Evolved ClawSuit, Prismatic ClawSuit) need one record per version): `skuasim classes-update` downloads the wiki class lists and every class page
+  (Jacknife Frost "Mana Cost" without a colon), Glacial Berserker (AC) ("Old" item text inside the skills div). Release
+  tabs (Dark BattleMage (Non-Legend), Evolved ClawSuit, Prismatic ClawSuit) hold only shop fields over one shared skill
+  list: kept as `Releases` on the one record, the first tab fills the header (274 complete, 3 partial). Core test 32 now
+  also covers /classes, Royal BattleMage, Classic Legion DoomKnight, Troll Spellsmith and Dark BattleMage): `skuasim classes-update` downloads the wiki class lists and every class page
   (rate-limited, cached, resumable; simulations stay offline like `calendar-update`) into `data\aqw_classes.json`: per
   class the parsed fields, the raw Description / Special Effects / Notes text, variants and "same skills as" siblings
   (one spec per skill set), and links to the AdvancedSkills.json name, the captured class and the AE calendar class
