@@ -200,7 +200,7 @@ public static partial class AqwWikiClassPage
     }
 
     private static readonly string[] HeaderLabels =
-        ["Locations", "Price", "Sellback", "Starting Weapon", "Weapon Damage", "Description", "Stat Model", "Special Effects", "Skills",
+        ["Location", "Locations", "Price", "Sellback", "Starting Weapon", "Weapon Damage", "Description", "Stat Model", "Special Effects", "Special Effect", "Skills",
          "Rarity", "Base Level", "Required Reputation", "Required Level", "Required Rank", "Note", "Notes"];
 
     private static void ParseHeader(string header, WikiClassRecord record)
@@ -224,7 +224,7 @@ public static partial class AqwWikiClassPage
             {
                 case "Description": record.Description = f.Raw; break;
                 case "Stat Model": record.StatModel = f.Raw; break;
-                case "Special Effects": record.SpecialEffects = f.Raw; break;
+                case "Special Effects" or "Special Effect": record.SpecialEffects = f.Raw; break;
                 case "Weapon Damage":
                     var pct = PercentRegex().Match(f.Raw);
                     record.WeaponDamagePercent = Number(pct.Success ? pct.Groups[1].Value : null, "%", f.Raw, record.Url);
@@ -235,7 +235,7 @@ public static partial class AqwWikiClassPage
         }
     }
 
-    private static readonly string[] SkillLabels = ["Rank Needed", "Mana Cost", "Cooldown", "Type", "Range", "Description", "Notes", "Note"];
+    private static readonly string[] SkillLabels = ["Rank Needed", "Mana Cost", "Cooldown", "Cool Down", "Type", "Range", "Description", "Notes", "Note"];
 
     private static void ParseSkills(string skillsHtml, WikiClassRecord record)
     {
@@ -263,7 +263,7 @@ public static partial class AqwWikiClassPage
             var titleMatch = SkillTitleRegex().Match(block);
             if (titleMatch.Success)
             {
-                skill.Name = Clean(StripTags(titleMatch.Groups[1].Value));
+                skill.Name = Clean(StripTags(titleMatch.Groups["t"].Value));
                 block = block.Remove(titleMatch.Index, titleMatch.Length);
             }
             var where = "skill:" + (skill.Name.Length > 0 ? skill.Name : "#" + i);
@@ -276,14 +276,18 @@ public static partial class AqwWikiClassPage
                 switch (f.Label)
                 {
                     case "Rank Needed":
-                        skill.RankNeeded = int.TryParse(f.Raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var rank) ? rank : null;
+                        // Some pages write "Rank 10" (Troll Spellsmith); the number is the same.
+                        var rankText = f.Raw.Trim();
+                        if (rankText.StartsWith("Rank ", StringComparison.OrdinalIgnoreCase))
+                            rankText = rankText[5..].Trim();
+                        skill.RankNeeded = int.TryParse(rankText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rank) ? rank : null;
                         if (skill.RankNeeded == null)
                             skill.Unparsed.Add(new UnparsedText { Where = where, Reason = "Rank Needed is not a whole number", Text = f.Raw });
                         break;
                     case "Mana Cost":
                         skill.ManaCost = LeadingNumber(f.Raw, "Mana", "mana", record.Url);
                         break;
-                    case "Cooldown":
+                    case "Cooldown" or "Cool Down": // "Cool Down": SwordMaster
                         skill.CooldownSeconds = LeadingNumber(f.Raw, "Seconds?", "s", record.Url);
                         break;
                     case "Type": skill.Type = f.Raw; break;
@@ -541,7 +545,8 @@ public static partial class AqwWikiClassPage
     private static partial Regex AnchorRegex();
     [GeneratedRegex(@"<strong>\s*([^<:]{1,40}?)\s*(?::\s*</strong>|</strong>\s*:)")]
     private static partial Regex LabelRegex();
-    [GeneratedRegex(@"<strong>\s*<span style=""text-decoration: underline;"">(.*?)</span>\s*</strong>", RegexOptions.Singleline)]
+    // Both nestings occur on the wiki: bold around the underline span (most pages) and the span around the bold (e.g. Royal BattleMage).
+    [GeneratedRegex(@"<strong>\s*<span style=""text-decoration: underline;"">(?<t>.*?)</span>\s*</strong>|<span style=""text-decoration: underline;"">\s*<strong>(?<t>.*?)</strong>\s*</span>", RegexOptions.Singleline)]
     private static partial Regex SkillTitleRegex();
     [GeneratedRegex(@"<div class=""image-container[^""]*"">.*?</div>", RegexOptions.Singleline)]
     private static partial Regex ImageContainerRegex();
