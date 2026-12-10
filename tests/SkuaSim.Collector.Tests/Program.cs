@@ -2264,6 +2264,156 @@ try
         Console.WriteLine("   OK: own mana by cause (casts per actRef, ticks, hits taken, quiet idle/combat, uotls), max/gap/death/class resets, profiles, merge, privacy");
     }
 
+    Console.WriteLine("20. Testing collector 1.8.1 mana context (own damage / own HP max, target HP max, HP %, $cmc, all-avoided intervals)...");
+    {
+        // Real anonymized packets from packet_schemas.json (2026-11-19/21); "<SELF>" becomes this test's player as in test 19.
+        static string Self(string dataObj) =>
+            "{\"params\":{\"type\":\"json\",\"dataObj\":" + dataObj.Replace("p:<SELF>", "p:4242").Replace("\"<SELF>\"", "\"selfname\"") + "}}";
+        // icestormarena room with its Icewing Grunt at MonMapID 13 (MonID 3987, r7, level 20, intHPMax 1430: the values the
+        // collector stored from the real moveToArea in the local gamedata.json; same packet shape as test 8's wolfMap).
+        const string iceMap = """{ "params": { "type": "json", "dataObj": {"cmd":"moveToArea","strMapName":"icestormarena","mondef":[{"sRace":"Elemental","strMonName":"Icewing Grunt","intLevel":20,"MonID":3987}],"monmap":[{"MonID":3987,"strFrame":"r7","MonMapID":13}],"monBranch":[{"intHP":1430,"intHPMax":1430,"iLvl":20,"wDPS":10,"MonMapID":13,"MonID":3987}]} } }""";
+        // icestormarena (shape ct|icestormarena|cmd,p): own HP 672, own mana 87.
+        const string quiet87 = """{"p":{"<ALLY_1>":{"intHP":817,"intMP":84,"intSP":100},"<SELF>":{"intHP":672,"intMP":87,"intSP":100}},"cmd":"ct"}""";
+        // icestormarena: own a1 hit of 89 on m:13, own mana 79, no own HP in the packet.
+        const string a1OnGrunt = """
+        {"cmd":"ct","sarsa":[{"iRes":1,"cInf":"p:<SELF>","actID":4,"a":[{"actRef":"a1","tInf":"m:13","hp":89,"type":"hit"}]}],"anims":[{"tInf":"m:13","animStr":"Attack4","cInf":"p:<SELF>","fx":"m","strFrame":"r7"}],"p":{"<SELF>":{"intMP":79}},"m":{"13":{"intHP":748}},"a":[{"tInf":"m:13","cmd":"aura+","auras":[{"nam":"Viper's Kiss","passive":false,"casterType":"p","dur":7,"icon":"isp1","casterId":"<SELF_ID>","isNew":true,"ts":1795060603102,"t":"s"}],"cInf":"p:<SELF>"}]}
+        """;
+        // oaklore: the full "stu" sent at login ($cmc 1 = Mana Consumption).
+        const string stuFull = """
+        {"tempSta":{"ba":{"INT":47,"LCK":19,"WIS":19,"END":9},"he":{"INT":58,"LCK":23,"WIS":23,"END":12},"Weapon":{"INT":71,"LCK":28,"WIS":28,"END":15},"ar":{"INT":58,"LCK":23,"WIS":23,"END":12}},"sta":{"$cdi":1,"$WIS":181,"$cpi":1,"_INT":194,"$ap":70,"$cpo":1,"$cao":1.1,"$tcr":0.2882,"_END":118,"$scm":2.8232,"$cdo":1.2,"$smb":0,"$cai":1,"$LCK":181,"_WIS":88,"$cho":1,"_DEX":65,"$STR":35,"$tha":0.2142,"$chi":1,"$dsh":50,"$cmo":1.6258,"$INT":428,"$sp":983,"$shb":0,"_LCK":88,"$DEX":65,"$cmc":1,"$cmi":0.3742,"_STR":35,"$thi":0.0794,"$END":166,"$tdo":0.1744},"cmd":"stu","wDPS":77}
+        """;
+        // eridanipast: two monster attacks on self, a miss and a dodge; own HP 3665, mana 75.
+        const string missAndDodge = """
+        {"p":{"<SELF>":{"intHP":3665,"intMP":75}},"sara":[{"iRes":1,"actionResult":{"hp":0,"cInf":"m:6","type":"miss","tInf":"p:<SELF>"}},{"iRes":1,"actionResult":{"hp":0,"cInf":"m:5","type":"dodge","tInf":"p:<SELF>"}}],"anims":[{"cInf":"m:6","fx":"m","tInf":"p:<SELF>","strFrame":"r3","animStr":"Attack1,Attack2"},{"cInf":"m:5","fx":"m","tInf":"p:<SELF>","strFrame":"r3","animStr":"Attack1,Attack2"}],"cmd":"ct","a":[{"aura":{"nam":"Symbiogenesis"},"tInf":"p:<SELF>","cmd":"aura-"},{"aura":{"nam":"Removes Writhe"},"tInf":"p:<SELF>","cmd":"aura-"}]}
+        """;
+        // eridanipast: a monster hit of 52 on self; own HP 3613, mana 75.
+        const string hit52 = """
+        {"p":{"<SELF>":{"intHP":3613,"intMP":75}},"sara":[{"iRes":1,"actionResult":{"hp":52,"cInf":"m:4","type":"hit","tInf":"p:<SELF>"}}],"anims":[{"cInf":"m:4","fx":"m","tInf":"p:<SELF>","strFrame":"r3","animStr":"Attack1,Attack2"}],"cmd":"ct","a":[{"aura":{"nam":"Symbiogenesis"},"tInf":"p:<SELF>","cmd":"aura-"},{"aura":{"nam":"Removes Writhe"},"tInf":"p:<SELF>","cmd":"aura-"}]}
+        """;
+        // escherion: own a2 party heal (negative hp on self and an ally: no damage dealt); own HP 3823, mana 55.
+        const string healA2 = """
+        {"p":{"<SELF>":{"intHP":3823,"intMP":55,"dLeaf":55},"<ALLY_1>":{"intHP":3801,"dLeaf":96}},"sarsa":[{"cInf":"p:<SELF>","actID":154,"iRes":1,"a":[{"hp":-2806,"type":"crit","actRef":"a2","tInf":"p:<SELF>"},{"hp":-2806,"type":"crit","actRef":"a2","tInf":"p:<ALLY_2>"}]}],"cmd":"ct"}
+        """;
+        // sandsea (shape ct|sandsea|cmd,p): a tick with player values only.
+        const string quiet84 = """{"p":{"<SELF>":{"intHP":1665,"intSP":100,"intMP":84}},"cmd":"ct"}""";
+        // genesisgarden: own proc crit 1366 on m:9 with mana 100 = the pool maximum.
+        const string procAtMax = """
+        {"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"tInf":"m:9","type":"crit","hp":1366,"actRef":"p3"}],"actID":-1}],"cmd":"ct","p":{"<SELF>":{"intMP":100}},"m":{"9":{"intHP":3562}}}
+        """;
+
+        var clock = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        PacketCollectorEngine NewEngine()
+        {
+            var e = new PacketCollectorEngine();
+            e.SetPlayerCombatContext(selfEntityId: 4242, className: "Mana Context", level: 50, maxHealth: 4500, selfUsername: "selfname");
+            e.SetSelfMaxMana(100);
+            e.CombatClockUtc = () => clock;
+            return e;
+        }
+        void Run(PacketCollectorEngine e)
+        {
+            void At(double seconds, string packet) { clock = clock.AddSeconds(seconds); e.ProcessExtensionPacketJson(packet); }
+            At(0, iceMap);
+            At(1, Self(quiet87));      // first value: unpaired; own HP 672 is kept
+            At(1, Self(a1OnGrunt));    // cast:a1 87 -> 79: damage 89, own ratio 89/4500 = 19 per mille, target 89/1430 = 62, HP 672 = 14 %, $cmc unknown
+            At(0.5, Self(stuFull));    // $cmc 1
+            At(1, Self(missAndDodge)); // taken 79 -> 75, all avoided, damage 0, HP 3665 = 81 %
+            At(1, Self(hit52));        // taken 75 -> 75, damage 52 = 11 per mille, HP 3613 = 80 %
+            At(1, Self(healA2));       // cast:a2 75 -> 55, heals are no damage: ratio 0, HP 3823 = 84 %
+            At(1, Self(quiet84));      // quiet: no context
+            At(1, Self(procAtMax));    // at the maximum: left out
+        }
+        var eng = NewEngine();
+        eng.SchemaSampler.Enabled = true;
+        Run(eng);
+        var cls = eng.TakeDeltaSnapshot().Classes["Mana Context"];
+        var byCause = cls.Mana.ByCause;
+        string Hist(CapturedManaCell c) => string.Join(",", c.Histogram.Select(p => $"{p.Key}x{p.Value}"));
+
+        var a1 = byCause[ManaCauses.CastPrefix + "a1"].Context;
+        Assert(a1 is { Samples: 1, DamageSum: 89, OwnHpMaxKnown: 1, OwnHpKnown: 1, TargetHpMaxKnown: 1 } &&
+               a1.ByOwnHpRatio.Keys.SequenceEqual(new[] { 10 }) && a1.ByOwnHpRatio[10].RatioPermilleSum == 19 && Hist(a1.ByOwnHpRatio[10]) == "-8x1" &&
+               a1.ByTargetHpRatio.Keys.SequenceEqual(new[] { 50 }) && a1.ByTargetHpRatio[50].RatioPermilleSum == 62 &&
+               a1.ByHpPercent.Keys.SequenceEqual(new[] { 10 }) && a1.ByHpPercent[10].DeltaSum == -8 &&
+               a1.ByManaConsumption.Keys.SequenceEqual(new[] { CapturedManaContext.UnknownManaConsumption }) && a1.AllAvoided.Samples == 0,
+            $"a1 on the Grunt: damage 89, 19 per mille of own HP max, 62 of the target's, HP from the previous packet (14 %), $cmc not sent yet; got {Newtonsoft.Json.JsonConvert.SerializeObject(a1)}");
+
+        var taken = byCause[ManaCauses.Taken].Context;
+        Assert(taken is { Samples: 2, DamageSum: 52, OwnHpMaxKnown: 2, OwnHpKnown: 2, TargetHpMaxKnown: 0 } &&
+               taken.ByOwnHpRatio.Keys.SequenceEqual(new[] { 0, 10 }) && taken.ByOwnHpRatio[0].DeltaSum == -4 && taken.ByOwnHpRatio[10].RatioPermilleSum == 11 &&
+               taken.ByHpPercent.Keys.SequenceEqual(new[] { 80 }) && taken.ByHpPercent[80].Samples == 2 && Hist(taken.ByHpPercent[80]) == "-4x1,0x1" &&
+               taken.ByManaConsumption.Keys.SequenceEqual(new[] { "1" }) && taken.ByManaConsumption["1"].Samples == 2 &&
+               taken.AllAvoided is { Samples: 1, DeltaSum: -4 },
+            $"Hits taken: the miss+dodge interval is all-avoided (-4), the 52 hit is 11 per mille, both at 80 % HP, $cmc 1; got {Newtonsoft.Json.JsonConvert.SerializeObject(taken)}");
+
+        var a2 = byCause[ManaCauses.CastPrefix + "a2"].Context;
+        Assert(a2 is { Samples: 1, DamageSum: 0, TargetHpMaxKnown: 1 } && a2.ByOwnHpRatio.Keys.SequenceEqual(new[] { 0 }) &&
+               a2.ByHpPercent.Keys.SequenceEqual(new[] { 80 }) && a2.ByOwnHpRatio[0].DeltaSum == -20 && a2.AllAvoided.Samples == 0,
+            "A party heal deals no damage (negative hp is healing): ratio 0, not all-avoided");
+        Assert(byCause.Where(p => p.Key != ManaCauses.Taken && !p.Key.StartsWith(ManaCauses.CastPrefix)).All(p => p.Value.Context == null) &&
+               !byCause.ContainsKey(ManaCauses.CastPrefix + "p3") &&
+               cls.ManaByProfile.Values.SelectMany(m => m.ByCause.Values).All(b => b.Context == null),
+            "Only cast/taken buckets of the class aggregate carry a context (not quiet buckets, not profiles, not intervals at the maximum)");
+
+        // Census of own cast result types (confirms the miss vocabulary of own casts when one comes) and no names in it.
+        var ctxSchemaPath = Path.Combine(tempDir, "mana_context_schemas.json");
+        eng.SchemaSampler.FlushToFiles(ctxSchemaPath);
+        var ctxCounts = (JObject)JObject.Parse(File.ReadAllText(ctxSchemaPath))["CommandCounts"]!;
+        Assert(ctxCounts.Value<long>("mana:selfResultType:hit") == 1 && ctxCounts.Value<long>("mana:selfResultType:crit") == 2 &&
+               ctxCounts.Properties().Count(p => p.Name.StartsWith("mana:selfResultType:")) == 2,
+            $"Own cast result types are counted per classified interval (a1 hit, a2 two crits); got {string.Join(", ", ctxCounts.Properties().Where(p => p.Name.StartsWith("mana:")).Select(p => $"{p.Name}={p.Value}"))}");
+
+        // Merge across flushes, JSON round trip, privacy, a 1.8.0 file (no Context) still loads.
+        var storePath = Path.Combine(tempDir, "mana_context_gamedata.json");
+        var ctxStore = new GameDatabaseStore(storePath);
+        var replay = NewEngine();
+        Run(replay);
+        ctxStore.FlushDelta(replay.TakeDeltaSnapshot());
+        Run(replay);
+        var ctxMerged = ctxStore.FlushDelta(replay.TakeDeltaSnapshot());
+        var reread = GameDatabaseStore.ReadSharedFile(storePath);
+        foreach (var db in new[] { ctxMerged, reread })
+        {
+            var t = db.Classes["Mana Context"].Mana.ByCause[ManaCauses.Taken].Context!;
+            var ctxA1 = db.Classes["Mana Context"].Mana.ByCause[ManaCauses.CastPrefix + "a1"].Context!;
+            Assert(t.Samples == 4 && t.DamageSum == 104 && t.AllAvoided.Samples == 2 && t.ByHpPercent[80].Histogram[-4] == 2 &&
+                   ctxA1.ByTargetHpRatio[50].RatioPermilleSum == 124 && ctxA1.ByManaConsumption.Keys.SequenceEqual(new[] { "1", "?" }),
+                $"Two flushes add up (the second run's a1 sees $cmc 1 from the first stu); got taken {t.Samples}/{t.DamageSum}, a1 cmc [{string.Join(",", ctxA1.ByManaConsumption.Keys)}]");
+        }
+        var text = File.ReadAllText(storePath);
+        Assert(!text.Contains("selfname") && !text.Contains("4242"), "The mana context never holds the player name or entity ID");
+        var quietJson = JObject.Parse(text)["Classes"]!["Mana Context"]!["Mana"]!["ByCause"]![ManaCauses.QuietIdle] as JObject
+                        ?? JObject.Parse(text)["Classes"]!["Mana Context"]!["Mana"]!["ByCause"]![ManaCauses.QuietUnknown] as JObject;
+        Assert(quietJson != null && quietJson["Context"] == null, "Buckets without a context write no Context key");
+        var oldJson = JObject.Parse(text);
+        foreach (var bucket in oldJson.SelectTokens("$.Classes.*.Mana.ByCause.*").OfType<JObject>())
+            bucket.Remove("Context");
+        var oldPath = Path.Combine(tempDir, "pre181.json");
+        File.WriteAllText(oldPath, oldJson.ToString());
+        var oldRead = GameDatabaseStore.ReadSharedFile(oldPath);
+        Assert(oldRead.Classes["Mana Context"].Mana.ByCause[ManaCauses.Taken] is { Samples: 4, Context: null } &&
+               oldRead.SchemaVersion == 6 && GameDatabase.CurrentSchemaVersion == 6,
+            "Additive: a 1.8.0 file without contexts loads unchanged (schema stays 6)");
+
+        // Bounds: cost states, cell histograms, and hand-edited keys mapped back onto the grid.
+        var bounded = new CapturedManaContext();
+        for (var i = 0; i < 40; i++)
+            bounded.Record(-i, 10, false, 1000L + i * 97, 10, null, (0.5 + i / 100.0).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert(bounded.ByManaConsumption.Count == CapturedManaContext.MaxManaConsumptionStates + 1 &&
+               bounded.ByManaConsumption[CapturedManaContext.OtherManaConsumption].Samples == 40 - CapturedManaContext.MaxManaConsumptionStates &&
+               bounded.ByOwnHpRatio.Keys.SequenceEqual(new[] { 1000 }) && bounded.ByOwnHpRatio[1000].Histogram.Count == CapturedManaCell.MaxHistogramValues &&
+               bounded.ByOwnHpRatio[1000].HistogramOverflow == 40 - CapturedManaCell.MaxHistogramValues,
+            "At most 16 Mana Consumption states (+ other) and 16 delta values per cell; ratios past 1000 per mille share one cell");
+        var edited = new CapturedManaContext { ByHpPercent = new() { [57] = new CapturedManaCell { Samples = 1 } }, ByOwnHpRatio = new() { [33] = new CapturedManaCell { Samples = 1 } } };
+        edited.Normalize();
+        Assert(edited.ByHpPercent.Keys.SequenceEqual(new[] { 50 }) && edited.ByOwnHpRatio.Keys.SequenceEqual(new[] { 30 }),
+            "A loaded file's off-grid keys are mapped back onto the grid");
+        Assert(CapturedManaContext.HpPercentCell(4500, 4500) == 100 && CapturedManaContext.HpPercentCell(4499, 4500) == 90 &&
+               CapturedManaContext.HpPercentCell(9000, 4500) == 100 && CapturedManaContext.RatioCell(0) == 0 && CapturedManaContext.RatioCell(4) == 1,
+            "HP cells floor to 10 % (only a full pool is 100); ratio cells take the last edge not above the ratio");
+        Console.WriteLine("   OK: cast/taken mana context (damage, own/target HP ratios, HP %, $cmc, all-avoided), census of own result types, merge, bounds, privacy");
+    }
+
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }
 finally
