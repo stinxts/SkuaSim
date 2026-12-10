@@ -31,8 +31,15 @@ public sealed class GameDatabase
     /// <see cref="CapturedDropStat.CreditedDropEvents"/>; the v1–v3 counters (KillCount, DropEvents…) are kept frozen as
     /// legacy data and only used until enough credited kills exist (<see cref="CapturedDropStat.RateSource"/>).
     /// </para>
+    /// <para>
+    /// v6 (2026-12-10, collector 1.7.0): per-skill combat. Each class gets <see cref="CapturedClassProfile.SkillCombat"/>
+    /// and <see cref="CapturedClassProfile.SkillCombatByProfile"/> (buckets per <c>actRef</c> with uses, results, hits,
+    /// crits, misses, dodges, damage and heal sums/max, time between uses; DoT/HoT ticks in their own buckets; bounded
+    /// per-hit samples per exact level/rank/gear and equipped weapon ItemID, with the weapon's iRng/iDPS/iLvl/iRty/sType), item stats on <see cref="CapturedItem"/> and the sAct keys <c>ref</c>, <c>dsrc</c>, <c>tgt</c>, <c>fx</c>,
+    /// <c>forceResult</c> on each skill. Additive: older files load them empty; the v5→v6 migration deletes nothing.
+    /// </para>
     /// </summary>
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public DateTime LastUpdatedUtc { get; set; } = DateTime.UtcNow;
@@ -819,6 +826,18 @@ public sealed class CapturedItem
     public string FileLink { get; set; } = string.Empty;
     public string Meta { get; set; } = string.Empty;
     public int EnhancementPatternID { get; set; }
+
+    // v6 (collector 1.7.0): item stats as sent in item packets (dropItem, addItems, getQuests rewards, shops); null = not
+    // seen yet. Kept to compare weapon damage ranges; meaning of iRng not yet confirmed (seen 0, 1, 5, 10, 20, 101, 103).
+    /// <summary><c>iRng</c>.</summary>
+    public int? ItemRange { get; set; }
+    /// <summary><c>iDPS</c>.</summary>
+    public int? ItemDps { get; set; }
+    /// <summary><c>iLvl</c> of an item packet (item level, not an enhancement level).</summary>
+    public int? ItemLevel { get; set; }
+    /// <summary><c>iRty</c>.</summary>
+    public int? ItemRarity { get; set; }
+
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
 
     /// <summary>Quest IDs that use this item (AQW "sReqQuests"); a non-empty set marks a quest-gated item.</summary>

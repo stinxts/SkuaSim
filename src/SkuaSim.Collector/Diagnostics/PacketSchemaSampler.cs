@@ -58,8 +58,15 @@ public sealed class PacketSchemaSampler
         // XP table (intLevel, intExpToLevel)
         "levelUp",
         // PvP (Bludrut Brawl): match events and team scores ("unm" is redacted)
-        "PVPE", "PVPS"
+        "PVPE", "PVPS",
+        // Aura removal, aura snapshot and aura reset (1.7.0, for the aura timeline): aura names, entity refs (anonymized),
+        // "unm" redacted; auSnap's "au" strings are kept only when they are numbers or aura names seen in aura packets.
+        "aura-", "auSnap", "clearAuras"
     };
+
+    /// <summary>Aura names seen in aura packets this session (RAM only, bounded): the only words auSnap samples keep.</summary>
+    private readonly HashSet<string> _knownAuraNames = new(StringComparer.Ordinal);
+    private const int MaxKnownAuraNames = 4096;
 
     /// <summary>
     /// Commands whose name suggests personal or social data. They are counted by the census but never sampled,
@@ -145,7 +152,90 @@ public sealed class PacketSchemaSampler
     {
         if (!Enabled || string.IsNullOrWhiteSpace(category) || dataObj == null)
             return;
-        CaptureCore(category, cmd, dataObj, selfEntityId, selfUsername, mapContext, MaxSamplesPerCategory, skeletonOnly: false);
+        NoteAuraNames(dataObj);
+        CaptureCore(category, cmd, dataObj, selfEntityId, selfUsername, mapContext, MaxSamplesFor(category), skeletonOnly: false);
+    }
+
+    private static readonly HashSet<string> AuraCommands = new(StringComparer.Ordinal) { "aura-", "auSnap", "clearAuras" };
+
+    /// <summary>String keys of aura packets whose values are game data (aura fields, entity refs checked separately).</summary>
+    private static readonly HashSet<string> AuraStringKeys = new(StringComparer.Ordinal)
+    {
+        "cmd", "nam", "t", "typ", "icon", "sta", "casterType", "tInf", "cInf"
+    };
+
+    private static readonly Regex EntityRefPartRegex = new(@"^[pm]:\d+$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>Remembers the aura names (<c>auras[].nam</c>, <c>aura.nam</c>, also inside <c>a[]</c>) of a packet.</summary>
+    private void NoteAuraNames(JObject dataObj)
+    {
+        IEnumerable<JObject> Holders()
+        {
+            yield return dataObj;
+            if (dataObj["a"] is JArray actions)
+                foreach (var act in actions.OfType<JObject>())
+                    yield return act;
+        }
+
+        lock (_sync)
+        {
+            foreach (var holder in Holders())
+            {
+                var auras = holder["auras"] as JArray ?? (holder["aura"] is JObject single ? new JArray(single) : null);
+                if (auras == null)
+                    continue;
+                foreach (var aura in auras.OfType<JObject>())
+                {
+                    var name = aura["nam"]?.Type == JTokenType.String ? aura["nam"]!.ToString() : null;
+                    if (!string.IsNullOrWhiteSpace(name) && _knownAuraNames.Count < MaxKnownAuraNames)
+                        _knownAuraNames.Add(name);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Copy of an aura-/auSnap/clearAuras payload whose strings are kept only when provably not personal: the command,
+    /// aura fields (<see cref="AuraStringKeys"/>), entity refs made of "p:&lt;number&gt;"/"m:&lt;number&gt;" parts, and in
+    /// auSnap's <c>au</c> lists numbers or aura names already seen in aura packets. Anything else becomes "&lt;str&gt;".
+    /// Player refs are anonymized afterwards by the normal sanitizer.
+    /// </summary>
+    internal static JObject MaskAuraPayload(JObject dataObj, IReadOnlySet<string> knownAuraNames)
+    {
+        JToken Mask(JToken token, string? key, bool insideAu)
+        {
+            switch (token.Type)
+            {
+                case JTokenType.Object:
+                {
+                    var dst = new JObject();
+                    foreach (var prop in ((JObject)token).Properties())
+                        dst[prop.Name] = Mask(prop.Value, prop.Name, insideAu || prop.Name == "au");
+                    return dst;
+                }
+                case JTokenType.Array:
+                    return new JArray(((JArray)token).Select(t => Mask(t, key, insideAu)));
+                case JTokenType.String:
+                {
+                    var s = token.Value<string>() ?? string.Empty;
+                    if (s.Length == 0)
+                        return token;
+                    if (insideAu)
+                    {
+                        var keep = double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _) ||
+                                   knownAuraNames.Contains(s);
+                        return keep ? token : new JValue("<str>");
+                    }
+                    if (key is "tInf" or "cInf")
+                        return s.Split(',').All(part => EntityRefPartRegex.IsMatch(part.Trim())) ? token : new JValue("<ref>");
+                    return key != null && AuraStringKeys.Contains(key) ? token : new JValue("<str>");
+                }
+                default:
+                    return token.DeepClone();
+            }
+        }
+
+        return (JObject)Mask(dataObj, null, insideAu: false);
     }
 
     /// <summary>
@@ -175,10 +265,17 @@ public sealed class PacketSchemaSampler
         if (!Enabled || string.IsNullOrWhiteSpace(cmd) || dataObj == null)
             return;
 
+        NoteAuraNames(dataObj);
+
         if (ProtocolCommands.Contains(cmd))
         {
             var payload = dataObj;
-            if (cmd == "moveToArea")
+            if (AuraCommands.Contains(cmd))
+            {
+                lock (_sync)
+                    payload = MaskAuraPayload(dataObj, _knownAuraNames);
+            }
+            else if (cmd == "moveToArea")
             {
                 // Never sample the player's own house (layout + owner-specific area name).
                 if (IsHousePayload(dataObj, mapContext))
@@ -192,7 +289,7 @@ public sealed class PacketSchemaSampler
                         payload[key] = "<OMITTED room players>";
                 }
             }
-            CaptureCore("proto_" + cmd, cmd, payload, selfEntityId, selfUsername, mapContext, MaxSamplesPerCategory, skeletonOnly: false);
+            CaptureCore("proto_" + cmd, cmd, payload, selfEntityId, selfUsername, mapContext, MaxSamplesFor("proto_" + cmd), skeletonOnly: false);
             return;
         }
 
@@ -458,8 +555,18 @@ public sealed class PacketSchemaSampler
         return new PacketSchemaDocument();
     }
 
+    /// <summary>1.7.0: categories for the aura timeline and DoT attribution keep more samples than the default.</summary>
+    public const int MaxAuraTimelineSamplesPerCategory = 48;
+
+    private static readonly HashSet<string> AuraTimelineCategories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "proto_aura-", "proto_auSnap", "proto_clearAuras", "ct_aura_removed", "ct_dot_hot_tick"
+    };
+
     private static int MaxSamplesFor(string category) =>
-        category.StartsWith("skeleton_", StringComparison.OrdinalIgnoreCase) ? MaxSkeletonSamplesPerCommand : MaxSamplesPerCategory;
+        category.StartsWith("skeleton_", StringComparison.OrdinalIgnoreCase) ? MaxSkeletonSamplesPerCommand
+        : AuraTimelineCategories.Contains(category) ? MaxAuraTimelineSamplesPerCategory
+        : MaxSamplesPerCategory;
 
     /// <summary>Replaces every leaf value with its type ("&lt;int&gt;", "&lt;str&gt;", ...); keeps at most 2 array items.</summary>
     private static JToken ToSkeleton(JToken token)
@@ -495,6 +602,16 @@ public sealed class PacketSchemaSampler
 
         var topKeys = payload.Properties().Select(p => p.Name).OrderBy(k => k, StringComparer.OrdinalIgnoreCase);
         sb.Append(string.Join(',', topKeys));
+
+        // Standalone aura packets (aura-, auSnap): one sample per aura set / snapshot size, not one per map.
+        if (payload["auras"] is JArray topAuras)
+        {
+            var names = topAuras.OfType<JObject>().Select(a => a["nam"]?.ToString() ?? "?")
+                .Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal);
+            sb.Append("|auras=").Append(string.Join(',', names));
+        }
+        if (payload["au"] is JArray snapshot)
+            sb.Append("|au=").Append(snapshot.Count);
 
         if (payload["sara"] is JArray saraArr)
         {

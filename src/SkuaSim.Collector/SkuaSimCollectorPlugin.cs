@@ -848,6 +848,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
             var skills = bot.Player.Skills;
 
             int weaponEnhPat = 0, weaponEnhLvl = 0, weaponProcId = 0;
+            int? weaponItemId = null; // null while the inventory is not readable: keeps the known weapon
+            string weaponType = string.Empty;
             int classEnhPat = currentClass?.EnhancementPatternID ?? 0;
             int classEnhLvl = currentClass?.EnhancementLevel ?? 0;
             int helmEnhPat = 0, helmEnhLvl = 0;
@@ -856,6 +858,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
             var items = bot.Inventory?.Items;
             if (items != null)
             {
+                weaponItemId = 0;
                 foreach (var item in items)
                 {
                     if (item == null || !item.Equipped)
@@ -866,6 +869,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                         weaponEnhPat = item.EnhancementPatternID;
                         weaponEnhLvl = item.EnhancementLevel;
                         weaponProcId = item.ProcID;
+                        weaponItemId = item.ID;
+                        weaponType = item.CategoryString ?? string.Empty;
                     }
                     else if (string.Equals(item.CategoryString, "Class", StringComparison.OrdinalIgnoreCase))
                     {
@@ -901,7 +906,9 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                 capeEnhPat,
                 capeEnhLvl,
                 username,
-                weaponProcId));
+                weaponProcId,
+                weaponItemId,
+                weaponType));
         }
         catch
         {

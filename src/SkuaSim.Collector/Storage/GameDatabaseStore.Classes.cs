@@ -16,6 +16,14 @@ public sealed partial class GameDatabaseStore
                 StringComparer.OrdinalIgnoreCase);
             cls.StatsByProfile ??= new Dictionary<string, CapturedLevelStatSnapshot>(StringComparer.Ordinal);
             cls.CombatByProfile ??= new Dictionary<string, CapturedPlayerCombatStats>(StringComparer.Ordinal);
+            cls.SkillCombat ??= new CapturedSkillCombat();
+            cls.SkillCombat.Normalize();
+            cls.SkillCombatByProfile = new Dictionary<string, CapturedSkillCombat>(
+                cls.SkillCombatByProfile ?? new Dictionary<string, CapturedSkillCombat>(), StringComparer.Ordinal);
+            foreach (var key in cls.SkillCombatByProfile.Where(p => p.Value == null).Select(p => p.Key).ToList())
+                cls.SkillCombatByProfile.Remove(key);
+            foreach (var bucket in cls.SkillCombatByProfile.Values)
+                bucket.Normalize();
 
             var procAuraKeys = cls.Auras.Keys
                 .Where(k => WeaponProcCatalog.ResolveProcIdFromAura(k, 0) > 0)
@@ -94,7 +102,10 @@ public sealed partial class GameDatabaseStore
                     dstCls.LastSeenUtc = srcCls.LastSeenUtc;
 
                 if (srcCls.Skills is { Count: > 0 })
+                {
+                    CapturedClassSkill.CarryPacketFields(srcCls.Skills, dstCls.Skills);
                     dstCls.Skills = srcCls.Skills;
+                }
                 if (srcCls.Passives is { Count: > 0 })
                     dstCls.Passives = srcCls.Passives;
 
@@ -168,6 +179,23 @@ public sealed partial class GameDatabaseStore
                         if (!dstCls.CombatByProfile.TryGetValue(combatKey, out var dstCombat))
                             dstCls.CombatByProfile[combatKey] = dstCombat = new CapturedPlayerCombatStats();
                         dstCombat.Add(srcCombat);
+                    }
+                }
+
+                // v6 per-actRef buckets: the class aggregate never holds per-hit samples, a profile bucket keeps up to the cap.
+                dstCls.SkillCombat ??= new CapturedSkillCombat();
+                if (srcCls.SkillCombat != null)
+                    dstCls.SkillCombat.Add(srcCls.SkillCombat, keepSamples: false);
+                dstCls.SkillCombatByProfile ??= new Dictionary<string, CapturedSkillCombat>(StringComparer.Ordinal);
+                if (srcCls.SkillCombatByProfile != null)
+                {
+                    foreach (var (profileKey, srcSkills) in srcCls.SkillCombatByProfile)
+                    {
+                        if (srcSkills == null)
+                            continue;
+                        if (!dstCls.SkillCombatByProfile.TryGetValue(profileKey, out var dstSkills))
+                            dstCls.SkillCombatByProfile[profileKey] = dstSkills = new CapturedSkillCombat();
+                        dstSkills.Add(srcSkills, keepSamples: true);
                     }
                 }
 

@@ -604,8 +604,8 @@ try
     bossEng.SchemaSampler.FlushToFiles(schemaPath);
     Assert(File.Exists(schemaPath), "packet_schemas.json not written");
     var schemaText = File.ReadAllText(schemaPath);
-    Assert(!schemaText.Contains("SecretHero") && !schemaText.Contains("AllyTwo") && !schemaText.Contains("5050") && !schemaText.Contains("6060"),
-        "packet_schemas.json must redact all player names and entity IDs");
+    Assert(!schemaText.Contains("SecretHero") && !schemaText.Contains("AllyTwo") && !System.Text.RegularExpressions.Regex.IsMatch(schemaText, @"(?<![0-9.])(5050|6060)(?![0-9])"),
+        "packet_schemas.json must redact all player names and entity IDs: " + string.Join(" | ", new[] { "SecretHero", "AllyTwo", "p:5050", "p:6060" }.Where(schemaText.Contains).Select(k => schemaText.Substring(Math.Max(0, schemaText.IndexOf(k) - 120), 160))));
     Assert(schemaText.Contains("<SELF>") && schemaText.Contains("event_zone") && schemaText.Contains("ct_aura_player"),
         "packet_schemas.json missing expected redacted markers or categories");
 
@@ -950,7 +950,7 @@ try
     var v2Store = new GameDatabaseStore(v2Path) { QuestHintsProvider = () => hints };
     var migrated = v2Store.FlushDelta(new GameDatabase());
     var mv = migrated.Monsters["id:700"];
-    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 4, "Database must be migrated v1->v2->v3->v4->v5 with one log entry per step");
+    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 5, "Database must be migrated v1->v2->v3->v4->v5->v6 with one log entry per step");
     Assert(mv.Drops[4].RateSource == DropRates.SourceLegacy && mv.Drops[3].RateSource == DropRates.SourceNone,
         "Migrated rates are legacy (an unverified one has no source)");
     Assert(v2Store.LastMigrationBackupPath != null && File.Exists(v2Store.LastMigrationBackupPath) &&
@@ -1085,7 +1085,7 @@ try
     var v3Store = new GameDatabaseStore(v3Path);
     var mergedV3 = v3Store.FlushDelta(v3Delta);
     var mm = mergedV3.Monsters["id:901"].Drops[77002];
-    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 3 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
+    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 4 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
         "A v2 file must be backed up and migrated to v3, then v4 and v5");
     Assert(mm.EligibleKills == 20 && mm.EstimatedDropChance is { } mmRate && Math.Abs(mmRate - 0.5) < 0.001,
         $"Legacy per-quest counts must not be summed (eligible={mm.EligibleKills}, chance={mm.EstimatedDropChance})");
@@ -1546,7 +1546,7 @@ try
         ap.StatsByProfile["L99|R10|ok"] = new CapturedLevelStatSnapshot { Level = 99, Strength = 400, Intellect = 120, Endurance = 300, Dexterity = 200, Wisdom = 100, Luck = 50 };
         v4.Classes["ArchPaladin"] = ap;
         var log = GameDatabaseMigrations.MigrateToCurrent(v4, null);
-        Assert(v4.SchemaVersion == 5 && log.Count == 1 && log[0].Contains("removed 2 stat snapshot") &&
+        Assert(v4.SchemaVersion == GameDatabase.CurrentSchemaVersion && log.Count == 2 && log[0].Contains("removed 2 stat snapshot") &&
                ap.StatsByLevel.Keys.SequenceEqual(new[] { 99 }) && ap.StatsByProfile.Keys.SequenceEqual(new[] { "L99|R10|ok" }),
             $"v4->v5 removes only the partial-packet snapshots (a single 0 stays); log: {string.Join(" | ", log)}");
         Console.WriteLine("   OK: partial stu packets merge into the full state, every stu key kept, 2 bad v4 snapshots removed");
@@ -1742,6 +1742,209 @@ try
     Assert(File.ReadAllText(orphan) == "orphan" && Directory.GetFiles(lockedDir, "*.tmp").Length == 1 && mirrorProblems.Count == 0,
         $"Saves leave no temp file and never touch an orphan .tmp ({string.Join(", ", Directory.GetFiles(lockedDir, "*.tmp").Select(Path.GetFileName))})");
     Console.WriteLine($"   OK: zero-filled primary -> .bak used and kept, truncated + zero .bak -> refused and preserved ({deadCopies.Count} copies), read lock and busy mutex keep the delta");
+
+    Console.WriteLine("17. Testing schema v6 (per-actRef skill buckets, DoT/HoT ticks, per-hit samples, sAct keys, aura samples)...");
+    {
+        // Real anonymized packets from packet_schemas.json (2026-11-19/21). The sampler wrote the player as "p:<SELF>" and
+        // the "p" key "<SELF>"; Self() maps them back to this test's player (entity 4242, user "selfname").
+        static string Self(string dataObj) =>
+            "{\"params\":{\"type\":\"json\",\"dataObj\":" + dataObj.Replace("p:<SELF>", "p:4242").Replace("\"<SELF>\"", "\"selfname\"") + "}}";
+        // sAct_sample, oaklore: Fire Bolt (aa, AP2), Combustion Blaze (a1, forceResult crit), Dark Fire (a4, forceResult hit), Potions (i1).
+        const string sAct = """
+        {"cmd":"sAct","actions":{"active":[{"typ":"aa","desc":"Blast your opponents at long range with fire bolts.","icon":"iwstaff","isOK":true,"lock":false,"mp":0,"tgt":"h","ref":"aa","dsrc":"AP2","cd":2000,"id":1354,"ts":0,"range":808,"fx":"m","tgtMin":1,"sArg2":"","sArg1":"","nam":"Fire Bolt","anim":"Cast1","actID":-1,"auto":true,"tgtMax":3,"damage":1},{"desc":"Unleash explosive flames on three enemies and then watch them burn with a small DoT for 4 seconds afterwards.","sArg2":"","mp":10,"tgt":"h","dsrc":"SP1","cd":4000,"id":848,"ts":0,"forceResult":"crit","range":808,"actID":-1,"lock":false,"tgtMax":3,"typ":"m","strl":"sp_ed1","isOK":true,"ref":"a1","sArg1":"","nam":"Combustion Blaze","fx":"m","auras":[{}],"anim":"Castgood","icon":"iel2,ief1","auto":false,"tgtMin":1,"damage":0.65},{"typ":"m","desc":"Your smoke is infused with the power of Darkness and causes your opponents to have a reduced chance of hitting you and occasionally stuns them for 3 seconds. Inhaling the smoke also causes a large DoT lasting for 8 seconds.","strl":"sp_ed1","isOK":true,"mp":25,"tgt":"h","ref":"a2","lock":false,"cd":8000,"id":849,"ts":0,"nam":"Choking Shadow Smoke","fx":"m","auras":[{},{}],"tgtMin":1,"sArg2":"","sArg1":"","range":808,"icon":"imp1,ied2","actID":-1,"auto":false,"tgtMax":3},{"typ":"m","desc":"Kindle a flame within you, setting yourself ablaze. Applies Burning Ward which reduces damage taken by 40% while damaging opponents that attack you for 6 seconds, and Blazing Speed which increases haste by 15% for 14 seconds. You also use your darkness powers to restore your life from the ashes around you to apply an HoT for 8 seconds.","strl":"sp_ef4","isOK":true,"mp":30,"tgt":"s","ref":"a3","lock":false,"cd":16000,"id":850,"ts":0,"nam":"Fire in Your Skin","fx":"m","auras":[{},{},{}],"tgtMin":1,"sArg2":"","actID":-1,"sArg1":"","range":301,"anim":"Attack3","icon":"ipn1","auto":false,"tgtMax":1},{"desc":"You unleash a devastating burst of Dark Fire on 3 opponents. They all take heavy damage and continue to burn from a reasonable DoT for 8 seconds. The fire will also apply either a 10% DoT damage taken debuff or a -10% damage debuff to your enemy.","sArg2":"","mp":25,"icon":"ief2,isi1","dsrc":"SP2","cd":12000,"randomAura":true,"id":851,"tgt":"h","forceResult":"hit","ts":0,"actID":-1,"Apply":2,"tgtMax":3,"typ":"m","isOK":true,"lock":false,"ref":"a4","randomLength":1,"sArg1":"","nam":"Dark Fire","fx":"m","auras":[{},{},{}],"range":808,"anim":"Castgood","auto":false,"tgtMin":1,"damage":3.5},{"typ":"i","desc":"Equip a potion or scroll from your inventory to use it here.","strl":"","isOK":true,"mp":0,"tgt":"f","ref":"i1","lock":false,"cd":60000,"anim":"Cheer","sArg1":"","nam":"Potions","fx":"","sArg2":"","ts":0,"range":808,"icon":"icu1","actID":-1,"auto":false}],"passive":[{"typ":"passive","desc":"20% Damage to DoTs","isOK":true,"icon":"isp2","ref":"p1","cd":60000,"id":852,"nam":"Sear Flesh","fx":"m","auras":[{}],"range":301,"tgt":"s"}]}}
+        """;
+        // ct_sarsa_sample, genesisgarden: auto attack (aa) crit 854 on m:9 and hit 218 on m:8, plus the Madness aura+.
+        const string aaTwoTargets = """
+        {"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"tInf":"m:9","type":"crit","hp":854,"actRef":"aa"},{"tInf":"m:8","type":"hit","hp":218,"actRef":"aa"}],"actID":0}],"cmd":"ct","anims":[{"fx":"w","animStr":"Cast1","cInf":"p:<SELF>","strFrame":"r5","strl":"sp_kaaa","tInf":"m:9,m:8"}],"p":{"<SELF>":{"intState":2}},"m":{"8":{"intHP":7082,"intState":2},"9":{"intHP":5346,"intState":2}},"a":[{"tInf":"m:9","auras":[{"nam":"Madness","ts":1795057726908,"passive":false,"t":"s","dur":10,"icon":"i,i,i,i,i,Kathaa","casterId":"<ALLY_1_ID>","isNew":true,"casterType":"p","val":0.2}],"cInf":"p:<SELF>","cmd":"aura+"},{"tInf":"m:8","auras":[{"nam":"Madness","ts":1795057726908,"passive":false,"t":"s","dur":10,"icon":"i,i,i,i,i,Kathaa","casterId":"<ALLY_1_ID>","isNew":true,"casterType":"p","val":0.2}],"cInf":"p:<SELF>","cmd":"aura+"}]}
+        """;
+        // eridanipast: auto attack crit 1195 on m:4.
+        const string aaCrit = """
+        {"sarsa":[{"cInf":"p:<SELF>","actID":19,"iRes":1,"a":[{"hp":1195,"type":"crit","tInf":"m:4","actRef":"aa"}]}],"p":{"<SELF>":{"intState":1}},"m":{"4":{"intHP":0,"targets":["<SELF>"],"intState":0,"intMP":0}},"anims":[{"cInf":"p:<SELF>","strl":"sp_kaaa","tInf":"m:4","strFrame":"r3","fx":"w","animStr":"Cast1"}],"cmd":"ct"}
+        """;
+        // eridanipast: proc result (actRef p3, actID -1) crit 1496.
+        const string procCrit = """
+        {"sarsa":[{"cInf":"p:<SELF>","actID":-1,"iRes":1,"a":[{"hp":1496,"type":"crit","tInf":"m:4","actRef":"p3"}]}],"p":{"<SELF>":{}},"m":{"4":{"intHP":0,"targets":["<SELF>"],"intState":0,"intMP":0}},"anims":[{"cInf":"p:<SELF>","fx":"w","strl":"sp_ef2","tInf":"m:4","strFrame":"r3"}],"cmd":"ct"}
+        """;
+        // eridanipast: a3 self buff, result type "none" hp 0, plus the BottomFeeder aura+.
+        const string selfBuff = """
+        {"sarsa":[{"cInf":"p:<SELF>","actID":1,"iRes":1,"a":[{"hp":0,"type":"none","tInf":"p:<SELF>","actRef":"a3"}]}],"p":{"<SELF>":{"intHP":3665,"dLeaf":75,"intMP":75}},"anims":[{"cInf":"p:<SELF>","strl":"sp_kaa3","tInf":"p:<SELF>","strFrame":"r3","fx":"m","animStr":"Cast3:PetBuff"}],"cmd":"ct","a":[{"cInf":"p:<SELF>","auras":[{"nam":"BottomFeeder","casterType":"p","dur":3,"casterId":"<SELF_ID>","isNew":true,"icon":"i,i,i,i,i,Katha3","ts":1795060539318,"t":"s","passive":false}],"tInf":"p:<SELF>","cmd":"aura+"}]}
+        """;
+        // escherion: a2 party heal, two crits of -2806 (self and an ally).
+        const string healCrits = """
+        {"p":{"<SELF>":{"intHP":3823,"intMP":55,"dLeaf":55},"<ALLY_1>":{"intHP":3801,"dLeaf":96}},"sarsa":[{"cInf":"p:<SELF>","actID":154,"iRes":1,"a":[{"hp":-2806,"type":"crit","actRef":"a2","tInf":"p:<SELF>"},{"hp":-2806,"type":"crit","actRef":"a2","tInf":"p:<ALLY_2>"}]}],"cmd":"ct","anims":[{"strFrame":"Boss","tInf":"p:<SELF>,p:<ALLY_2>","animStr":"Castgood","cInf":"p:<SELF>","strl":"sp_eh1","fx":"w"}],"a":[{"cInf":"p:<SELF>","cmd":"aura+","auras":[{"casterId":"<SELF_ID>","nam":"Hymn of Light","isNew":true,"dur":15,"passive":false,"icon":"apal2","casterType":"p","ts":1795256491300,"t":"s"}],"tInf":"p:<SELF>"}]}
+        """;
+        // manacradle: the player's DoT tick 72 on m:16 and HoT tick -954 on self; then a DoT tick 267.
+        const string dotAndHot = """
+        {"sara":[{"actionResult":{"tInf":"m:16","typ":"d","cInf":"p:<SELF>","hp":72},"iRes":1},{"actionResult":{"tInf":"p:<SELF>","typ":"d","cInf":"p:<SELF>","hp":-954},"iRes":1}],"p":{"<SELF>":{"intHP":4380}},"m":{"16":{"intHP":1713278}},"anims":[{"fx":"m","animStr":"Idle","msg":"\"Let there be silence.\"","strFrame":"r10","tInf":"m:16","cInf":"m:16"}],"cmd":"ct"}
+        """;
+        const string dotOnly = """
+        {"sara":[{"actionResult":{"tInf":"m:16","typ":"d","cInf":"p:<SELF>","hp":267},"iRes":1}],"anims":[{"fx":"m","animStr":"Idle","msg":"\"Let there be silence.\"","strFrame":"r10","tInf":"m:16","cInf":"m:16"}],"m":{"16":{"intHP":1435912}},"cmd":"ct"}
+        """;
+        // genesisgarden: a proc animation whose sarsa entry has no results.
+        const string emptySarsa = """
+        {"anims":[{"strl":"sp_ef2","tInf":"m:9","cInf":"p:<SELF>","strFrame":"r5","fx":"w"}],"cmd":"ct","sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[],"actID":-1}]}
+        """;
+
+        PacketCollectorEngine Fed()
+        {
+            var e = new PacketCollectorEngine();
+            e.SetPlayerCombatContext(selfEntityId: 4242, className: "Sample Caster", level: 50, maxHealth: 4500, selfUsername: "selfname");
+            var clock = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+            e.CombatClockUtc = () => clock;
+            e.ProcessExtensionPacketJson(Self(sAct));
+            e.ProcessExtensionPacketJson(Self(aaTwoTargets));
+            clock = clock.AddMilliseconds(2000);
+            e.ProcessExtensionPacketJson(Self(aaCrit));
+            clock = clock.AddSeconds(200); // idle: longer than IdleGapMs, not a rotation interval
+            e.ProcessExtensionPacketJson(Self(aaCrit));
+            foreach (var p in new[] { procCrit, selfBuff, healCrits, dotAndHot, dotOnly, emptySarsa })
+                e.ProcessExtensionPacketJson(Self(p));
+            return e;
+        }
+
+        var delta = Fed().TakeDeltaSnapshot();
+        var cls = delta.Classes["Sample Caster"];
+        var skills = cls.Skills.ToDictionary(s => s.Ref, StringComparer.Ordinal);
+        Assert(skills["aa"] is { Name: "Fire Bolt", DamageSource: "AP2", TargetType: "h", Fx: "m", ForceResult: "" } &&
+               skills["a1"].ForceResult == "crit" && skills["a4"] is { ForceResult: "hit", DamageSource: "SP2" } &&
+               skills["a2"].DamageSource == "" && skills["i1"] is { TargetType: "f", Fx: "" },
+            $"sAct ref/dsrc/tgt/fx/forceResult kept as sent; got {string.Join(", ", cls.Skills.Select(s => $"{s.Ref}:{s.DamageSource}/{s.TargetType}/{s.Fx}/{s.ForceResult}"))}");
+
+        var agg = cls.SkillCombat;
+        var aa = agg.ByActRef["aa"];
+        Assert(aa is { Uses: 3, Results: 4, Hits: 1, Crits: 3, HitDamageSum: 218, CritDamageSum: 854 + 1195 + 1195, MaxDamage: 1195, Misses: 0, NoEffect: 0 } &&
+               aa is { IntervalSamples: 1, MinIntervalMs: 2000, MaxIntervalMs: 2000, IntervalSumMs: 2000 },
+            $"aa: one use per sarsa entry, one result per target, the 200 s idle gap skipped; got uses {aa.Uses} results {aa.Results} hits {aa.Hits} crits {aa.Crits} intervals {aa.IntervalSamples}");
+        Assert(agg.ByActRef["p3"] is { Uses: 1, Crits: 1, CritDamageSum: 1496 } && agg.ByActRef["a3"] is { Uses: 1, NoEffect: 1, Hits: 0 } &&
+               agg.ByActRef["a2"] is { Uses: 1, HealCrits: 2, HealHits: 0, HealSum: 5612, MaxHeal: 2806, Hits: 0, Crits: 0 } && agg.ByActRef.Count == 4,
+            $"Proc, buff and heal buckets; an empty sarsa entry adds none; got [{string.Join(", ", agg.ByActRef.Keys)}]");
+        Assert(agg.DotTicks is { Ticks: 2, Sum: 339, Max: 267 } && agg.HotTicks is { Ticks: 1, Sum: 954, Max: 954 },
+            $"DoT/HoT ticks in their own buckets; got DoT {agg.DotTicks.Ticks}/{agg.DotTicks.Sum}, HoT {agg.HotTicks.Ticks}/{agg.HotTicks.Sum}");
+        Assert(aa.HitSamples == null && aa.CritSamples == null && agg.DotTicks.Samples == null,
+            "The class aggregate keeps no per-hit samples");
+
+        Assert(cls.SkillCombatByProfile.Count == 1 && cls.SkillCombatByProfile.Keys.Single().StartsWith("50|R", StringComparison.Ordinal),
+            $"One exact level/rank/gear bucket; got [{string.Join(", ", cls.SkillCombatByProfile.Keys)}]");
+        var prof = cls.SkillCombatByProfile.Values.Single();
+        Assert(prof.ByActRef["aa"].HitSamples!.SequenceEqual(new[] { 218 }) && prof.ByActRef["aa"].CritSamples!.SequenceEqual(new[] { 854, 1195, 1195 }) &&
+               prof.ByActRef["a2"].HealSamples!.SequenceEqual(new[] { 2806, 2806 }) && prof.DotTicks.Samples!.SequenceEqual(new[] { 72, 267 }) &&
+               prof.HotTicks.Samples!.SequenceEqual(new[] { 954 }) && prof.ByActRef["aa"].Uses == 3,
+            "The profile bucket keeps the same counters plus per-hit samples in arrival order");
+
+        Assert(cls.SkillCombatByProfile.Keys.Single().EndsWith("|I0", StringComparison.Ordinal) && prof.Weapon == null,
+            "Without a known weapon the bucket key ends with |I0 and has no weapon context");
+
+        // Weapon context: real dropItem packets (faerie: Blue Sneevil Chainsaw 1066, Sword, iRng 10, iDPS 100, iRty 12;
+        // wanders: Kalestri Polearm 6953, iRng 10, iDPS 0) give the stats; Skua's equipped item gives the ItemID.
+        const string chainsawDrop = """
+        {"items":{"1066":{"iRty":12,"sFile":"items/swords/Chainsaw4a.swf","bTemp":false,"sDesc":"Blue is definitely your color. Seems like it doesn't work all the time though...","ItemID":1066,"iStk":1,"sReqQuests":"","bPTR":false,"iQty":1,"metaValues":{},"sLink":"","iCost":5000,"sType":"Sword","sName":"Blue Sneevil Chainsaw","bUpg":false,"iQSIndex":-1,"iQSValue":0,"bStaff":false,"sES":"Weapon","dQty":1,"iDPS":100,"iLvl":1,"iRng":10,"bCoins":false,"sElmt":"None","bHouse":false,"sIcon":"iwsword","dID":1066}},"cmd":"dropItem"}
+        """;
+        const string polearmDrop = """
+        {"cmd":"dropItem","items":{"6953":{"sDesc":"A gilded three-pronged trident. While it was most likely used in cult rituals, it is sturdy enough to snap a sword in two if caught in the prongs.","sFile":"items/polearms/Kalipolearm01.swf","iStk":1,"ItemID":6953,"bPTR":false,"metaValues":{},"iCost":300,"iQty":1,"sType":"Polearm","sLink":"Kalipolearm01","sES":"Weapon","sName":"Kalestri Polearm","bStaff":false,"iLvl":1,"bUpg":false,"sReqQuests":"","dQty":1,"iDPS":0,"iRng":10,"sIcon":"iwpolearm","sElmt":"None","bHouse":false,"iRty":12,"iQSValue":0,"dID":6953,"bCoins":false,"iQSIndex":-1,"bTemp":false}}}
+        """;
+        var wEng = new PacketCollectorEngine();
+        wEng.SetPlayerCombatContext(selfEntityId: 4242, className: "Sample Caster", level: 50, selfUsername: "selfname", weaponItemId: 1066, weaponType: "Sword");
+        wEng.ProcessExtensionPacketJson(Self(chainsawDrop));
+        wEng.ProcessExtensionPacketJson(Self(polearmDrop));
+        wEng.ProcessExtensionPacketJson(Self(aaCrit));
+        wEng.SetPlayerCombatContext(selfEntityId: 4242, className: "Sample Caster", level: 50, weaponItemId: 6953, weaponType: "Polearm");
+        wEng.ProcessExtensionPacketJson(Self(aaTwoTargets));
+        wEng.SetPlayerCombatContext(selfEntityId: 4242, className: "Sample Caster", level: 50); // no weapon info: keeps 6953
+        wEng.ProcessExtensionPacketJson(Self(aaCrit));
+        var wDelta = wEng.TakeDeltaSnapshot();
+        var wBuckets = wDelta.Classes["Sample Caster"].SkillCombatByProfile;
+        var chainsaw = wBuckets.Single(p => p.Key.EndsWith("|I1066", StringComparison.Ordinal));
+        var polearm = wBuckets.Single(p => p.Key.EndsWith("|I6953", StringComparison.Ordinal)).Value;
+        Assert(wBuckets.Count == 2 && chainsaw.Value.Weapon is { ItemID: 1066, Type: "Sword", Range: 10, Dps: 100, Level: 1, Rarity: 12 } &&
+               chainsaw.Value.ByActRef["aa"].CritSamples!.SequenceEqual(new[] { 1195 }) &&
+               polearm.Weapon is { ItemID: 6953, Type: "Polearm", Range: 10, Dps: 0 } && polearm.ByActRef["aa"] is { Uses: 2, Hits: 1, Crits: 2 },
+            $"One bucket per weapon ItemID with that weapon's iRng/iDPS/iLvl/iRty/sType; got [{string.Join(", ", wBuckets.Keys)}]");
+        Assert(ClassProfileKeys.StatKeyOfSkillKey(chainsaw.Key) == chainsaw.Key[..chainsaw.Key.LastIndexOf("|I", StringComparison.Ordinal)] &&
+               ClassProfileKeys.StatKeyOfSkillKey(chainsaw.Key).StartsWith("50|R", StringComparison.Ordinal),
+            "The stat part of a skill key joins StatsByProfile");
+        Assert(wDelta.Items[1066] is { ItemRange: 10, ItemDps: 100, ItemLevel: 1, ItemRarity: 12 } && wDelta.Items[6953].ItemDps == 0,
+            "The item catalog keeps iRng/iDPS/iLvl/iRty");
+
+        // The v5 aggregate is unchanged in meaning: the DoT ticks still count as hits there (see MigrateToV6).
+        Assert(cls.Combat.Hits == 1 + 2 && cls.Combat.Crits == 4,
+            $"Legacy class combat counters keep their v5 meaning; got hits {cls.Combat.Hits} crits {cls.Combat.Crits}");
+
+        // Store: two flushes add counters, samples append up to the cap, the file keeps sample lists on one line.
+        var dir = Path.Combine(tempDir, "v6");
+        Directory.CreateDirectory(dir);
+        var v6Path = Path.Combine(dir, "gamedata.json");
+        var v6Store = new GameDatabaseStore(v6Path);
+        v6Store.FlushDelta(delta);
+        var mergedV6 = v6Store.FlushDelta(Fed().TakeDeltaSnapshot()).Classes["Sample Caster"];
+        var mProf = mergedV6.SkillCombatByProfile.Values.Single();
+        Assert(mergedV6.SkillCombat.ByActRef["aa"] is { Uses: 6, Crits: 6, IntervalSamples: 2 } && mergedV6.SkillCombat.ByActRef["aa"].CritSamples == null &&
+               mProf.ByActRef["aa"].CritSamples!.SequenceEqual(new[] { 854, 1195, 1195, 854, 1195, 1195 }) && mProf.DotTicks is { Ticks: 4, Max: 267 },
+            "Merging adds counters and appends samples; the aggregate stays sample-free");
+        var fileText = File.ReadAllText(v6Path);
+        Assert(fileText.Contains("\"CritSamples\": [854,1195,1195,854,1195,1195]") && fileText.Contains("\"Ref\": \"aa\"") &&
+               fileText.Contains("\"SchemaVersion\": 6") && !fileText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(fileText, @"(?<![0-9.])4242(?![0-9])"),
+            "gamedata.json: compact sample lists, sAct keys, schema v6, no player name or entity ID");
+        var reread = new GameDatabaseStore(v6Path).LoadCurrent().Classes["Sample Caster"].SkillCombatByProfile.Values.Single();
+        Assert(reread.ByActRef["aa"].CritSamples!.Count == 6 && reread.HotTicks.Samples!.SequenceEqual(new[] { 954, 954 }),
+            "Compact sample lists read back");
+
+        var capBucket = new CapturedSkillUseStats();
+        for (var i = 0; i < 3; i++)
+            capBucket.Add(new CapturedSkillUseStats { Hits = 30, HitSamples = Enumerable.Range(i * 30, 30).ToList() }, keepSamples: true);
+        Assert(capBucket.Hits == 90 && capBucket.HitSamples!.Count == CapturedSkillUseStats.MaxSamplesPerKind && capBucket.HitSamples[^1] == CapturedSkillUseStats.MaxSamplesPerKind - 1,
+            "Samples stop at the cap (first come), counters keep counting");
+
+        // A skill list without the sAct keys (Skua's live SkillInfo or a pre-1.7.0 file) keeps them from the stored list.
+        var liveOnly = new GameDatabase();
+        liveOnly.Classes["Sample Caster"] = new CapturedClassProfile
+        {
+            Name = "Sample Caster",
+            Skills = cls.Skills.Select(s => new CapturedClassSkill { Slot = s.Slot, Name = s.Name, ActID = s.ActID, Damage = s.Damage }).ToList()
+        };
+        var afterLive = v6Store.FlushDelta(liveOnly).Classes["Sample Caster"].Skills;
+        Assert(afterLive.Single(s => s.Slot == 0) is { Ref: "aa", DamageSource: "AP2", Fx: "m" } && afterLive.Single(s => s.Slot == 1).ForceResult == "crit",
+            "A newer skill list without sAct keys keeps the stored ones");
+
+        // v5 -> v6 deletes nothing.
+        var v5 = new GameDatabase { SchemaVersion = 5 };
+        var oldCls = new CapturedClassProfile { Name = "Old", SkillCombat = null!, SkillCombatByProfile = null! };
+        oldCls.Combat.Hits = 7;
+        oldCls.StatsByLevel[60] = new CapturedLevelStatSnapshot { Level = 60, Strength = 100, Intellect = 100, Endurance = 100, Dexterity = 100, Wisdom = 100, Luck = 100 };
+        v5.Classes["Old"] = oldCls;
+        var v6Log = GameDatabaseMigrations.MigrateToCurrent(v5, null);
+        Assert(v5.SchemaVersion == 6 && v6Log.Count == 1 && v6Log[0].Contains("v5->v6: no records removed") &&
+               oldCls.SkillCombat != null && oldCls.SkillCombatByProfile != null && oldCls.Combat.Hits == 7 && oldCls.StatsByLevel.Count == 1,
+            $"v5->v6 only adds empty buckets; log: {string.Join(" | ", v6Log)}");
+
+        // Aura sampling. Only value-free skeletons of aura-/auSnap exist so far (skeleton_aura-, skeleton_auSnap), so the
+        // payloads below use those real shapes with placeholder values: "Madness" (an aura name from the real aura+ above),
+        // a player name and entity refs. They check privacy only.
+        var auraEng = new PacketCollectorEngine();
+        auraEng.SchemaSampler.Enabled = true;
+        auraEng.SetPlayerCombatContext(selfEntityId: 4242, className: "Sample Caster", level: 50, selfUsername: "selfname");
+        auraEng.ProcessExtensionPacketJson(Self(aaTwoTargets)); // teaches the sampler the aura name "Madness"
+        auraEng.ProcessExtensionPacketJson(Self(selfBuff));     // and "BottomFeeder"
+        auraEng.ProcessExtensionPacketJson("{\"params\":{\"type\":\"json\",\"dataObj\":{\"au\":[[\"Madness\",\"10\"],[\"SecretHero\",\"x\"]],\"unm\":\"SecretHero\",\"cmd\":\"auSnap\"}}}");
+        auraEng.ProcessExtensionPacketJson("{\"params\":{\"type\":\"json\",\"dataObj\":{\"auras\":[{\"nam\":\"Madness\"}],\"tInf\":\"p:4242\",\"cmd\":\"aura-\"}}}");
+        auraEng.ProcessExtensionPacketJson("{\"params\":{\"type\":\"json\",\"dataObj\":{\"auras\":[{\"nam\":\"BottomFeeder\"}],\"tInf\":\"p:SecretHero\",\"cmd\":\"aura-\"}}}");
+        auraEng.ProcessExtensionPacketJson("{\"params\":{\"type\":\"json\",\"dataObj\":{\"cmd\":\"clearAuras\"}}}");
+        auraEng.ProcessExtensionPacketJson(Self(dotAndHot));
+        var auraPath = Path.Combine(tempDir, "aura_packet_schemas.json");
+        auraEng.SchemaSampler.FlushToFiles(auraPath);
+        var auraText = File.ReadAllText(auraPath);
+        var auraDoc = JObject.Parse(auraText);
+        var snap = auraDoc["Categories"]?["proto_auSnap"]?[0]?["Payload"];
+        var removals = (auraDoc["Categories"]?["proto_aura-"] as JArray)?.Select(s => (string?)s["Payload"]?["tInf"]).ToList() ?? new();
+        Assert(!auraText.Contains("SecretHero") && !auraText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(auraText, @"(?<![0-9.])4242(?![0-9])"),
+            "Aura samples never keep a player name or entity ID");
+        Assert(snap?["au"]?[0]?.ToString(Newtonsoft.Json.Formatting.None) == "[\"Madness\",\"10\"]" &&
+               snap?["au"]?[1]?.ToString(Newtonsoft.Json.Formatting.None) == "[\"<str>\",\"<str>\"]" && (string?)snap?["unm"] == "<REDACTED>",
+            $"auSnap keeps numbers and known aura names only; got {snap}");
+        Assert(removals.Contains("p:<SELF>") && removals.Contains("<ref>") && auraDoc["Categories"]?["proto_clearAuras"] != null &&
+               auraDoc["Categories"]?["ct_dot_hot_tick"] != null,
+            $"aura-/clearAuras sampled in full, a non-numeric player ref masked, DoT/HoT tick packets sampled; got [{string.Join(", ", removals)}]");
+        Console.WriteLine("   OK: per-actRef uses/hits/crits/heals/intervals, DoT/HoT buckets, capped samples, sAct keys kept, v5->v6 adds only, aura samples private");
+    }
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }

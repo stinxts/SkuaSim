@@ -33,6 +33,21 @@ public sealed class CapturedClassProfile
     /// character's crit/dodge is never blended into a low-level scenario with the same class.
     /// </summary>
     public Dictionary<string, CapturedPlayerCombatStats> CombatByProfile { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// v6: the class's own skill results per <c>actRef</c> plus its DoT/HoT ticks, every level and gear mixed, without
+    /// per-hit samples (see <see cref="SkillCombatByProfile"/> for those).
+    /// </summary>
+    public CapturedSkillCombat SkillCombat { get; set; } = new();
+
+    /// <summary>
+    /// v6: the same per-<c>actRef</c> buckets split by exact level, class rank, enhancement signature and equipped
+    /// weapon ItemID, key <see cref="ClassProfileKeys.SkillKey"/> (its <see cref="ClassProfileKeys.StatKeyOfSkillKey"/>
+    /// part is the key of <see cref="StatsByProfile"/>, so a bucket joins the stats it was dealt with), each with the
+    /// weapon context and bounded per-hit damage samples for the weapon damage range study.
+    /// </summary>
+    public Dictionary<string, CapturedSkillCombat> SkillCombatByProfile { get; set; } = new(StringComparer.Ordinal);
+
     public DateTime FirstSeenUtc { get; set; } = DateTime.UtcNow;
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
 }
@@ -53,6 +68,47 @@ public sealed class CapturedClassSkill
     public int MinTargets { get; set; } = 1;
     public int MaxTargets { get; set; } = 1;
     public bool Auto { get; set; }
+
+    // v6: sAct keys kept as sent (empty when the packet lacks them; real samples: packet_schemas.json "sAct_sample").
+    /// <summary><c>ref</c>: the <c>actRef</c> the skill's results carry in <c>ct.sarsa</c> ("aa", "a1"…"a4").</summary>
+    public string Ref { get; set; } = "";
+    /// <summary><c>dsrc</c>: damage source, e.g. "AP2", "SP1", "APSP1", "Leech1", "BTX".</summary>
+    public string DamageSource { get; set; } = "";
+    /// <summary><c>tgt</c>: target kind as sent ("h", "f", "s" seen; meaning not yet confirmed).</summary>
+    public string TargetType { get; set; } = "";
+    /// <summary><c>fx</c>: as sent ("m", "w", "p", "" seen; meaning not yet confirmed).</summary>
+    public string Fx { get; set; } = "";
+    /// <summary><c>forceResult</c>: "crit", "hit", "noMiss" or "" when the skill rolls normally.</summary>
+    public string ForceResult { get; set; } = "";
+
+    [JsonIgnore]
+    private bool HasPacketFields =>
+        Ref.Length > 0 || DamageSource.Length > 0 || TargetType.Length > 0 || Fx.Length > 0 || ForceResult.Length > 0;
+
+    /// <summary>
+    /// A skill list without the v6 sAct fields (Skua's live SkillInfo, or a pre-1.7.0 record) keeps them from the older
+    /// list for the same slot and name, so it never erases what an sAct packet recorded.
+    /// </summary>
+    public static void CarryPacketFields(List<CapturedClassSkill> newer, List<CapturedClassSkill>? older)
+    {
+        if (older == null || older.Count == 0)
+            return;
+        foreach (var skill in newer)
+        {
+            if (skill == null || skill.HasPacketFields)
+                continue;
+            var match = older.FirstOrDefault(o => o != null && o.Slot == skill.Slot && o.HasPacketFields &&
+                                                  string.Equals(o.Name, skill.Name, StringComparison.OrdinalIgnoreCase));
+            if (match == null)
+                continue;
+            skill.Ref = match.Ref;
+            skill.DamageSource = match.DamageSource;
+            skill.TargetType = match.TargetType;
+            skill.Fx = match.Fx;
+            skill.ForceResult = match.ForceResult;
+        }
+    }
+
     public bool IsHealHint { get; set; }
     public bool IsSelfBuffHint { get; set; }
     public bool IsDotOrHotHint { get; set; }
@@ -206,6 +262,20 @@ public static class ClassProfileKeys
     public static string CombatKey(int level, int rank, string signature) => $"{Band(level)}|R{rank}|{signature}";
 
     public static string StatKey(int level, int rank, string signature) => $"{level}|R{rank}|{signature}";
+
+    /// <summary>
+    /// v6 skill bucket key: <see cref="StatKey"/> plus the equipped weapon's ItemID (<c>|I0</c> = unknown), e.g.
+    /// <c>100|R10|W6:100|C6:100|H6:100|K6:100|I1066</c>, so the same class and gear with two weapons keep apart.
+    /// </summary>
+    public static string SkillKey(int level, int rank, string signature, int weaponItemId) =>
+        $"{StatKey(level, rank, signature)}|I{Math.Max(0, weaponItemId)}";
+
+    /// <summary>The <see cref="StatKey"/> part of a <see cref="SkillKey"/> (joins <c>StatsByProfile</c>).</summary>
+    public static string StatKeyOfSkillKey(string skillKey)
+    {
+        var cut = skillKey.LastIndexOf("|I", StringComparison.Ordinal);
+        return cut > 0 ? skillKey[..cut] : skillKey;
+    }
 
     /// <summary>The signature's patterns only, without enhancement levels: <c>W6|C6|H6|K6</c>.</summary>
     public static string PatternsOnly(string signature) =>
