@@ -861,6 +861,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
             var level = bot.Player.Level;
             try { _engine.SetClassRankHint(bot.Player.CurrentClassRank); } catch { /* not available during transitions */ }
             var maxHp = bot.Player.MaxHealth;
+            var maxMp = bot.Player.MaxMana;
+            EnqueueWork(() => _engine.SetSelfMaxMana(maxMp));
             var stats = bot.Player.Stats;
             var skills = bot.Player.Skills;
 

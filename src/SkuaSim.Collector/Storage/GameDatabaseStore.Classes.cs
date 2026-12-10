@@ -24,6 +24,14 @@ public sealed partial class GameDatabaseStore
                 cls.SkillCombatByProfile.Remove(key);
             foreach (var bucket in cls.SkillCombatByProfile.Values)
                 bucket.Normalize();
+            cls.Mana ??= new CapturedManaStats();
+            cls.Mana.Normalize();
+            cls.ManaByProfile = new Dictionary<string, CapturedManaStats>(
+                cls.ManaByProfile ?? new Dictionary<string, CapturedManaStats>(), StringComparer.Ordinal);
+            foreach (var key in cls.ManaByProfile.Where(p => p.Value == null).Select(p => p.Key).ToList())
+                cls.ManaByProfile.Remove(key);
+            foreach (var mana in cls.ManaByProfile.Values)
+                mana.Normalize();
 
             var procAuraKeys = cls.Auras.Keys
                 .Where(k => WeaponProcCatalog.ResolveProcIdFromAura(k, 0) > 0)
@@ -196,6 +204,23 @@ public sealed partial class GameDatabaseStore
                         if (!dstCls.SkillCombatByProfile.TryGetValue(profileKey, out var dstSkills))
                             dstCls.SkillCombatByProfile[profileKey] = dstSkills = new CapturedSkillCombat();
                         dstSkills.Add(srcSkills, keepSamples: true);
+                    }
+                }
+
+                // 1.8.0 mana buckets: counters and histograms add up.
+                dstCls.Mana ??= new CapturedManaStats();
+                if (srcCls.Mana != null)
+                    dstCls.Mana.Add(srcCls.Mana);
+                dstCls.ManaByProfile ??= new Dictionary<string, CapturedManaStats>(StringComparer.Ordinal);
+                if (srcCls.ManaByProfile != null)
+                {
+                    foreach (var (manaKey, srcMana) in srcCls.ManaByProfile)
+                    {
+                        if (srcMana == null)
+                            continue;
+                        if (!dstCls.ManaByProfile.TryGetValue(manaKey, out var dstMana))
+                            dstCls.ManaByProfile[manaKey] = dstMana = new CapturedManaStats();
+                        dstMana.Add(srcMana);
                     }
                 }
 

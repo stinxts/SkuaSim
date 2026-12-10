@@ -2046,6 +2046,224 @@ try
         Console.WriteLine("   OK: owned-item stats in the catalog and weapon context, per-character keys/house items never read, defensive parse, private sample, class-only shared files");
     }
 
+    Console.WriteLine("19. Testing collector 1.8.0 own mana per class (ct.p intMP series by cause, uotls self sample, monster targets privacy)...");
+    {
+        // Real anonymized ct packets from packet_schemas.json (2026-11-19/21). As in test 17, "p:<SELF>" / "<SELF>" become this
+        // test's player (entity 4242, user "selfname"). Other players' names in a monster's "targets" are replaced by the
+        // placeholders "someoneelse" / "selfnamef" (the real sample held two real names; they are not copied here).
+        static string Self(string dataObj) =>
+            "{\"params\":{\"type\":\"json\",\"dataObj\":" + dataObj.Replace("p:<SELF>", "p:4242").Replace("\"<SELF>\"", "\"selfname\"") + "}}";
+        // eridanipast-like room, own a1 cast (crit 603), own mana 77, intState 1; the monster's targets list player names.
+        const string castA1 = """
+        {"cmd":"ct","p":{"<ALLY_1>":{"intState":1},"<ALLY_2>":{"intState":1},"<SELF>":{"intMP":77,"intState":1}},"m":{"3":{"intHP":0,"intMP":0,"intState":0,"targets":["someoneelse","<SELF>","selfnamef"]}},"anims":[{"strFrame":"r2","fx":"m","animStr":"Castgood","cInf":"p:<SELF>","strl":"sp_ed1","tInf":"m:3,m:1,m:2"}],"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"hp":603,"type":"crit","actRef":"a1","tInf":"m:3"}],"actID":13}]}
+        """;
+        // sandsea: own DoT tick 51 on m:2 and an aura- on the monster; own mana 33.
+        const string ownDotTick = """
+        {"p":{"<SELF>":{"intHP":1333,"intSP":100,"intMP":33}},"m":{"2":{"intHP":788}},"sara":[{"iRes":1,"actionResult":{"cInf":"p:<SELF>","hp":51,"typ":"d","tInf":"m:2"}}],"cmd":"ct","a":[{"aura":{"nam":"Detonate"},"tInf":"m:2","cmd":"aura-"}]}
+        """;
+        // icestormarena: two monster attacks on self, both dodged; own mana 79, an ally's 73 (must be ignored).
+        const string dodgedTwice = """
+        {"sara":[{"actionResult":{"tInf":"p:<SELF>","type":"dodge","hp":0,"cInf":"m:9"},"iRes":1},{"actionResult":{"tInf":"p:<SELF>","type":"dodge","hp":0,"cInf":"m:11"},"iRes":1}],"p":{"<ALLY_1>":{"intHP":785,"intMP":73},"<SELF>":{"intHP":656,"intMP":79}},"anims":[{"tInf":"p:<SELF>","fx":"m","animStr":"Attack1,Attack2","cInf":"m:9","strFrame":"r6"},{"tInf":"p:<ALLY_2>","fx":"m","animStr":"Attack1,Attack2","cInf":"m:10","strFrame":"r6"}],"cmd":"ct"}
+        """;
+        // sandsea (shape ct|sandsea|cmd,p): a tick with nothing but player values.
+        const string quiet84 = """{"p":{"<SELF>":{"intHP":1665,"intSP":100,"intMP":84}},"cmd":"ct"}""";
+        // icestormarena (shape ct|icestormarena|cmd,p): own 87, the ally's 84.
+        const string quiet87 = """{"p":{"<ALLY_1>":{"intHP":817,"intMP":84,"intSP":100},"<SELF>":{"intHP":672,"intMP":87,"intSP":100}},"cmd":"ct"}""";
+        // Own HoT tick -124 on self, two aura- on self; own mana 98.
+        const string ownHot = """
+        {"sara":[{"actionResult":{"tInf":"p:<SELF>","typ":"d","cInf":"p:<SELF>","hp":-124},"iRes":1}],"p":{"<SELF>":{"intHP":3565,"intMP":98}},"cmd":"ct","a":[{"tInf":"p:<SELF>","cmd":"aura-","aura":{"nam":"Symbiogenesis"}},{"tInf":"p:<SELF>","cmd":"aura-","aura":{"nam":"Removes Writhe"}}]}
+        """;
+        // genesisgarden: own auto attack on two targets; p carries only intState 2 (no mana value).
+        const string aaState2 = """
+        {"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"tInf":"m:9","type":"crit","hp":854,"actRef":"aa"},{"tInf":"m:8","type":"hit","hp":218,"actRef":"aa"}],"actID":0}],"cmd":"ct","p":{"<SELF>":{"intState":2}},"m":{"8":{"intHP":7082,"intState":2}}}
+        """;
+        // escherion: own a2 party heal, two crits (self and an ally); own mana 55.
+        const string healA2 = """
+        {"p":{"<SELF>":{"intHP":3823,"intMP":55,"dLeaf":55},"<ALLY_1>":{"intHP":3801,"dLeaf":96}},"sarsa":[{"cInf":"p:<SELF>","actID":154,"iRes":1,"a":[{"hp":-2806,"type":"crit","actRef":"a2","tInf":"p:<SELF>"},{"hp":-2806,"type":"crit","actRef":"a2","tInf":"p:<ALLY_2>"}]}],"cmd":"ct"}
+        """;
+        // eridanipast: own a3 self buff (type none), own mana 75.
+        const string buffA3 = """
+        {"sarsa":[{"cInf":"p:<SELF>","actID":1,"iRes":1,"a":[{"hp":0,"type":"none","tInf":"p:<SELF>","actRef":"a3"}]}],"p":{"<SELF>":{"intHP":3665,"dLeaf":75,"intMP":75}},"cmd":"ct"}
+        """;
+        // genesisgarden: own proc crit (p3), own mana 100 = the pool maximum.
+        const string procAtMax = """
+        {"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"tInf":"m:9","type":"crit","hp":1366,"actRef":"p3"}],"actID":-1}],"cmd":"ct","p":{"<SELF>":{"intMP":100}},"m":{"9":{"intHP":3562}}}
+        """;
+
+        var clock = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        PacketCollectorEngine NewEngine()
+        {
+            var e = new PacketCollectorEngine();
+            e.SetPlayerCombatContext(selfEntityId: 4242, className: "Mana Sample", level: 50, maxHealth: 4500, selfUsername: "selfname");
+            e.SetSelfMaxMana(100);
+            e.CombatClockUtc = () => clock;
+            return e;
+        }
+        var me = NewEngine();
+        void At(double seconds, string packet) { clock = clock.AddSeconds(seconds); me.ProcessExtensionPacketJson(Self(packet)); }
+        At(0, castA1);       // first value: unpaired
+        At(2, ownDotTick);   // tick, 77 -> 33
+        At(1, dodgedTwice);  // taken (0 landed, 2 avoided), 33 -> 79
+        At(3, quiet84);      // quiet:idle (intState 1 from the a1 packet), 79 -> 84
+        At(1, quiet87);      // quiet:idle, 84 -> 87 (the ally's 84 ignored)
+        At(1, ownHot);       // tick (the HoT wins over its aura-), 87 -> 98
+        At(1, aaState2);     // no mana value; intState becomes 2
+        At(1, quiet84);      // quiet:combat, 98 -> 84; elapsed 2 s (the aa packet carried no value)
+        At(1, healA2);       // cast:a2 (2 results, 2 crits), 84 -> 55
+        At(16, quiet84);     // longer than MaxIntervalMs: unpaired
+        At(1, buffA3);       // cast:a3, 84 -> 75
+        At(1, procAtMax);    // ended at the maximum: left out
+        At(1, quiet84);      // quiet:combat, 100 -> 84 (a fall from the maximum still counts)
+
+        var mana = me.TakeDeltaSnapshot().Classes["Mana Sample"].Mana;
+        string Hist(CapturedManaBucket b) => string.Join(",", b.Histogram.Select(p => $"{p.Key}x{p.Value}"));
+        CapturedManaBucket B(string cause) => mana.ByCause.TryGetValue(cause, out var b) ? b : new CapturedManaBucket();
+        Assert(mana.Observations == 12 && mana.Unpaired == 2 && mana.EndedAtMax == 1 && mana.MaxManaSeen == 100,
+            $"12 own values (the aa packet has none), 2 unpaired, 1 at the maximum; got {mana.Observations}/{mana.Unpaired}/{mana.EndedAtMax}/{mana.MaxManaSeen}");
+        var tick = B(ManaCauses.Tick);
+        Assert(tick.Samples == 2 && tick.DeltaSum == -44 + 11 && tick.ElapsedMs == 3000 && Hist(tick) == "-44x1,11x1",
+            $"Own DoT/HoT tick packets: 2 intervals (-44, +11); got {tick.Samples} {tick.DeltaSum} {tick.ElapsedMs} [{Hist(tick)}]");
+        var taken = B(ManaCauses.Taken);
+        Assert(taken.Samples == 1 && taken.DeltaSum == 46 && taken.Events == 0 && taken.Avoided == 2,
+            $"Two dodged monster attacks: taken, 0 landed / 2 avoided, +46; got {taken.Samples} {taken.DeltaSum} {taken.Events}/{taken.Avoided}");
+        var idle = B(ManaCauses.QuietIdle);
+        Assert(idle.Samples == 2 && idle.DeltaSum == 8 && idle.ElapsedMs == 4000 && Hist(idle) == "3x1,5x1",
+            $"Player-values-only ticks with intState 1: quiet:idle +5 in 3 s and +3 in 1 s; got {idle.Samples} {idle.DeltaSum} {idle.ElapsedMs} [{Hist(idle)}]");
+        var combat = B(ManaCauses.QuietCombat);
+        Assert(combat.Samples == 2 && combat.DeltaSum == -14 - 16 && combat.ElapsedMs == 3000,
+            $"Player-values-only ticks after intState 2: quiet:combat; got {combat.Samples} {combat.DeltaSum} {combat.ElapsedMs}");
+        var a2 = B(ManaCauses.CastPrefix + "a2");
+        var a3 = B(ManaCauses.CastPrefix + "a3");
+        Assert(a2.Samples == 1 && a2.DeltaSum == -29 && a2.Events == 2 && a2.Crits == 2 && a3.Samples == 1 && a3.DeltaSum == -9 && a3.Events == 1,
+            $"Own casts per actRef: a2 -29 (2 results, 2 crits), a3 -9; got a2 {a2.Samples}/{a2.DeltaSum}/{a2.Events}/{a2.Crits}, a3 {a3.Samples}/{a3.DeltaSum}");
+        Assert(!mana.ByCause.ContainsKey(ManaCauses.CastPrefix + "p3") && !mana.ByCause.ContainsKey(ManaCauses.Mixed) &&
+               mana.ByCause.Values.Sum(b => b.Samples) == 9,
+            $"Every paired interval below the maximum is in exactly one bucket; got [{string.Join(", ", mana.ByCause.Select(p => $"{p.Key}:{p.Value.Samples}"))}]");
+
+        // A cast and a hit taken in one packet are "mixed"; death and a class change restart the series.
+        var mixedEng = NewEngine();
+        clock = clock.AddSeconds(1);
+        mixedEng.ProcessExtensionPacketJson(Self(buffA3));
+        clock = clock.AddSeconds(1);
+        var castAndDodge = """
+        {"sarsa":[{"cInf":"p:<SELF>","actID":1,"iRes":1,"a":[{"hp":0,"type":"none","tInf":"p:<SELF>","actRef":"a3"}]}],"sara":[{"actionResult":{"tInf":"p:<SELF>","type":"dodge","hp":0,"cInf":"m:9"},"iRes":1}],"p":{"<SELF>":{"intHP":3665,"intMP":66}},"cmd":"ct"}
+        """;
+        mixedEng.ProcessExtensionPacketJson(Self(castAndDodge));
+        clock = clock.AddSeconds(1);
+        mixedEng.ProcessExtensionPacketJson(Self("""{"p":{"<SELF>":{"intHP":0,"intMP":60,"intState":0}},"cmd":"ct"}"""));
+        clock = clock.AddSeconds(1);
+        mixedEng.ProcessExtensionPacketJson(Self(quiet84));
+        mixedEng.SetPlayerCombatContext(selfEntityId: 4242, className: "Other Class", level: 50, selfUsername: "selfname");
+        clock = clock.AddSeconds(1);
+        mixedEng.ProcessExtensionPacketJson(Self(quiet87));
+        var mixedDelta = mixedEng.TakeDeltaSnapshot();
+        var mixedMana = mixedDelta.Classes["Mana Sample"].Mana;
+        Assert(mixedMana.ByCause.TryGetValue(ManaCauses.Mixed, out var mixedBucket) && mixedBucket.Samples == 1 && mixedBucket.DeltaSum == -9 &&
+               mixedMana.ByCause.Values.Sum(b => b.Samples) == 1 && mixedMana.Unpaired == 2,
+            "A cast with a hit taken is mixed; the value after a death is never paired with the one before");
+        Assert(mixedDelta.Classes["Other Class"].Mana.Unpaired == 1 && mixedDelta.Classes["Other Class"].Mana.ByCause.Count == 0,
+            "After a class change the first value of the new class is unpaired (never an interval across classes)");
+
+        // Per level/rank/gear profile, merge across flushes and files, JSON round trip.
+        var manaStorePath = Path.Combine(tempDir, "mana_gamedata.json");
+        var manaStore = new GameDatabaseStore(manaStorePath);
+        var replay = NewEngine();
+        foreach (var p in new[] { castA1, ownDotTick, dodgedTwice, quiet84, quiet87 })
+        {
+            clock = clock.AddSeconds(1);
+            replay.ProcessExtensionPacketJson(Self(p));
+        }
+        manaStore.FlushDelta(replay.TakeDeltaSnapshot());
+        foreach (var p in new[] { castA1, ownDotTick, dodgedTwice, quiet84, quiet87 })
+        {
+            clock = clock.AddSeconds(1);
+            replay.ProcessExtensionPacketJson(Self(p));
+        }
+        var manaDb = manaStore.FlushDelta(replay.TakeDeltaSnapshot());
+        var reread = GameDatabaseStore.ReadSharedFile(manaStorePath);
+        foreach (var db in new[] { manaDb, reread })
+        {
+            var cls = db.Classes["Mana Sample"];
+            var idleMerged = cls.Mana.ByCause[ManaCauses.QuietIdle];
+            Assert(idleMerged.Samples == 4 && idleMerged.Histogram[5] == 2 && idleMerged.Histogram[3] == 2 && cls.Mana.Unpaired == 1 &&
+                   cls.Mana.ByCause[ManaCauses.CastPrefix + "a1"].DeltaSum == 77 - 87 &&
+                   cls.ManaByProfile.Count == 1 && cls.ManaByProfile.Values.Single().ByCause[ManaCauses.QuietIdle].Samples == 4,
+                $"Two flushes add up in the class and in its one level/rank/gear profile; got {idleMerged.Samples} [{Hist(idleMerged)}], profiles {cls.ManaByProfile.Count}");
+        }
+        var manaText = File.ReadAllText(manaStorePath);
+        Assert(!manaText.Contains("selfname") && !manaText.Contains("4242") && !manaText.Contains("someoneelse"),
+            "The mana data never holds the player name, entity ID or other players' names");
+
+        // A file from before 1.8.0 (no Mana keys) loads with empty buckets.
+        var oldClassPath = Path.Combine(tempDir, "pre180.json");
+        var oldJson = JObject.Parse(manaText);
+        foreach (var c in ((JObject)oldJson["Classes"]!).Properties().Select(p => (JObject)p.Value))
+        {
+            c.Remove("Mana");
+            c.Remove("ManaByProfile");
+        }
+        File.WriteAllText(oldClassPath, oldJson.ToString());
+        var oldRead = GameDatabaseStore.ReadSharedFile(oldClassPath);
+        Assert(oldRead.Classes["Mana Sample"].Mana is { Observations: 0 } && oldRead.Classes["Mana Sample"].ManaByProfile.Count == 0 &&
+               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 6,
+            "Additive: a schema 6 file without mana data loads with empty mana buckets (no schema bump)");
+
+        // uotls: the own player's update is read for mana and sampled in full with "unm" redacted; another player's is not.
+        // Key set from the real skeleton_uotls sample (cmd, unm, o{intHP, intHPMax, intMPMax, intMP}); 1.7.x kept no values,
+        // so the numbers here are placeholders (1.8.0 samples the own packet to confirm what the server sends).
+        var uEng = NewEngine();
+        uEng.SchemaSampler.Enabled = true;
+        clock = clock.AddSeconds(1);
+        uEng.ProcessExtensionPacketJson(Self(quiet84));
+        clock = clock.AddSeconds(2);
+        uEng.ProcessExtensionPacketJson("""{"params":{"type":"json","dataObj":{"cmd":"uotls","unm":"selfname","o":{"intHP":1700,"intHPMax":4500,"intMPMax":100,"intMP":90}}}}""");
+        clock = clock.AddSeconds(1);
+        uEng.ProcessExtensionPacketJson("""{"params":{"type":"json","dataObj":{"cmd":"uotls","unm":"someoneelse","o":{"intHP":10,"intHPMax":20,"intMPMax":100,"intMP":5}}}}""");
+        clock = clock.AddSeconds(1);
+        uEng.ProcessExtensionPacketJson(Self(castA1));
+        var uMana = uEng.TakeDeltaSnapshot().Classes["Mana Sample"].Mana;
+        Assert(uMana.ByCause.TryGetValue(ManaCauses.Uotls, out var uo) && uo.Samples == 1 && uo.DeltaSum == 6 && uo.ElapsedMs == 2000 &&
+               uMana.ByCause.TryGetValue(ManaCauses.CastPrefix + "a1", out var ua1) && ua1.DeltaSum == -13 && ua1.ElapsedMs == 2000,
+            "The own uotls value is in the series (84 -> 90), another player's is ignored (90 -> 77 for the a1 cast)");
+        var uSchemaPath = Path.Combine(tempDir, "uotls_packet_schemas.json");
+        uEng.SchemaSampler.FlushToFiles(uSchemaPath);
+        var uText = File.ReadAllText(uSchemaPath);
+        var uDoc = JObject.Parse(uText);
+        var selfSamples = uDoc["Categories"]?[SkuaSim.Collector.Diagnostics.PacketSchemaSampler.OwnUserUpdateCategory] as JArray;
+        var uCounts = (JObject)uDoc["CommandCounts"]!;
+        Assert(selfSamples?.Count == 1 && (string?)selfSamples[0]?["Payload"]?["unm"] == "<REDACTED>" && (int?)selfSamples[0]?["Payload"]?["o"]?["intMP"] == 90 &&
+               uCounts.Value<long>("keys:uotls:self:cmd,o{intHP,intHPMax,intMP,intMPMax},unm") == 1 &&
+               uCounts.Value<long>("keys:uotls:other:cmd,o{intHP,intHPMax,intMP,intMPMax},unm") == 1,
+            $"The own uotls is sampled with values and unm redacted; the census splits own/other key sets: {uCounts.ToString(Newtonsoft.Json.Formatting.None)}");
+        Assert(!uText.Contains("selfname") && !uText.Contains("someoneelse") && !uText.Contains("4242"),
+            "No player name or entity ID in the samples: monster targets are aliased, the own name redacted");
+        var targets = uText.Contains("\"targets\"") ? Newtonsoft.Json.Linq.JToken.Parse(uText).SelectTokens("$..targets").First() : null;
+        Assert(targets == null || targets.Values<string>().All(n => n == "<SELF>" || n!.StartsWith("<ALLY_")),
+            $"Monster targets keep only <SELF>/<ALLY_n>, got {targets}");
+
+        // Legacy samples on disk with other players' names in a monster's targets are cleaned on the next flush.
+        var legacyPath = Path.Combine(tempDir, "legacy_targets_schemas.json");
+        var legacyTargetsDoc = new JObject
+        {
+            ["Note"] = "legacy",
+            ["CommandCounts"] = new JObject(),
+            ["Categories"] = new JObject { ["ct_sarsa_sample"] = new JArray(new JObject
+            {
+                ["CapturedUtc"] = "2026-11-19T03:55:42Z", ["Command"] = "ct", ["MapContext"] = "eridanipast", ["ShapeKey"] = "legacy",
+                ["Payload"] = JObject.Parse(castA1)
+            }) }
+        };
+        File.WriteAllText(legacyPath, legacyTargetsDoc.ToString());
+        var cleaner = new PacketCollectorEngine();
+        cleaner.SchemaSampler.Enabled = true;
+        cleaner.ProcessExtensionPacketJson("""{ "params": { "type": "str", "dataObj": [ "respawnMon", "-1", "1" ] } }""");
+        cleaner.SchemaSampler.FlushToFiles(legacyPath);
+        var cleaned = File.ReadAllText(legacyPath);
+        Assert(!cleaned.Contains("someoneelse") && !cleaned.Contains("selfnamef") && cleaned.Contains("<ALLY_"),
+            "Legacy monster targets lose other players' names on the next flush");
+        Console.WriteLine("   OK: own mana by cause (casts per actRef, ticks, hits taken, quiet idle/combat, uotls), max/gap/death/class resets, profiles, merge, privacy");
+    }
+
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }
 finally

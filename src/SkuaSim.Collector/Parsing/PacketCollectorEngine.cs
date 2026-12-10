@@ -240,6 +240,8 @@ public sealed partial class PacketCollectorEngine
             SessionPacketsProcessed++;
             SchemaSampler.CountCommand(cmd);
             SchemaSampler.CountKeySet(cmd, dataObj);
+            if (cmd == Diagnostics.PacketSchemaSampler.UserUpdateCommand)
+                SchemaSampler.CountUserUpdateKeySet(dataObj, _selfUsername);
             CommitEndedPvpMatchIfDueLocked();
             FinalizeDueCreditedKillsLocked(DateTime.UtcNow);
             HandleJsonMessageLocked(cmd, dataObj);
@@ -315,6 +317,9 @@ public sealed partial class PacketCollectorEngine
                     break;
                 case "PVPS":
                     HandlePvpScorePacket(dataObj);
+                    break;
+                case "uotls":
+                    HandleUserUpdatePacket(dataObj);
                     break;
             }
         }
@@ -702,6 +707,7 @@ public sealed partial class PacketCollectorEngine
         _currentPad = "Spawn";
         _mapMonsters.Clear();
         _lastSelfHp = -1;
+        ResetManaSeriesLocked();
 
         var map = GetOrCreateMap(normMap);
         map.Visits++;
