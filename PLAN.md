@@ -329,6 +329,13 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
         samples of `aura-`/`auSnap`/`clearAuras` (user: deploy to testers before Phase 1 ends, deploy still asked
         first); C2 aura timeline and DoT attribution only after real samples (unattributable ticks → `ambiguous`);
         C3 fight time and damage per 10 s; C4 golden spec + ratchet tests (no Roslyn, under 2 s).
+    - ✅ **Stage 0 + A1 (2026-12-10, Skeletron, Core test 33):** effect model records and `data\aqw_class_specs.json`
+      (`Data/ClassMechanicsSpec.cs`, schema 1; every value carries source, URL, quote, date and page hash);
+      `skuasim class-specs census` (`Data/ClassMechanicsCensus.cs`, offline) lists every Description / Notes /
+      passive / Special Effects sentence once per skill set with a stable id, status `unparsed` until A2. Real catalog:
+      373 pages → 185 skill sets (25 "same skills as" groups split on a real signature mismatch), 909 actives, 513
+      passives, 13278 sentences in = 13278 out, 7146 entries, 0 rejoin failures. `snapshot create` now also freezes
+      `aqw_classes.json` and `aqw_class_specs.json` (Core test 23).
     - **User decisions:** one more scenario rebaseline when B1 changes the roll order (yes); a skill with unknown damage
       keeps its share of today's model, reported per skill with `Trace.Synthesize`, never averaged (yes); Description
       vs Notes conflicts (37) without a Design Notes post: Notes win, each conflict listed (yes); party auras and stat
@@ -348,7 +355,34 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
         would be average × (1 + u × iRng/100), u in [-1, 1] from `CombatRng`, then crit, then boosts — reported with
         `Trace.Synthesize` until the distribution is confirmed. Unknown: roll distribution, which skills are "static",
         the AP/SP formula and the order of crit/boosts.
-      - *User (2026-12-10):* the wiki has range tables with weapon examples (find and cite them); there are no truly
+      - *Wiki range tables with weapon examples (found 2026-12-10, Skeletron):* in the same thread, rickyb20
+        (2014-03-16) lists the tags (`fixed-dmg` 30-30, `defaultdmg` 27-33, `otherdmg` 21-39…29-31, `mediumdmg`
+        11-49…20-40, `highdmg` -15-75…10-50) and shares Dee Wiz's conversion chart, base ranges at level 1 / 15 DPS:
+        Genesis Sword 30-30; Axe Dagger, Elemental Rock Hammer 29-31; Battle Baton 28-32; Default Sword 27-33; Tyrant
+        Blade 26-34; Battleaxe 24-36; Kuro's Wrath 23-37; Sword of Creation 21-39; Iron Spear 20-40; Ectoplasmic
+        Daggers 19-41; Chaotic Star Sword 18-42; Sinister Staff of Mana Leech 17-43; Wizard's Staff 16-44; 1st Lord of
+        Chaos Staff 15-45; Dread Face Mace 14-46; Mace of the Grand Inquisitor 11-49; Staff of Inversion 9-51; Death
+        Scythe of Nulgath 6-54; Piston-Driven Polearm 4-56; Voidfangs of Nulgath 3-57. MaiNeym (2018-04-28): a level 80
+        Awe weapon at 78 DPS shows 140-172, i.e. base 27-33 scaled. The chart's own wiki page ("Weapon Damage Chart") is
+        staff-only. **Every weapon page carries the range:** a "Base Damage" field plus the tag, e.g.
+        [1st Lord of Chaos Staff](http://aqwwiki.wikidot.com/1st-lord-of-chaos-staff) "Base Damage: 15-45", tag
+        `mediumdmg`. A wiki weapon importer was **rejected by the user (2026-12-10): far too many weapons**; ranges come
+        from collector 1.7.0 on the weapons the accounts own (next item). Note: all
+        listed ranges are symmetric around 30, so `iRng` = half-width / 30 × 100 fits default (10) and fixed (0).
+        One match already: the only captured weapon with `iRng` 0, "Skeleton Hand" (Mace), is
+        [`fixed-dmg`, "Base Damage: 30-30"](http://aqwwiki.wikidot.com/skeleton-hand) on the wiki. Captured `iRng`
+        values other than 10/0 (1, 5, 20, 101, 103) are all on non-weapons (quest items, pets, a cape). A captured
+        `iRng` on a medium/high weapon (e.g. 50 for 15-45) would confirm the formula.
+      - *User decisions (2026-12-10, after the A1 report):* weapon ranges are measured, not imported: wait for collector
+        1.7.0 and read the weapons available on the accounts. The class sample script (`SkuaSim_ClassSample.cs`) gets a
+        weapon pass: the same classes fought again with owned weapons of different range tags (fixed / default /
+        other / medium / high) to measure the roll distribution and `iRng`. "Same skills as" groups that differ on the
+        page keep one skill set per variant; only captured classes are hand-reviewed in A4.
+      - *Future (user, 2026-12-10): group class sampler.* A second sampler that fights with several clients in one
+        room in different party compositions, to measure how class effects combine during a fight (party auras,
+        buff/debuff stacking, sums vs multiplications) and weapon ranges in different situations. Needs the
+        multi-client work (Phase 4) and collector 1.7.0; design with the user before starting.
+      - *User (2026-12-10):* the wiki has range tables with weapon examples (found, above); there are no truly
         "static" skills — practically everything rolls inside the weapon range: direct damage, heals, DoT and HoT. The
         roll distribution and its order against crits are unknown to players: research more, else measure them with
         collector 1.7.0 (per-hit damage samples per `actRef`).

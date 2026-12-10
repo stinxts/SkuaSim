@@ -71,6 +71,10 @@ public sealed class DataSnapshot
     /// <summary>Skill rotations inside the snapshot, in priority order (absent in older snapshots: no rotations, never the live files).</summary>
     public IReadOnlyList<string> AdvancedSkillsPaths =>
         [Path.Combine(Directory, UserAdvancedSkillsFileName), Path.Combine(Directory, AdvancedSkillsFileName)];
+    /// <summary>AQW Wiki class catalog inside the snapshot (absent in older snapshots: no catalog, never the live one).</summary>
+    public string ClassCatalogPath => Path.Combine(Directory, AqwClassCatalog.DefaultFileName);
+    /// <summary>Class mechanics specs inside the snapshot (absent in older snapshots: no specs, never the live one).</summary>
+    public string ClassSpecsPath => Path.Combine(Directory, ClassSpecsFile.DefaultFileName);
 
     private DataSnapshot(string directory, DataSnapshotManifest manifest)
     {
@@ -117,7 +121,7 @@ public sealed class DataSnapshot
     /// </summary>
     public static DataSnapshot Create(string name, string gameDataPath, string? questDataPath, string? calendarPath,
         string snapshotsRoot, DateTime createdUtc, string? note = null, string? serversPath = null,
-        IReadOnlyList<string>? advancedSkillsPaths = null)
+        IReadOnlyList<string>? advancedSkillsPaths = null, IReadOnlyList<string>? classDataPaths = null)
     {
         if (!IsValidName(name))
             throw new ArgumentException($"Invalid snapshot name '{name}' (use letters, digits, '-', '_' or '.').", nameof(name));
@@ -155,6 +159,17 @@ public sealed class DataSnapshot
             }
             // Skill rotations: the first existing file of each name (the user's edits, then the downloaded set).
             foreach (var path in advancedSkillsPaths ?? [])
+            {
+                var target = Path.Combine(tmp, Path.GetFileName(path));
+                if (File.Exists(path) && !File.Exists(target))
+                {
+                    sources.Add(Describe(path, Path.GetFullPath(path)));
+                    File.Copy(path, target);
+                }
+            }
+            // AQW Wiki class catalog and class specs: frozen with the data so a wiki re-download never changes what a
+            // snapshot-pinned scenario sees.
+            foreach (var path in classDataPaths ?? [])
             {
                 var target = Path.Combine(tmp, Path.GetFileName(path));
                 if (File.Exists(path) && !File.Exists(target))

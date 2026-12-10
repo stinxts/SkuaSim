@@ -65,6 +65,7 @@ internal static class CoreTests
             TestClassUnknownsAndPerClassRank(installation, tempDir);
             TestRngDomainsCombatDoesNotShiftDrops(runner, tempDir);
             AqwWikiClassCatalogTests.Run(tempDir);
+            ClassMechanicsSpecTests.Run();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -2183,6 +2184,17 @@ internal static class CoreTests
             $"Manifest must describe the frozen data (monsters={snap.Manifest.Monsters}, files={snap.Manifest.Files.Count}, problems={snap.Verify().Count})");
         Assert(DataSnapshot.ResolveDirectory("t1", root) == snap.Directory && DataSnapshot.ResolveDirectory("nope", root) == null,
             "A snapshot must resolve by name under the snapshots folder");
+
+        // The AQW Wiki class catalog and class specs are frozen with the data (Phase 1 stage 0); absent files are skipped.
+        var classesPath = Path.Combine(liveDir, AqwClassCatalog.DefaultFileName);
+        File.WriteAllText(classesPath, "{\"classes\":[]}");
+        var snapClasses = DataSnapshot.Create("t1-classes", gameDataPath, null, null, root, new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc), null, null, null,
+            [classesPath, Path.Combine(liveDir, ClassSpecsFile.DefaultFileName)]);
+        File.WriteAllText(classesPath, "{\"classes\":[{}]}");
+        Assert(File.ReadAllText(snapClasses.ClassCatalogPath) == "{\"classes\":[]}" && !File.Exists(snapClasses.ClassSpecsPath) &&
+               snapClasses.Manifest.Files.Any(f => f.Name == AqwClassCatalog.DefaultFileName) && snapClasses.Verify().Count == 0,
+            "The snapshot must freeze the class catalog (and skip a missing specs file)");
+        File.Delete(classesPath);
 
         var live = Run(null);
         var frozen = Run(snap.Directory);

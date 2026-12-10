@@ -34,6 +34,7 @@ internal static class CliEntry
             "servers-update" => RunServersUpdate(rest, installation),
             "servers-show" => RunServersShow(rest, installation),
             "classes-update" => RunClassesUpdate(rest, installation),
+            "class-specs" => RunClassSpecs(rest, installation),
             "whatif" => RunWhatIf(rest, installation),
             "import-data" => RunImportData(rest, installation),
             "snapshot" => RunSnapshot(rest, installation),
@@ -252,6 +253,47 @@ internal static class CliEntry
             Console.WriteLine($"Coverage: {coveragePath}");
         }
         Console.WriteLine($"Catalog: {catalogPath} (content from the {WikiSourceInfo.WikiName}, {WikiSourceInfo.License}).");
+        return 0;
+    }
+
+    /// <summary>
+    /// Builds data\aqw_class_specs.json from the local class catalog (stage A1: every wiki sentence listed with a stable
+    /// id and its status, grouped by skill set) and a short coverage markdown. Offline: reads only the catalog file.
+    /// </summary>
+    private static int RunClassSpecs(string[] args, SkuaInstallation installation)
+    {
+        if (args.Length == 0 || !string.Equals(args[0], "census", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine("Usage: skuasim class-specs census [--classes <path>] [--out <path>] [--coverage <file.md>]");
+            return 1;
+        }
+        string DataDir() => Path.GetDirectoryName(Path.GetFullPath(new SimulationRunner(installation).FindDefaultCalendarPath()))!;
+        var catalogPath = GetOption(args, "--classes") ?? Path.Combine(DataDir(), AqwClassCatalog.DefaultFileName);
+        var outPath = GetOption(args, "--out") ?? Path.Combine(DataDir(), ClassSpecsFile.DefaultFileName);
+        var coveragePath = GetOption(args, "--coverage") ??
+            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outPath))!, ClassSpecsFile.DefaultCoverageFileName);
+
+        var catalog = AqwClassCatalog.TryLoad(catalogPath);
+        if (catalog == null)
+        {
+            Console.Error.WriteLine($"No readable class catalog at {catalogPath} (run skuasim classes-update first).");
+            return 1;
+        }
+        var specs = ClassMechanicsCensus.Build(catalog);
+        specs.Save(outPath);
+        File.WriteAllText(coveragePath, ClassMechanicsCensus.CoverageMarkdown(specs));
+        var c = specs.Census;
+        Console.WriteLine($"Class pages: {c.ClassRecords}. Skill sets: {c.SkillSets} ({c.Mismatches.Count} signature mismatches). " +
+                          $"Actives: {c.ActiveSkills}, passives: {c.Passives}.");
+        Console.WriteLine($"Sentences in: {c.SentencesIn}, out: {c.SentencesOut}, entries: {c.SentenceEntries} " +
+                          $"({string.Join(", ", c.EntriesByStatus.Select(kv => $"{kv.Key} {kv.Value}"))}). Rejoin failures: {c.RejoinFailures.Count}.");
+        Console.WriteLine($"Specs: {outPath}");
+        Console.WriteLine($"Coverage: {coveragePath}");
+        if (c.SentencesIn != c.SentencesOut || c.RejoinFailures.Count > 0)
+        {
+            Console.Error.WriteLine("The census lost text (sentences in != out, or a text does not rejoin): see the coverage file.");
+            return 2;
+        }
         return 0;
     }
 
@@ -694,7 +736,7 @@ internal static class CliEntry
     /// </summary>
     private static int RunSnapshot(string[] args, SkuaInstallation installation)
     {
-        const string usage = "Usage: skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>] [--questdata <path>] [--calendar <path>] [--servers <path>]\n" +
+        const string usage = "Usage: skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>] [--questdata <path>] [--calendar <path>] [--servers <path>] [--classes <path>] [--class-specs <path>]\n" +
                              "       skuasim snapshot list [--gamedata <path>]";
         var sub = args.Length > 0 ? args[0].ToLowerInvariant() : "";
         var runner = new SimulationRunner(installation);
@@ -739,10 +781,13 @@ internal static class CliEntry
         var questDataPath = GetOption(args, "--questdata") ?? installation.QuestDataFile;
         var calendarPath = GetOption(args, "--calendar") ?? runner.FindDefaultCalendarPath();
         var serversPath = GetOption(args, "--servers") ?? runner.FindDefaultServersPath();
+        var dataDir = Path.GetDirectoryName(Path.GetFullPath(runner.FindDefaultCalendarPath()))!;
         try
         {
             var snapshot = DataSnapshot.Create(name, gameDataPath, questDataPath, calendarPath, root, DateTime.UtcNow, GetOption(args, "--note"), serversPath,
-                SimulationRunner.DefaultAdvancedSkillsPaths(installation));
+                SimulationRunner.DefaultAdvancedSkillsPaths(installation),
+                [GetOption(args, "--classes") ?? Path.Combine(dataDir, AqwClassCatalog.DefaultFileName),
+                 GetOption(args, "--class-specs") ?? Path.Combine(dataDir, ClassSpecsFile.DefaultFileName)]);
             var m = snapshot.Manifest;
             Console.WriteLine($"Snapshot {snapshot.Describe()} saved to {snapshot.Directory}");
             foreach (var f in m.Files)
@@ -845,10 +890,12 @@ internal static class CliEntry
         Console.WriteLine("                         [--offline] [--no-captured] [--classes <path>] [--cache <dir>] [--coverage <file.md>]");
         Console.WriteLine("                                 Build data\\aqw_classes.json from AQW Wiki class pages (captured classes by default;");
         Console.WriteLine("                                 polite, cached, resumable; simulations stay offline)");
+        Console.WriteLine("  skuasim class-specs census [--classes <path>] [--out <path>] [--coverage <file.md>]");
+        Console.WriteLine("                                 List every class-page sentence by skill set in data\\aqw_class_specs.json (offline)");
         Console.WriteLine("  skuasim whatif <script.cs> --add \"Item\" [--add ...] [--scenario <file.json>] [--max-virtual-min <num>]   Compare a run with and without items (quest pets...)");
         Console.WriteLine("  skuasim import-data <share.zip|gamedata.json> [...] [--gamedata <path>]   Add testers' shared data (data\\contrib\\, merged when simulating)");
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");
-        Console.WriteLine("                                 data, QuestData.json, AE calendar, server list) in data\\snapshots\\<name> (default name: today's UTC date)");
+        Console.WriteLine("                                 data, QuestData.json, AE calendar, server list, AQW Wiki class catalog and specs) in data\\snapshots\\<name> (default name: today's UTC date)");
         Console.WriteLine("  skuasim snapshot list [--gamedata <path>]   List snapshots and check their files");
         Console.WriteLine("  skuasim bug-report <diagnostic.json> [<script.cs>] [--out <file.md>] [--data <snapshot>]   Run a diagnostic made in Skua by");
         Console.WriteLine("                                 tools\\skua\\SkuaSim_Diagnostic.cs and write the filled bug report (default: <diagnostic>.bugreport.md)");
