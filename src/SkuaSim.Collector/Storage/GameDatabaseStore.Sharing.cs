@@ -86,7 +86,9 @@ public sealed partial class GameDatabaseStore
         }
         else
         {
-            json = File.ReadAllText(path, Encoding.UTF8);
+            // Shared for delete: SkuaSim reading the live file must not make a collector's swap (File.Replace) fail.
+            using var reader = new StreamReader(OpenSharedRead(path), Encoding.UTF8);
+            json = reader.ReadToEnd();
         }
 
         GameDatabase? db;
@@ -105,7 +107,8 @@ public sealed partial class GameDatabaseStore
     }
 
     /// <summary>Writes a database file atomically (temp file + move), as the collector does.</summary>
-    public static void WriteFile(string path, GameDatabase db) => SaveToDiskAtomic(path, db);
+    public static void WriteFile(string path, GameDatabase db) =>
+        SaveToDiskAtomic(path, db, backupExisting: LooksLikeCompleteJsonObject(path));
 
     /// <summary>The install's random contributor ID, created on first use (a GUID; not derived from anything personal).</summary>
     public static string GetOrCreateContributorId(string dataDirectory)

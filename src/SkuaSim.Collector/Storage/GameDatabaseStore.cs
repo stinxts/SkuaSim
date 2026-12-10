@@ -10,7 +10,31 @@ namespace SkuaSim.Collector.Storage;
 /// </summary>
 public sealed partial class GameDatabaseStore
 {
-    private const string MutexName = @"Global\SkuaSim_GameDatabase_Mutex_v1";
+    public const string DefaultMutexName = @"Global\SkuaSim_GameDatabase_Mutex_v1";
+
+    /// <summary>Name of the cross-process lock every collector takes around a read-merge-write (tests use their own).</summary>
+    public string MutexName { get; init; } = DefaultMutexName;
+
+    /// <summary>How long a flush waits for the lock. When it runs out the flush fails and its data stays pending.</summary>
+    public TimeSpan MutexWait { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Receives problems that did not stop the flush (e.g. the primary was unreadable and the .bak was used).</summary>
+    public Action<string>? ReportProblem { get; set; }
+
+    // Deltas whose flush failed: kept in memory and merged into the next flush, so a failed flush loses nothing while
+    // the client stays open. _pendingFlushes counts the deltas inside (TotalFlushesMerged grows by that much).
+    private readonly object _flushLock = new();
+    private GameDatabase? _pendingDelta;
+    private int _pendingFlushes;
+
+    /// <summary>True while data from a failed flush waits in memory for the next attempt.</summary>
+    public bool HasPendingDelta
+    {
+        get { lock (_flushLock) return _pendingDelta != null; }
+    }
+
+    // Unique per process instance: a recycled PID never overwrites an orphan .tmp left by a dead collector.
+    private static readonly string TempFileTag = BuildTempFileTag();
 
     private static readonly JsonSerializerSettings JsonSettings = new()
     {
@@ -41,7 +65,7 @@ public sealed partial class GameDatabaseStore
     {
         return ExecuteWithMutex(() =>
         {
-            var db = LoadFromDiskInternal(PrimaryFilePath);
+            var db = LoadFromDiskInternal(PrimaryFilePath).Db;
             if (db.SchemaVersion < GameDatabase.CurrentSchemaVersion)
                 GameDatabaseMigrations.MigrateToCurrent(db, SafeHints()); // in memory only; the next flush persists it
             return db;
@@ -52,49 +76,96 @@ public sealed partial class GameDatabaseStore
     /// Atomically reads the current database on disk, merges the in-memory delta into it,
     /// saves it back atomically, and updates any configured mirror files.
     /// An older file is first backed up (dated copy next to it) and migrated to the current schema.
+    /// When the flush fails (database unreadable, lock busy, disk error, newer schema) it throws and the delta is kept
+    /// in memory and merged into the next flush; nothing is written over a file that could not be read.
     /// </summary>
-    public GameDatabase FlushDelta(GameDatabase delta)
+    public GameDatabase FlushDelta(GameDatabase delta) => FlushCore(delta)!;
+
+    /// <summary>Retries the data of earlier failed flushes. Returns null when nothing was pending.</summary>
+    public GameDatabase? FlushPending() => FlushCore(null);
+
+    private GameDatabase? FlushCore(GameDatabase? delta)
     {
-        return ExecuteWithMutex(() =>
+        lock (_flushLock)
         {
-            var current = LoadFromDiskInternal(PrimaryFilePath);
-            // A newer collector wrote this file: saving it with this build's model would silently drop the fields this
-            // build does not know (e.g. a 1.3.x collector erasing the v4 credited-kill counters). The delta is lost.
-            if (current.SchemaVersion > GameDatabase.CurrentSchemaVersion)
-                throw new InvalidOperationException(
-                    $"gamedata.json is schema v{current.SchemaVersion}, newer than this collector (v{GameDatabase.CurrentSchemaVersion}): update the collector.");
-            if (current.SchemaVersion < GameDatabase.CurrentSchemaVersion)
+            var batch = delta;
+            var flushes = delta == null ? 0 : 1;
+            if (_pendingDelta != null)
             {
-                if (File.Exists(PrimaryFilePath))
-                {
-                    var backup = Path.Combine(
-                        Path.GetDirectoryName(PrimaryFilePath) ?? ".",
-                        $"gamedata.v{current.SchemaVersion}-backup-{DateTime.UtcNow:yyyyMMdd-HHmmss}.json");
-                    File.Copy(PrimaryFilePath, backup, overwrite: false);
-                    LastMigrationBackupPath = backup;
-                }
-                GameDatabaseMigrations.MigrateToCurrent(current, SafeHints());
+                if (delta != null)
+                    MergeInto(_pendingDelta, delta); // older data first, so "latest wins" fields keep their order
+                batch = _pendingDelta;
+                flushes += _pendingFlushes;
             }
-            MergeInto(current, delta);
-            current.TotalFlushesMerged++;
-            current.LastUpdatedUtc = DateTime.UtcNow;
+            if (batch == null)
+                return null;
 
-            SaveToDiskAtomic(PrimaryFilePath, current);
-
-            foreach (var mirrorPath in MirrorFilePaths)
+            try
             {
-                try
-                {
-                    SaveToDiskAtomic(mirrorPath, current);
-                }
-                catch
-                {
-                    // Ignore mirror write errors so primary collection is never disrupted
-                }
+                var saved = ExecuteWithMutex(() => MergeAndSave(batch, flushes));
+                _pendingDelta = null;
+                _pendingFlushes = 0;
+                return saved;
             }
+            catch
+            {
+                _pendingDelta = batch;
+                _pendingFlushes = flushes;
+                throw;
+            }
+        }
+    }
 
-            return current;
-        });
+    private GameDatabase MergeAndSave(GameDatabase batch, int flushes)
+    {
+        var loaded = LoadFromDiskInternal(PrimaryFilePath);
+        var current = loaded.Db;
+        // A newer collector wrote this file: saving it with this build's model would silently drop the fields this
+        // build does not know (e.g. a 1.3.x collector erasing the v4 credited-kill counters). The delta stays pending.
+        if (current.SchemaVersion > GameDatabase.CurrentSchemaVersion)
+            throw new InvalidOperationException(
+                $"gamedata.json is schema v{current.SchemaVersion}, newer than this collector (v{GameDatabase.CurrentSchemaVersion}): update the collector.");
+        if (current.SchemaVersion < GameDatabase.CurrentSchemaVersion)
+        {
+            if (loaded.SourcePath != null)
+            {
+                var backup = Path.Combine(
+                    Path.GetDirectoryName(PrimaryFilePath) ?? ".",
+                    $"gamedata.v{current.SchemaVersion}-backup-{DateTime.UtcNow:yyyyMMdd-HHmmss}.json");
+                File.Copy(loaded.SourcePath, backup, overwrite: false);
+                LastMigrationBackupPath = backup;
+            }
+            GameDatabaseMigrations.MigrateToCurrent(current, SafeHints());
+        }
+        MergeInto(current, batch);
+        current.TotalFlushesMerged += flushes;
+        current.LastUpdatedUtc = DateTime.UtcNow;
+
+        // The .bak is rotated only from a primary that was just read successfully: a file that does not load must
+        // never replace the last good backup.
+        SaveToDiskAtomic(PrimaryFilePath, current, backupExisting: loaded.LoadedPrimary);
+        ClearLoadErrorNote(PrimaryFilePath);
+
+        foreach (var mirrorPath in MirrorFilePaths)
+        {
+            try
+            {
+                SaveToDiskAtomic(mirrorPath, current, backupExisting: LooksLikeCompleteJsonObject(mirrorPath));
+            }
+            catch (Exception ex)
+            {
+                // A mirror is only a copy: its failure never stops the primary, but it is reported.
+                Report($"mirror {mirrorPath} not updated: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        return current;
+    }
+
+    private void Report(string message)
+    {
+        try { ReportProblem?.Invoke(message); }
+        catch { /* a broken logger must not break the flush */ }
     }
 
     private QuestCatalogHints? SafeHints()
@@ -574,58 +645,229 @@ public sealed partial class GameDatabaseStore
         }
     }
 
-    private static GameDatabase LoadFromDiskInternal(string filePath)
+    private readonly record struct LoadResult(GameDatabase Db, string? SourcePath, bool LoadedPrimary);
+
+    /// <summary>
+    /// Reads the primary file, else its .bak. Never returns an empty database in place of a file that exists:
+    /// <list type="bullet">
+    /// <item>neither file exists: a new, empty database (first run);</item>
+    /// <item>a file could not be read at all (locked, I/O error, out of memory): throws at once, without trying the
+    /// .bak, because the file may be fine and the next flush may read it;</item>
+    /// <item>a file was read but its content is not a database (truncated, zero-filled after a crash, wrong types):
+    /// a dated copy is kept (<c>gamedata.unreadable-*.json</c>) and the .bak is tried; when no file loads it throws
+    /// and writes <c>gamedata.load-error.txt</c>, and nothing is saved until the user acts.</item>
+    /// </list>
+    /// </summary>
+    private LoadResult LoadFromDiskInternal(string filePath)
     {
-        foreach (var candidate in new[] { filePath, filePath + ".bak" })
+        var bakPath = filePath + ".bak";
+        var failures = new List<string>();
+        var preserved = new List<string>();
+        foreach (var candidate in new[] { filePath, bakPath })
         {
             if (!File.Exists(candidate))
                 continue;
+
+            GameDatabase? db;
+            string failure = "empty file or JSON null";
             try
             {
-                var json = File.ReadAllText(candidate, Encoding.UTF8);
-                var db = JsonConvert.DeserializeObject<GameDatabase>(json, JsonSettings);
-                if (db != null)
-                {
-                    NormalizeLoadedDatabase(db);
-                    return db;
-                }
+                db = ReadDatabaseFile(candidate);
             }
-            catch
+            catch (Exception ex) when (IsBadContent(ex))
             {
-                // Try backup if primary was corrupted
+                db = null;
+                failure = $"{ex.GetType().Name}: {ex.Message}";
             }
+            catch (Exception ex)
+            {
+                throw new GameDatabaseUnreadableException(
+                    $"could not read {candidate} ({ex.GetType().Name}: {ex.Message}); nothing was written, the data stays pending and the next flush retries.",
+                    preserved, ex);
+            }
+
+            if (db == null)
+            {
+                failures.Add($"{Path.GetFileName(candidate)}: {failure}");
+                var copy = PreserveUnreadableFile(filePath, candidate);
+                if (copy != null)
+                    preserved.Add(copy);
+                continue;
+            }
+
+            // A bug here is not a bad file: let it stop the flush instead of falling back to an older .bak.
+            NormalizeLoadedDatabase(db);
+            var loadedPrimary = string.Equals(candidate, filePath, StringComparison.OrdinalIgnoreCase);
+            if (!loadedPrimary)
+                Report($"{filePath} " + (failures.Count == 0 ? "is missing" : $"does not load ({string.Join("; ", failures)})") +
+                       $"; loaded {Path.GetFileName(bakPath)} instead" +
+                       (preserved.Count > 0 ? $", unreadable file kept as {string.Join(", ", preserved.Select(Path.GetFileName))}" : "") + ".");
+            return new LoadResult(db, candidate, loadedPrimary);
         }
-        return new GameDatabase();
+
+        if (failures.Count == 0)
+            return new LoadResult(new GameDatabase(), null, false); // first run: no file yet
+
+        var message =
+            $"{filePath} and its .bak do not load ({string.Join("; ", failures)}). Nothing was written" +
+            (preserved.Count > 0 ? $"; copies kept as {string.Join(", ", preserved.Select(Path.GetFileName))}" : "") +
+            ". Collection stays in memory and is retried every flush. To start a new database, move gamedata.json and " +
+            "gamedata.json.bak out of the folder (or put back a good backup).";
+        WriteLoadErrorNote(filePath, message);
+        throw new GameDatabaseUnreadableException(message, preserved, null);
     }
 
-    private static void SaveToDiskAtomic(string filePath, GameDatabase db)
+    private static GameDatabase? ReadDatabaseFile(string path)
+    {
+        // Streamed (no 80 MB string per read) and shared for delete, so a collector replacing the file is not blocked.
+        using var stream = OpenSharedRead(path);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 1 << 16);
+        using var json = new JsonTextReader(reader);
+        var serializer = JsonSerializer.Create(JsonSettings);
+        serializer.CheckAdditionalContent = true; // as JsonConvert.DeserializeObject: garbage after the object is an error
+        return serializer.Deserialize<GameDatabase>(json);
+    }
+
+    internal static FileStream OpenSharedRead(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+
+    /// <summary>The bytes were read but are not a database (as opposed to a file that could not be read).</summary>
+    private static bool IsBadContent(Exception ex) =>
+        ex is JsonException or FormatException or InvalidCastException or OverflowException or InvalidDataException
+            or DecoderFallbackException;
+
+    /// <summary>
+    /// Keeps a copy of a file that does not load, named after its last write time
+    /// (<c>gamedata.unreadable-yyyyMMdd-HHmmss.json</c>, <c>gamedata.bak-unreadable-…</c> for the .bak), so every
+    /// collector of the PC and every retry keep one copy, not one per flush. Empty files are not copied.
+    /// </summary>
+    private string? PreserveUnreadableFile(string primaryPath, string unreadablePath)
+    {
+        try
+        {
+            var info = new FileInfo(unreadablePath);
+            if (!info.Exists || info.Length == 0)
+                return null;
+            var stem = Path.GetFileNameWithoutExtension(primaryPath);
+            var label = unreadablePath.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) ? "bak-unreadable" : "unreadable";
+            var dir = info.DirectoryName ?? ".";
+            var baseName = $"{stem}.{label}-{info.LastWriteTimeUtc:yyyyMMdd-HHmmss}";
+            for (var n = 1; ; n++)
+            {
+                var target = Path.Combine(dir, n == 1 ? $"{baseName}.json" : $"{baseName}-{n}.json");
+                if (File.Exists(target))
+                {
+                    if (new FileInfo(target).Length == info.Length)
+                        return target; // already kept by an earlier attempt
+                    continue;
+                }
+                File.Copy(unreadablePath, target, overwrite: false);
+                return target;
+            }
+        }
+        catch (Exception ex)
+        {
+            Report($"could not keep a copy of the unreadable {unreadablePath}: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
+
+    public const string LoadErrorNoteFileName = "gamedata.load-error.txt";
+
+    private static void WriteLoadErrorNote(string primaryPath, string message)
+    {
+        try
+        {
+            var note = Path.Combine(Path.GetDirectoryName(primaryPath) ?? ".", LoadErrorNoteFileName);
+            File.WriteAllText(note,
+                $"SkuaSim Collector could not load its database ({DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} UTC).{Environment.NewLine}{message}{Environment.NewLine}",
+                new UTF8Encoding(false));
+        }
+        catch { /* the exception still reaches the plugin log */ }
+    }
+
+    private static void ClearLoadErrorNote(string primaryPath)
+    {
+        try
+        {
+            var note = Path.Combine(Path.GetDirectoryName(primaryPath) ?? ".", LoadErrorNoteFileName);
+            if (File.Exists(note))
+                File.Delete(note); // only the note this store wrote; the database loads again
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Cheap check for a mirror/shared file (never deserialized here): non-empty, starts with '{' and ends with '}'.
+    /// Catches the truncated and zero-filled files a crash leaves, so they are not rotated into the .bak.
+    /// </summary>
+    private static bool LooksLikeCompleteJsonObject(string path)
+    {
+        try
+        {
+            using var fs = OpenSharedRead(path);
+            if (fs.Length < 2)
+                return false;
+            var head = new byte[(int)Math.Min(64, fs.Length)];
+            fs.ReadExactly(head);
+            fs.Seek(-Math.Min(64, fs.Length), SeekOrigin.End);
+            var tail = new byte[(int)Math.Min(64, fs.Length)];
+            fs.ReadExactly(tail);
+            var first = head.SkipWhile(b => b is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n' or 0xEF or 0xBB or 0xBF).FirstOrDefault();
+            var last = tail.Reverse().SkipWhile(b => b is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n').FirstOrDefault();
+            return first == (byte)'{' && last == (byte)'}';
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Writes the database to a temp file, forces it to the disk, then swaps it in. With <paramref name="backupExisting"/>
+    /// the old file becomes the .bak in the same step (File.Replace); otherwise the .bak is left as it is.
+    /// The flush to disk matters: without it a crash right after the rename can leave a renamed file whose data never
+    /// reached the disk (zero-filled), and then neither gamedata.json nor its .bak load.
+    /// </summary>
+    private static void SaveToDiskAtomic(string filePath, GameDatabase db, bool backupExisting)
     {
         var dir = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
-        var tmpPath = $"{filePath}.{Environment.ProcessId}.tmp";
+        var tmpPath = $"{filePath}.{TempFileTag}.tmp";
         var bakPath = filePath + ".bak";
 
-        var json = JsonConvert.SerializeObject(db, JsonSettings);
-        File.WriteAllText(tmpPath, json, new UTF8Encoding(false));
-
-        if (File.Exists(filePath))
+        using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
         {
-            try
+            using (var writer = new StreamWriter(fs, new UTF8Encoding(false), 1 << 16, leaveOpen: true))
             {
-                File.Copy(filePath, bakPath, overwrite: true);
+                JsonSerializer.Create(JsonSettings).Serialize(writer, db);
             }
-            catch
-            {
-                // Non-fatal if backup fails
-            }
+            fs.Flush(flushToDisk: true);
         }
 
-        File.Move(tmpPath, filePath, overwrite: true);
+        if (backupExisting && File.Exists(filePath))
+            File.Replace(tmpPath, filePath, bakPath, ignoreMetadataErrors: true);
+        else
+            File.Move(tmpPath, filePath, overwrite: true);
     }
 
-    private static T ExecuteWithMutex<T>(Func<T> action)
+    private static string BuildTempFileTag()
+    {
+        var pid = Environment.ProcessId;
+        try
+        {
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            return $"{pid}-{self.StartTime.ToUniversalTime():yyyyMMddHHmmss}";
+        }
+        catch
+        {
+            return $"{pid}-{DateTime.UtcNow:yyyyMMddHHmmss}";
+        }
+    }
+
+    private T ExecuteWithMutex<T>(Func<T> action)
     {
         Mutex? mutex = null;
         var acquired = false;
@@ -634,12 +876,16 @@ public sealed partial class GameDatabaseStore
             mutex = new Mutex(false, MutexName);
             try
             {
-                acquired = mutex.WaitOne(TimeSpan.FromSeconds(10));
+                acquired = mutex.WaitOne(MutexWait);
             }
             catch (AbandonedMutexException)
             {
-                acquired = true;
+                acquired = true; // the owner died; the file is still whole (it only ever swaps in a finished temp file)
             }
+            // Never read-merge-write without the lock: two collectors doing it at once lose one of the two deltas.
+            if (!acquired)
+                throw new TimeoutException(
+                    $"another collector held the database lock for more than {MutexWait.TotalSeconds:0} s; the data stays pending and the next flush retries.");
             return action();
         }
         finally
@@ -650,5 +896,20 @@ public sealed partial class GameDatabaseStore
             }
             mutex?.Dispose();
         }
+    }
+}
+
+/// <summary>
+/// gamedata.json exists but could not be loaded (no readable primary or .bak, or a read error). Nothing was written;
+/// <see cref="PreservedCopies"/> lists the dated copies kept of the files that did not load.
+/// </summary>
+public sealed class GameDatabaseUnreadableException : IOException
+{
+    public IReadOnlyList<string> PreservedCopies { get; }
+
+    public GameDatabaseUnreadableException(string message, IEnumerable<string> preservedCopies, Exception? inner)
+        : base("gamedata.json could not be loaded: " + message, inner)
+    {
+        PreservedCopies = preservedCopies.ToList();
     }
 }

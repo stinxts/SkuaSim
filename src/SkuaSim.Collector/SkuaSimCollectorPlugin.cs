@@ -612,17 +612,30 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
 
             ImportArmyMapCapsIfChanged();
 
-            if (!_engine.HasPendingChanges())
-                return null;
-
-            var delta = _engine.TakeDeltaSnapshot();
-            return store.FlushDelta(delta);
+            var saved = _engine.HasPendingChanges()
+                ? store.FlushDelta(_engine.TakeDeltaSnapshot())
+                : store.FlushPending(); // data of an earlier failed flush, kept in memory by the store
+            if (saved != null && _lastFlushProblem != null)
+            {
+                Log($"[SkuaSim Collector] Database saved again; the data kept since the failure is in it ({store.PrimaryFilePath}).");
+                _lastFlushProblem = null;
+            }
+            return saved;
         }
-        catch
+        catch (Exception ex)
         {
+            // The store keeps the delta and retries it next flush; say so once per distinct problem, not every 30 s.
+            var problem = $"{ex.GetType().Name}: {ex.Message}";
+            if (problem != _lastFlushProblem)
+            {
+                _lastFlushProblem = problem;
+                Log($"[SkuaSim Collector] SAVE FAILED, data kept in memory and retried every flush: {problem}");
+            }
             return null;
         }
     }
+
+    private volatile string? _lastFlushProblem;
 
     private void OnMenuButtonClicked()
     {
@@ -633,14 +646,30 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                 var store = _store ?? CreateStore();
                 _store = store;
 
-                var db = FlushSafe() ?? store.LoadCurrent();
+                GameDatabase db;
+                try
+                {
+                    db = FlushSafe() ?? store.LoadCurrent();
+                }
+                catch (Exception ex)
+                {
+                    Log($"[SkuaSim Collector] Database not available: {ex.Message}");
+                    _bot?.ShowMessageBox(
+                        $"The database could not be loaded. Nothing was written over it; collection is kept in memory and retried every flush.\n\n{ex.Message}",
+                        "SkuaSim Collector — Database problem");
+                    return;
+                }
                 var active = IsCollectingActive();
                 var dataDir = Path.GetDirectoryName(store.PrimaryFilePath) ?? GetPrimaryDataDirectory();
 
                 var totalKills = db.Monsters.Values.Sum(m => m.AllKillsObserved);
                 var totalDrops = db.Monsters.Values.Sum(m => m.Drops.Values.Sum(d => d.DropEvents + d.CreditedDropEvents));
 
+                var saveProblem = store.HasPendingDelta && _lastFlushProblem is { } p
+                    ? $"WARNING: the last save failed; the data is kept in memory and retried every flush.\n{p}\n\n"
+                    : "";
                 var summary =
+                    saveProblem +
                     $"Status: {(active ? "ACTIVE (Collecting in background)" : "PAUSED")}\n\n" +
                     $"=== Accumulated Database (gamedata.json) ===\n" +
                     $"• Cataloged Maps: {db.Maps.Count}\n" +
@@ -724,7 +753,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         return new GameDatabaseStore(primaryFile, mirrors)
         {
             // Skua's QuestData.json improves the one-time v1 -> v2 migration (quest rewards vs. quest-required drops).
-            QuestHintsProvider = () => QuestCatalogHints.FromQuestDataFile(FindQuestDataFile())
+            QuestHintsProvider = () => QuestCatalogHints.FromQuestDataFile(FindQuestDataFile()),
+            ReportProblem = problem => Log($"[SkuaSim Collector] WARNING: {problem}")
         };
     }
 

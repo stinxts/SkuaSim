@@ -1615,6 +1615,133 @@ try
             "Merging keeps the value from the newest file write (an older import never overwrites)");
         Console.WriteLine("   OK: 4 room caps read, newest value per map, merge by write time");
     }
+    Console.WriteLine("16. Testing that a database file that does not load is never replaced by an empty one...");
+    // Deltas from the real arcangrove moveToArea shape (test 12): map arcangrove + Gorillaphant (id:250).
+    GameDatabase GroveDelta()
+    {
+        var e = new PacketCollectorEngine();
+        e.ProcessExtensionPacketJson(GroveRoom);
+        return e.TakeDeltaSnapshot();
+    }
+    var testMutex = $@"Local\SkuaSim_CollectorTests_{Environment.ProcessId}"; // never the live collectors' lock
+    GameDatabaseStore NewStore(string path, List<string>? problems = null, string[]? mirrors = null) =>
+        new(path, mirrors) { MutexName = testMutex, ReportProblem = p => problems?.Add(p) };
+    string[] Unreadable(string dir) => Directory.GetFiles(dir, "gamedata.*unreadable-*.json");
+    long Visits(GameDatabase d) => d.Maps.TryGetValue("arcangrove", out var m) ? m.Visits : 0;
+
+    // (a) The crash pattern: gamedata.json zero-filled (renamed before its data reached the disk), good .bak.
+    var crashDir = Path.Combine(tempDir, "crash");
+    var crashPath = Path.Combine(crashDir, "gamedata.json");
+    NewStore(crashPath).FlushDelta(GroveDelta());
+    NewStore(crashPath).FlushDelta(GroveDelta()); // now gamedata.json.bak = the first save, and it loads
+    var goodBak = File.ReadAllBytes(crashPath + ".bak");
+    Assert(Visits(GameDatabaseStore.ReadSharedFile(crashPath + ".bak")) == 1, "The .bak is the previous good save");
+    var zeroFilled = new byte[new FileInfo(crashPath).Length];
+    File.WriteAllBytes(crashPath, zeroFilled);
+    var crashProblems = new List<string>();
+    var fromBak = NewStore(crashPath, crashProblems).FlushDelta(GroveDelta());
+    var crashCopies = Unreadable(crashDir);
+    Assert(Visits(fromBak) == 2 && fromBak.TotalFlushesMerged == 2,
+        $"Primary unreadable: the .bak is loaded and the delta merged into it, not into an empty database (visits {Visits(fromBak)}, flushes {fromBak.TotalFlushesMerged})");
+    Assert(crashCopies.Length == 1 && Path.GetFileName(crashCopies[0]).StartsWith("gamedata.unreadable-") &&
+           File.ReadAllBytes(crashCopies[0]).SequenceEqual(zeroFilled),
+        $"The unreadable primary is kept byte for byte as a dated copy ({string.Join(", ", crashCopies.Select(Path.GetFileName))})");
+    Assert(File.ReadAllBytes(crashPath + ".bak").SequenceEqual(goodBak), "The unreadable primary is never rotated into the .bak");
+    Assert(crashProblems.Count == 1 && crashProblems[0].Contains("loaded gamedata.json.bak instead") && crashProblems[0].Contains("unreadable-"),
+        $"Falling back to the .bak is reported ({string.Join(" | ", crashProblems)})");
+    Assert(Visits(GameDatabaseStore.ReadSharedFile(crashPath)) == 2, "The new primary loads");
+
+    // (b) Primary truncated (as the real mirror gamedata.json.27916.tmp of 2026-12-03) and .bak zero-filled: nothing loads.
+    var deadDir = Path.Combine(tempDir, "dead");
+    var deadPath = Path.Combine(deadDir, "gamedata.json");
+    NewStore(deadPath).FlushDelta(GroveDelta());
+    var fullJson = File.ReadAllBytes(deadPath);
+    var truncated = fullJson.Take(fullJson.Length / 2).ToArray();
+    File.WriteAllBytes(deadPath, truncated);
+    File.WriteAllBytes(deadPath + ".bak", new byte[fullJson.Length]);
+    var deadStore = NewStore(deadPath);
+    GameDatabaseUnreadableException? unreadable = null;
+    try { deadStore.FlushDelta(GroveDelta()); } catch (GameDatabaseUnreadableException ex) { unreadable = ex; }
+    try { deadStore.FlushDelta(GroveDelta()); } catch (GameDatabaseUnreadableException) { } // a retry keeps one copy per file
+    var deadCopies = Unreadable(deadDir).Select(Path.GetFileName).OrderBy(n => n).ToList();
+    Assert(unreadable != null && unreadable.PreservedCopies.Count == 2, $"Nothing loads: the flush fails loudly ({unreadable?.Message})");
+    Assert(File.ReadAllBytes(deadPath).SequenceEqual(truncated) && File.ReadAllBytes(deadPath + ".bak").All(b => b == 0),
+        "Nothing is written over gamedata.json or its .bak when neither loads");
+    Assert(deadCopies.Count == 2 && deadCopies[0]!.StartsWith("gamedata.bak-unreadable-") && deadCopies[1]!.StartsWith("gamedata.unreadable-"),
+        $"Both unreadable files are kept once, dated, even after a retry ({string.Join(", ", deadCopies)})");
+    var note = Path.Combine(deadDir, GameDatabaseStore.LoadErrorNoteFileName);
+    Assert(File.Exists(note) && File.ReadAllText(note).Contains("do not load"), "The failure is written next to the database");
+    Assert(deadStore.HasPendingDelta, "The failed deltas stay in memory");
+    var loadRefused = false;
+    try { deadStore.LoadCurrent(); } catch (GameDatabaseUnreadableException) { loadRefused = true; }
+    Assert(loadRefused, "LoadCurrent does not hand out an empty database either");
+    // The user moves the bad files away: the next flush starts the new file with both kept deltas.
+    var asideDir = Path.Combine(tempDir, "dead-aside");
+    Directory.CreateDirectory(asideDir);
+    File.Move(deadPath, Path.Combine(asideDir, "gamedata.json"));
+    File.Move(deadPath + ".bak", Path.Combine(asideDir, "gamedata.json.bak"));
+    var restarted = deadStore.FlushPending();
+    Assert(restarted != null && Visits(restarted) == 2 && restarted.TotalFlushesMerged == 2 && !deadStore.HasPendingDelta && !File.Exists(note),
+        $"After the user acts, the kept deltas are saved once each (visits {Visits(restarted!)}, flushes {restarted?.TotalFlushesMerged})");
+    Assert(deadStore.FlushPending() == null, "Nothing left pending");
+
+    // (c) A file that cannot be read now (held open without sharing) is neither copied nor replaced by the .bak.
+    var lockedDir = Path.Combine(tempDir, "locked");
+    var lockedPath = Path.Combine(lockedDir, "gamedata.json");
+    var lockedStore = NewStore(lockedPath);
+    lockedStore.FlushDelta(GroveDelta());
+    lockedStore.FlushDelta(GroveDelta());
+    var lockedBytes = File.ReadAllBytes(lockedPath);
+    var lockedFailed = false;
+    using (new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.None))
+    {
+        try { lockedStore.FlushDelta(GroveDelta()); } catch (GameDatabaseUnreadableException) { lockedFailed = true; }
+    }
+    Assert(lockedFailed && File.ReadAllBytes(lockedPath).SequenceEqual(lockedBytes) && Unreadable(lockedDir).Length == 0,
+        "A read error stops the flush without falling back to the older .bak");
+    var afterLock = lockedStore.FlushDelta(GroveDelta());
+    Assert(Visits(afterLock) == 4 && afterLock.TotalFlushesMerged == 4, $"The delta kept during the lock is saved later (visits {Visits(afterLock)})");
+
+    // (d) The lock is busy past the wait: no unsynchronized read-merge-write, the delta waits.
+    var busyStore = new GameDatabaseStore(lockedPath) { MutexName = testMutex, MutexWait = TimeSpan.FromMilliseconds(200) };
+    var beforeBusy = File.ReadAllBytes(lockedPath);
+    using (var held = new ManualResetEventSlim())
+    using (var release = new ManualResetEventSlim())
+    {
+        var holder = new Thread(() =>
+        {
+            using var m = new Mutex(false, testMutex);
+            m.WaitOne();
+            held.Set();
+            release.Wait();
+            m.ReleaseMutex();
+        });
+        holder.Start();
+        held.Wait();
+        var timedOut = false;
+        try { busyStore.FlushDelta(GroveDelta()); } catch (TimeoutException) { timedOut = true; }
+        release.Set();
+        holder.Join();
+        Assert(timedOut && busyStore.HasPendingDelta && File.ReadAllBytes(lockedPath).SequenceEqual(beforeBusy),
+            "A busy lock fails the flush instead of writing without it");
+    }
+    Assert(Visits(busyStore.FlushPending()!) == 5, "The delta that waited for the lock is saved");
+
+    // (e) Mirrors: a truncated mirror is not rotated into the mirror's .bak; no temp file is left behind.
+    var brokenMirrorDir = Path.Combine(tempDir, "mirror");
+    var brokenMirror = Path.Combine(brokenMirrorDir, "gamedata.json");
+    Directory.CreateDirectory(brokenMirrorDir);
+    File.WriteAllBytes(brokenMirror, truncated);
+    File.WriteAllText(brokenMirror + ".bak", "{\"SchemaVersion\":5}");
+    var mirrorProblems = new List<string>();
+    var orphan = Path.Combine(lockedDir, $"gamedata.json.{Environment.ProcessId}.tmp"); // a dead collector's leftover with our PID
+    File.WriteAllText(orphan, "orphan");
+    var withMirror = NewStore(lockedPath, mirrorProblems, new[] { brokenMirror }).FlushDelta(GroveDelta());
+    Assert(File.ReadAllText(brokenMirror + ".bak") == "{\"SchemaVersion\":5}" && Visits(GameDatabaseStore.ReadSharedFile(brokenMirror)) == Visits(withMirror),
+        "A broken mirror is replaced but never becomes the mirror's .bak");
+    Assert(File.ReadAllText(orphan) == "orphan" && Directory.GetFiles(lockedDir, "*.tmp").Length == 1 && mirrorProblems.Count == 0,
+        $"Saves leave no temp file and never touch an orphan .tmp ({string.Join(", ", Directory.GetFiles(lockedDir, "*.tmp").Select(Path.GetFileName))})");
+    Console.WriteLine($"   OK: zero-filled primary -> .bak used and kept, truncated + zero .bak -> refused and preserved ({deadCopies.Count} copies), read lock and busy mutex keep the delta");
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }
