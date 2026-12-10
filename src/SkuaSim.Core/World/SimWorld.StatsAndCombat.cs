@@ -424,13 +424,17 @@ public sealed partial class SimWorld
                                               $"(class pattern {basePat}; set player.completeEquipment=false to keep only the scenario's items).");
     }
 
-    private void ApplyCombatSustain(int damageDealt)
+    /// <summary>
+    /// Combat healing: lifesteal on each hit (<paramref name="damageDealt"/>) and, once per 1 s combat round
+    /// (<paramref name="perSecondHeal"/>), the class's heal per second.
+    /// </summary>
+    private void ApplyCombatSustain(int damageDealt, bool perSecondHeal)
     {
         if (!Alive || _ctx.Scenario.Player.RegenPercentPerSecond.HasValue)
             return;
 
         double healTotal = damageDealt * CombatProfile.LifestealRatio;
-        if (CombatProfile.CombatHealPerSecond > 0)
+        if (perSecondHeal && CombatProfile.CombatHealPerSecond > 0)
         {
             var healRoll = CombatProfile.CombatHealPerSecond * (0.90 + _ctx.CombatRng.NextDouble() * 0.20);
             if (_ctx.CombatRng.NextDouble() < CombatProfile.Stats.CriticalChance)

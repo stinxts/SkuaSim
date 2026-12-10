@@ -80,7 +80,7 @@ public sealed record WantedItem(ItemInfo Info, int Quantity);
 public sealed partial class SimWorld
 {
     public const int MaxLevel = 100;
-    private const int CombatTickMs = 1000;
+    private const int CombatRoundMs = 1000;
     private static readonly FieldInfo? QuestReqsField = typeof(Quest).GetField("_reqs", BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo? QuestReqCacheField = typeof(Quest).GetField("_reqCache", BindingFlags.Instance | BindingFlags.NonPublic);
 
@@ -1316,7 +1316,7 @@ public sealed partial class SimWorld
             if (!_combatTickerActive)
             {
                 _combatTickerActive = true;
-                _ctx.Clock.Scheduler.ScheduleRecurring(Now + CombatTickMs, CombatTickMs, "combat", CombatTick);
+                StartCombatEvents();
             }
             return true;
         }
@@ -1345,111 +1345,6 @@ public sealed partial class SimWorld
             AutoAttacking = false;
             InCombatUntilMs = Now;
         }
-    }
-
-    private SimMonster? _lastInvulnerableNote;
-
-    private bool CombatTick()
-    {
-        lock (Sync)
-        {
-            var target = Target;
-            if (!Alive || target == null || !target.Alive || !Eq(target.Cell, Cell))
-            {
-                if (target != null && !target.Alive)
-                {
-                    Target = null;
-                    AutoAttacking = false;
-                }
-                _combatTickerActive = false;
-                return false;
-            }
-
-            var damage = RollCombatDamageTick(target, out var isCrit);
-            // The roll always happens (same RNG sequence); the share only scales it when a damage source does not fire.
-            var share = DamageSourceShare();
-            if (share < 1.0)
-            {
-                damage = (int)Math.Round(damage * share);
-                isCrit &= damage > 0;
-            }
-            target.Engaged = true;
-            if (BossMechanics.ProtectorFor(MapName, target, Map?.Monsters) is { } protector)
-            {
-                // Boss invulnerable while its protector lives (e.g. Escherion while the Staff of Inversion is alive).
-                damage = 0;
-                if (_lastInvulnerableNote != target)
-                {
-                    _lastInvulnerableNote = target;
-                    Trace.World($"{target.Name} is invulnerable while {protector.Name} (MapID {protector.MapID}) is alive: no damage dealt.");
-                }
-            }
-            else if (_lastInvulnerableNote == target)
-                _lastInvulnerableNote = null;
-            if (share > 0)
-                PlayerAttacks++;
-            if (isCrit)
-                PlayerCrits++;
-            TotalDamageDealt += damage;
-            target.HP = Math.Max(0, target.HP - damage);
-            InCombatUntilMs = Now + 2000;
-            ApplyCombatSustain(damage);
-
-            MonsterRetaliates(target);
-
-            if (target.HP <= 0)
-            {
-                Target = null;
-                AutoAttacking = false;
-                _combatTickerActive = false;
-                OnMonsterDeath(target);
-                return false;
-            }
-
-            if (!Alive)
-            {
-                _combatTickerActive = false;
-                return false;
-            }
-            return true;
-        }
-    }
-
-    private void MonsterRetaliates(SimMonster monster)
-    {
-        if (_ctx.Scenario.Player.Invulnerable)
-            return;
-
-        var combat = monster.Data?.Combat;
-        int avgDamage, interval;
-        if (combat != null && combat.Hits + combat.Crits > 0)
-        {
-            avgDamage = (int)Math.Max(1, combat.AverageDamage);
-            interval = combat.AverageAttackIntervalMs > 0 ? (int)combat.AverageAttackIntervalMs : 2000;
-        }
-        else if (_ctx.Catalog.EstimateMonsterDamage(monster.Level, monster.WeaponDps) is { } estimate)
-        {
-            avgDamage = (int)Math.Max(1, Math.Round(estimate.AverageHit));
-            interval = (int)Math.Round(estimate.IntervalMs);
-            Trace.Synthesize($"combat:{monster.Name.ToLowerInvariant()}", $"Monster '{monster.Name}' has no captured combat data: estimated {avgDamage} damage every {interval} ms from its wDPS {monster.WeaponDps} and {estimate.BasedOn} measured monster(s) of similar level.");
-        }
-        else
-        {
-            avgDamage = Math.Max(15, Math.Max(1, monster.Level) * 5);
-            interval = 2000;
-            Trace.Synthesize($"combat:{monster.Name.ToLowerInvariant()}", $"Monster '{monster.Name}' has no captured combat data: assuming {avgDamage} damage every {interval} ms.");
-        }
-
-        if (Now >= monster.NextAttackMs)
-        {
-            ApplyMonsterRetaliationDamage(avgDamage);
-            monster.NextAttackMs = Now + interval;
-        }
-
-        if (_ctx.Scenario.Player.RegenPercentPerSecond is > 0 and var regenPct)
-            Health = Math.Min(MaxHealth, Health + (int)(MaxHealth * regenPct / 100.0));
-        if (Health <= 0)
-            OnPlayerDeath(monster);
     }
 
     private void OnMonsterDeath(SimMonster monster)
