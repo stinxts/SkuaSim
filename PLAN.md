@@ -394,6 +394,36 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       (`Classes`/`Enhancements`/`Procs`/`Shops`) are accepted. Keys confirmed by Skua's own InventoryItem names: ItemID,
       sName, sDesc, sType, iStk, bTemp, bCoins, bUpg, sES, sFile, sLink, sMeta, iLvl, EnhPatternID, CharItemID, iQty;
       assumed until the first `client_myAvatarItems` sample: `iRng`, `iDPS`, `iRty` on that object.
+    - **C1c collector 1.8.0 + class sampler v2 (2026-12-10, Calamitas, Collector test 19, Core tests 29 and 39, no
+      schema change; not deployed):** user decision "mana regen is class-specific, measure it in game".
+      *Collector:* `Models/ManaModels.cs`, `Parsing/PacketCollectorEngine.Mana.cs`. Source: the own entry of `ct.p`
+      (`p.<own name>.intMP`, many real samples; shape `ct|<map>|cmd,p` = a tick with player values only), and the own
+      `uotls` (`{cmd, unm, o:{intHP, intHPMax, intMP, intMPMax}}`, skeleton only so far). Each own value closes an
+      interval since the previous one (≤ 15 s, same class, no death in between), filed per class (`Mana`) and per
+      `CombatKey` profile (`ManaByProfile`) under the cause found in the packet that carried it: `cast:<actRef>` (own
+      casts of one actRef only; results, misses/dodges and crits counted), `taken` (monster attacks on self only; landed /
+      avoided), `ally`, `tick` (own or received DoT/HoT), `aura`, `quiet:idle` / `quiet:combat` / `quiet:unknown` (by the
+      own `intState` last sent, 1 / 2 in the samples), `uotls`, `mixed` (counted, not attributed). Per bucket: intervals,
+      delta sum, gains/losses/unchanged, elapsed ms (intervals chain, so rates per second add up), delta histogram (≤ 64
+      values). Intervals that end at the pool maximum (the plugin reads Skua's `Player.MaxMana`, or `intMPMax`) are only
+      counted (`EndedAtMax`): a full pool hides regeneration and cuts gains. Additive keys, schema stays 6 (older files
+      load them empty). The sampler keeps the own `uotls` in full (`proto_uotls_self`, `unm` redacted) and counts
+      `keys:uotls:self|other:<keys>`, so the next session shows whether the server sends own mana there.
+      **Open until real data:** whether a skill's cost shows in the `ct` that carries its `sarsa` (one sample shows an `a2`
+      cast with `intMP` 100, another `a1` at 77): the `cast:<ref>` histograms will show it; if costs arrive one packet
+      later, attribution needs a pending-cast window (C1d).
+      **Privacy fix:** a monster's `ct.m.<id>.targets` lists player names and the sampler kept other players' names there
+      (38 distinct raw names, plus one with the own name masked inside it, in the local `packet_schemas.json`, which goes into Export for Sharing zips); they are now
+      `<SELF>`/`<ALLY_n>` and legacy samples are cleaned on the next flush (every flush re-sanitizes the file).
+      *Class sampler v2 (`tools/skua/SkuaSim_ClassSample.cs`):* after the main sample, per class: a mana phase (30 s auto
+      attack only with the skills stopped, the rotation via CoreBots `EquipClass` until the mana is below 60 % or 20 s,
+      then 30 s idle in the map's `Enter` cell; CoreBots `JumpWait` was not used because in the simulated /classhall it
+      found no cell and stayed in r4), recorded in the class entry (`mana`: seconds per step, mana after each step); and
+      the weapon pass: one inventory weapon per distinct `iRng` of `world.myAvatar.items` (lowest ItemID per value, the
+      worn weapon's value skipped as the baseline, at most 5), or the weapons named in `WeaponPassWeapons`, 2 min each,
+      entries `class|rank|w<ItemID>` with `weaponId`/`weaponName`/`weaponRange`; the worn weapon is put back. Version 1
+      progress resumes with only the missing steps. Options: `ManaPhase`, `ManaPhaseSeconds`, `WeaponPass`,
+      `WeaponPassMinutes`, `WeaponPassMaxWeapons`, `WeaponPassWeapons`.
     - **Data merger (proposal, to agree with the user):** today `import-data` keeps one export per contributor in
       `data\contrib\` and every load merges them in memory. To add: accept raw `gamedata.json` files (not only
       Export-for-Sharing zips; an ID-less file gets a contributor ID from its content hash) and class-only files; a
@@ -440,7 +470,7 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       - *User decisions (2026-12-10, after the A1 report):* weapon ranges are measured, not imported: wait for collector
         1.7.0 and read the weapons available on the accounts. The class sample script (`SkuaSim_ClassSample.cs`) gets a
         weapon pass: the same classes fought again with owned weapons of different range tags (fixed / default /
-        other / medium / high) to measure the roll distribution and `iRng`. "Same skills as" groups that differ on the
+        other / medium / high) to measure the roll distribution and `iRng` (done: class sampler v2, C1c). "Same skills as" groups that differ on the
         page keep one skill set per variant; only captured classes are hand-reviewed in A4.
       - *Future (user, 2026-12-10): group class sampler.* A second sampler that fights with several clients in one
         room in different party compositions, to measure how class effects combine during a fight (party auras,
