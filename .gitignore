@@ -21,3 +21,6 @@ data/*
 # OS / Editor junk
 Thumbs.db
 .DS_Store
+
+# Developer agent worktrees
+.claude/worktrees/

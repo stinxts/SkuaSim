@@ -178,6 +178,66 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
 - ✅ **Every stu key, merged (2026-11-29, collector 1.6.0, schema v5, user request):** the census shows `stu` is a delta (289 key sets, mostly one or two keys such as `$cai` when an aura changes), and 1.5.0 recorded a snapshot from any packet carrying AP or SP, writing the stats it lacked as 0 (2 such snapshots in the live data, e.g. ArchPaladin L100 with only LCK). The collector now merges stu in RAM (cleared on an account switch) and records a snapshot only when a packet changes a primary stat, AP or SP and all eight are known; snapshots gain `HitChance` (`$thi`), `Modifiers` (every other `$` total, without the `$`), `BaseStats` (`_STR`…), `ItemStats` (`tempSta`) and `WeaponDps` (`wDPS`), whose meanings are read from the key names only. The v4→v5 migration removes snapshots with 3+ primary stats at 0. The class bench merges stu the same way and saves the state at each round start plus the range of every key that changed during the round. Collector test 13 uses real stu payloads (full and partial).
 - ✅ **Room player cap (2026-11-29, collector 1.6.0, user request):** Army Farmer Joe already learns it (`Scripts/Prototypes/ArmyFarmerJoe/CoreArmyFJ.cs`, whose comment confirms `world.areaData.intMaxPlayers` reads 0 on every map): when a join is refused "destination room is full", an account inside that room records its player count in `ArmyMapCaps.txt` (Skua options folder, `map=cap` lines appended, the last one per map counts — the user's file had 57 lines, mostly 6). The collector reads that local file whenever it changes and stores `RoomCaps` (map → cap, source, write time, measurements; newest write wins on merge; no map entry created; Collector test 15). Omniscope (installed plugin) has no cap reader. Also: the client has no cap in the map data (`areaData` / `intMaxPlayers` are not even strings in Game4000r9.swf; `moveToArea` has no cap key), so `PeakPlayersObserved` stays a lower bound. The only cap the client knows is SmartFox's room `maxUsers`, read from the `maxu` attribute of the `rmList` / `roomAdd` system messages (XML, not extension packets). Skua forwards raw server messages as the `packetFromServer` flash call, which the collector now hears: every SmartFox system action is counted (`sysxml:<t>:<action>` in the census) and room/join actions are sampled per room map as numbers only (`id`, `maxu`, `ucnt`, `maxs`, `priv`, `temp`, `game`, the room name as `map-#`, user and variable counts; never names, variables or text; Collector test 14). **Step 2, after a live session:** read the samples; if AQW sends `maxu` for map rooms, store it per map (and the simulator can refuse joins above it). Full rooms already leave their refusal text per map (`Room join failed, destination room is full.`).
 - ✅ **Auto attack and skill rotations (2026-12-09, collector 1.6.1, user request; to be tested live by another tester):** some classes have a non-automatic slot 0 that is part of the rotation (Chrono ShadowHunter/ShadowSlayer "Fire!": "a non-automatic auto attack… fire manually, or using your other skills", official class post). The packet's skill `auto` key is real (every captured slot 0 so far is `auto: true`), but the Collector and `StatEngine` forced slot 0 to automatic; both now keep it as sent (missing key on slot 0 = automatic). `World/SimWorld.AutoAttack.cs`: the combat tick deals the full DPS when the skills and slot 0 both fire, else only the share of the source that fires (damage per cooldown of the class's skills, at most one use per 1 s tick; the RNG roll is unchanged). `Combat.Attack`/Kill/Hunt start the auto attack loop, `Combat.CancelAutoAttack` stops it and keeps the target (it used to drop the target), `Skills.UseSkill` engages without starting it, `Skills.Start/Stop/Pause/Resume` drive the executor. `Skills.StartAdvanced`/`LoadAdvanced` load the rotation (`World/SkillRotation.cs`): Skua's skill string, or the class+mode from UserAdvancedSkills.json, then AdvancedSkills.json (data folder, else `Scripts\Skills\`; missing mode → Base). A class in no rotations file gets no skills (Skua has no generic entry), only the auto attack. Warnings: a non-automatic slot 0 that the rotation never uses (with the share lost), a missing rotation, and nothing firing. Snapshots copy the rotations files (older snapshots have none: rotation unknown, skills fire as before). Rules (auras, HP, mana), ammo/reload and mana costs are not simulated. Core test 28. **Open:** a live capture of Chrono ShadowHunter with collector 1.6.1 must confirm that its slot 0 arrives with `auto: false`; which of UserAdvancedSkills.json / AdvancedSkills.json Skua reads first is assumed (the report names the file used).
+- **Every AQW class and what it does: per-skill damage, auras and stat caps (review 2026-12-09, user request; next, not
+  started).** *Scope (user):* every class that exists in AQW, obtainable or not — not only the 269 of AdvancedSkills.json
+  and not one mechanic (DoT) or one example: each class's skills, passives and effects must be specified and simulated.
+  *Why:* a class's damage depends on what its skills do (stacks, conditions, consumed resources, recorded damage,
+  buffs/debuffs, cooldown resets…) and on whether the rotation uses them right (e.g. Shadow Stalker of Time's DoT grows
+  with the damage dealt inside one skill's window, ~50k up to no known ceiling); an average misses it both ways.
+  *Today:* `StatEngine.EffectiveDps` is a stat formula ((AP|SP)·0.75+10 × archetype × rank × crit × haste × procs ×
+  enhancements) blended 70/30 with the captured `AverageDamagePerHit`·0.8, clamped to 0.4-1.8× the formula. Skill
+  coefficients and cooldowns do not enter it (only the slot-0 share, `SimWorld.AutoAttack.cs`). The captured average
+  mixes auto attack, skills, crits, procs, DoT ticks and AoE targets, and is a per-hit value read as per-second: the
+  Collector measures no fight time, so no real DPS exists. Auras, stacks, DoT/HoT durations and ramp-up are not modelled;
+  the DPS is flat over a fight. The Chrono classes captured so far have no combat samples (formula only); Shadow Stalker
+  of Time is not captured.
+  *Verified in `packet_schemas.json`:* every `sarsa` hit has `actRef` (`aa`, `a1`-`a4`, `p<procId>`), `type`
+  (`hit`/`crit`/miss) and `hp`; DoT/HoT ticks are `typ: "d"` with no `actRef`; auras arrive as `aura+` / `aura++`
+  (stacks) with `nam`, `dur`, `val`, target; packets have arrival times.
+  *Sources:* the AQW Wiki lists every class (`/classes`, 21 list pages, A-Z, with sort pages for rare / legend / AC /
+  free / seasonal / special-offer / reputation / tier-two classes and `/classes-with-no-rank-10-passive`); each class page
+  (slug, variants `-ac`, `-merge`, `-legend`, `-class`…) has Locations, Price, Sellback, Weapon Damage, Description,
+  Stat Model, Special Effects, Skills, Notes. Every skill has bold-label fields (Rank Needed, Mana Cost, Cooldown, Type,
+  Range, Description) plus per-skill Notes bullets that carry the mechanics ("Applies Bang to the caster, stacks to 6"),
+  and passives (Rank Needed, Type, Description). No revision date on the page; content CC BY-SA 3.0. The packets
+  (`sAct` skills: coefficient, `auto`, cooldown, mana, targets; `sarsa` hits by `actRef`; auras) give the real numbers for
+  classes someone plays; the wiki gives the spec for all, including unobtainable ones. AdvancedSkills.json gives rotations
+  and the aura names its rules test.
+  *Phase 0 — class catalog (all classes):* `skuasim classes-update` downloads the wiki class lists and every class page
+  (rate-limited, cached, resumable; simulations stay offline like `calendar-update`) into `data\aqw_classes.json`: per
+  class the parsed fields, the raw Description / Special Effects / Notes text, variants and "same skills as" siblings
+  (one spec per skill set), and links to the AdvancedSkills.json name, the captured class and the AE calendar class
+  posts. Coverage report: every class with wiki / rotation / captured skills / captured combat.
+  *Phase 1 — mechanics spec per class:* a typed effect model, filled from the wiki text by parsers per pattern and
+  checked by hand where a parser cannot be sure (never guessed): direct damage (% and type, targets, AoE), DoT / HoT
+  (% per tick, interval, duration, snapshot or not), auras on self / target / party with stat changes (haste, crit,
+  dodge, hit, damage out/in, resistances, mana cost, heal out…), stacks (max, gained per hit/skill/target, consumed,
+  decay), conditions (target/self aura or stacks, HP %, mana, range, combo order), resources (ammo/charges, reload,
+  stances), cooldown changes/resets, mana gain/drain, recorded or deferred damage windows, lifesteal, summons,
+  transforms, cleanses/immunities, procs, passives and rank unlocks. Each class gets a status (complete / partial /
+  unparsed text listed) so nothing is silently dropped.
+  *Phase 2 — Collector verification (passive, schema v6 + migration, collector 1.7.0, tests from real samples):* per
+  class profile and per `actRef`: uses, crits, misses, damage total/max, targets hit, interval between uses; DoT/HoT
+  ticks in their own buckets, attributed to the aura the player applied on that target (track active auras per target);
+  player and target auras over a fight (stacks from `aura++`, `val`, duration, max stacks); fight time per target and
+  damage per 10 s window since the fight started. Wiki names of auras matched with captured ones to confirm the spec;
+  a mismatch is reported, the packet value wins.
+  *Phase 3 — simulator (the Phase 4 aura engine):* a skill-by-skill executor runs each class's spec: rotation order
+  (AdvancedSkills.json, rules evaluated on simulated auras/HP/mana), cooldown, mana, effects and stacks as specified,
+  damage scaled by the captured numbers where they exist (else the wiki spec, reported); ramp classes follow their
+  mechanic, no invented ceiling; `HasActiveAura` and boss/aura scripts answered from the simulated state. A per-class
+  benchmark against captured fights shows where the model and reality differ.
+  *Stat caps (fan guide "AQW Advanced Mechanics", not official; confirm live from captured stats):* Haste hard cap 50 %
+  and only the first haste source applies (listed there as a known bug); damage resistance (phys/mag/all) hard cap 80 %
+  (total mitigation can go higher through other stats); enemy All Out floor 0.1 (the page contradicts itself); no cap on
+  Hit, Crit, Evasion, Mana Cost, Heal Out, DoT Out (above 100 % has no effect); crit 50 % cap from items only (BattleOn
+  forum, maybe not AQW); no damage-per-hit or server damage cap found. Stacking: additive inside a stat, multiplicative
+  between stats; stack limits are per aura (ArchPaladin Commandment: 51 by a bug); a multi-stack skill applies one stack
+  and breaks the chain; AoE stacks one per enemy hit; conditional and blocking auras; an aura works from the next attack
+  and an enemy debuff is not applied on a miss/dodge (lifesteal excepted); uptime = duration / (cooldown × (1 − haste)).
+  Bases: Hit 90 %, Crit 5 %, Crit multiplier 150 %, Evasion 4 % (`StatEngine` matches). To fix in `StatEngine` with the
+  source cited: damage reduction cap 0.75 → 0.80; Crit and Evasion clamps 0.95 / 0.90 → 1.0; drop the invented 4.5× crit
+  multiplier cap; haste from the first source only.
 - **Quest prerequisites (user decision, 2026-11-25):** the harvester never forces a quest it cannot accept. Quest-gated sampling only uses quests the account can accept (`IsUnlocked`, requirements met); when a questline is needed it runs autonomously in order (the existing story script) rather than trying to accept a locked quest.
 **Class benchmark (2026-11-28, user request; ✅ phase 1 written, not yet run in game):** `tools/skua/SkuaSim_ClassBench.cs` measures every class of an endgame
 account on the classhall **Testing Dummy** (cell `r4`, level 75, 100M HP; only this target — AoE is a separate test), in a

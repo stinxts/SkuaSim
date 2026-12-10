@@ -3,6 +3,7 @@
 Offline, deterministic test environment for Skua/VibeSkua bot scripts. It simulates the Skua API
 (`IScriptInterface`), not AQW. Product docs: [README.md](README.md); roadmap and phase status: [PLAN.md](PLAN.md);
 history and environment: [CONTEXT.md](CONTEXT.md). Keep PLAN/CONTEXT in sync when a phase item lands.
+Development runs as a team (main session = director, developer agents in `.claude/agents/`): see [docs/DEV_TEAM.md](docs/DEV_TEAM.md).
 
 ## Commands (run from the repo root; .NET 10 SDK, Windows only)
 
