@@ -69,6 +69,7 @@ internal static class CoreTests
             AqwWikiClassCatalogTests.Run(tempDir);
             ClassMechanicsSpecTests.Run();
             TestClassOnlyContributions(tempDir);
+            TestClassSampleWeaponPass(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -1603,6 +1604,103 @@ internal static class CoreTests
     /// Phase 1 stage B1: combat runs as per-source events. Same-millisecond events run in (time, stable key, creation
     /// order), and splitting the round into per-source hits keeps the average damage per second.
     /// </summary>
+    private static void TestClassSampleWeaponPass(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("39. Testing the class sample tool's weapon pass and resume of a version 1 progress file...");
+        var script = RepoFile("tools", "skua", "SkuaSim_ClassSample.cs");
+        var dir = Path.Combine(tempDir, "class_sample_weapons");
+        Directory.CreateDirectory(dir);
+        const int rank10Cp = 302_500;
+        var liveData = runner.FindDefaultGameDataPath();
+        string? pinnedData = null;
+        if (liveData != null && File.Exists(liveData))
+        {
+            pinnedData = Path.Combine(dir, "gamedata.json");
+            File.Copy(liveData, pinnedData);
+        }
+        // The simulator's client item object carries no iRng, so the pass is driven by the "Weapons to use" option here.
+        // Names from the AQW Wiki weapon range table (PLAN, weapon damage range research); the IDs are fallbacks (a known item keeps its catalog ID).
+        Scenario Make(string progressPath, bool reset, string weapons) => new()
+        {
+            Name = "Class sample weapon pass test",
+            Player = new PlayerSetup { Username = "SecretSampler", Level = 100, IsMember = true, Class = "Mage", ClassRank = 10, InventorySlots = 40 },
+            Location = new LocationSetup { Map = "battleon", Cell = "Enter", Pad = "Spawn" },
+            Inventory = new()
+            {
+                new() { Name = "Mage", Category = "Class", Quantity = rank10Cp, Equipped = true },
+                new() { Name = "Default Sword", Id = 990001, Category = "Sword", Equipped = true },
+                new() { Name = "Battle Baton", Id = 990002, Category = "Mace" },
+                new() { Name = "Iron Spear", Id = 990003, Category = "Polearm" }
+            },
+            Maps = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["classhall"] = new MapSetup
+                {
+                    Cells = new() { "Enter", "Wait", "r2", "r3", "r4", "r4c", "Cut1", "Blank" },
+                    Monsters = new() { new() { Name = "Testing Dummy", Cell = "r4", Id = 4494, Count = 1, MaxHP = 100_000_000, Level = 75 } }
+                }
+            },
+            Options = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["MinutesPerClass"] = System.Text.Json.JsonSerializer.SerializeToElement(1),
+                ["WallCapMinutes"] = System.Text.Json.JsonSerializer.SerializeToElement(10),
+                ["ManaPhaseSeconds"] = System.Text.Json.JsonSerializer.SerializeToElement(10),
+                ["WeaponPassMinutes"] = System.Text.Json.JsonSerializer.SerializeToElement(1),
+                ["WeaponPassWeapons"] = System.Text.Json.JsonSerializer.SerializeToElement(weapons),
+                ["ProgressPath"] = System.Text.Json.JsonSerializer.SerializeToElement(progressPath),
+                ["ResetProgress"] = System.Text.Json.JsonSerializer.SerializeToElement(reset)
+            },
+            Limits = new LimitsSetup { MaxVirtualMinutes = 60, StallRealSeconds = 30 }
+        };
+        SimulationReport Run(Scenario s) => runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = s, GameDataPath = pinnedData });
+        string Logs(SimulationReport r) => string.Join("\n", r.ScriptLogs.Select(l => l.Text));
+
+        // 1. Two named weapons (the worn one and an unknown name are left out): one entry per class and weapon.
+        var progress = Path.Combine(dir, "progress.json");
+        var first = Run(Make(progress, reset: true, weapons: "Iron Spear, Not An Owned Blade, Battle Baton, Default Sword"));
+        Assert(first.Outcome == SimulationOutcome.Completed, $"The weapon pass run must complete ({first.Outcome}: {first.StopReason} {first.ExceptionText})");
+        var logs = Logs(first);
+        Assert(logs.Contains("Weapon \"Not An Owned Blade\" is not a usable weapon in the inventory; left out.") &&
+               logs.Contains("Weapon pass: 2 weapon(s): Iron Spear (range unknown), Battle Baton (range unknown)."),
+            $"The named weapons in the inventory are used in the given order, the worn one is the baseline:\n{logs}");
+        var entries = System.Text.Json.JsonDocument.Parse(File.ReadAllText(progress)).RootElement.GetProperty("entries");
+        // The simulator gives a known item its catalog ID (QuestData/collected data), so entries are matched by weapon name.
+        var weaponEntries = entries.EnumerateObject().Where(p => p.Name != "Mage|10").ToList();
+        Assert(entries.TryGetProperty("Mage|10", out _) && weaponEntries.Count == 2 &&
+               weaponEntries.Select(p => p.Value.GetProperty("weaponName").GetString()).Order(StringComparer.Ordinal)
+                   .SequenceEqual(new[] { "Battle Baton", "Iron Spear" }),
+            $"One entry for the class and one per weapon, got [{string.Join(", ", entries.EnumerateObject().Select(p => p.Name))}]");
+        foreach (var (key, w) in weaponEntries.Select(p => (p.Name, p.Value)))
+        {
+            Assert(key == $"Mage|10|w{w.GetProperty("weaponId").GetInt32()}" &&
+                   w.GetProperty("status").GetString() == "done" && w.GetProperty("activeSeconds").GetInt32() == 60 &&
+                   w.GetProperty("weaponRange").ValueKind == System.Text.Json.JsonValueKind.Null &&
+                   w.GetProperty("class").GetString() == "Mage" && w.GetProperty("scriptVersion").GetString() == "2",
+                $"{key}: done after WeaponPassMinutes of active time, keyed by the weapon ItemID, with the weapon fields: {w}");
+        }
+        Assert(entries.GetProperty("Mage|10").GetProperty("mana").GetProperty("status").GetString() == "done",
+            "The class entry carries the mana phase");
+        Assert(!File.ReadAllText(progress).Contains("SecretSampler", StringComparison.OrdinalIgnoreCase), "The progress file never holds the character name");
+
+        // 2. A version 1 progress file (class done, no mana phase, no weapons) resumes with only the missing steps.
+        var v1 = Path.Combine(dir, "progress_v1.json");
+        File.WriteAllText(v1, """
+        {"entries":{"Mage|10":{"class":"Mage","rank":10,"status":"done","activeSeconds":60,"deaths":0,"rotationSource":"none","mode":"Base","reason":null,"scriptVersion":"1","startUtc":"2026-01-01T12:00:00Z","endUtc":"2026-01-01T12:01:00Z"}},"scriptVersion":"1"}
+        """);
+        var resumed = Run(Make(v1, reset: false, weapons: "Iron Spear"));
+        var resumedLogs = Logs(resumed);
+        Assert(resumed.Outcome == SimulationOutcome.Completed && !resumedLogs.Contains("sampling 1 min.") &&
+               resumedLogs.Contains("mana phase") && resumedLogs.Contains("weapon pass with Iron Spear"),
+            $"A done class is not sampled again; its missing mana phase and weapon run are done:\n{resumedLogs}");
+        var v1Entries = System.Text.Json.JsonDocument.Parse(File.ReadAllText(v1)).RootElement.GetProperty("entries");
+        Assert(v1Entries.GetProperty("Mage|10").GetProperty("activeSeconds").GetInt32() == 60 &&
+               v1Entries.GetProperty("Mage|10").GetProperty("mana").GetProperty("status").GetString() == "done" &&
+               v1Entries.EnumerateObject().Count(p => p.Name.StartsWith("Mage|10|w", StringComparison.Ordinal) &&
+                   p.Value.GetProperty("weaponName").GetString() == "Iron Spear" && p.Value.GetProperty("status").GetString() == "done") == 1,
+            "The version 1 entry is kept and gains the mana phase and the weapon entry");
+        Console.WriteLine("   OK: weapon pass per named weapon (baseline and unknown names left out), mana phase in the entry, v1 progress resumed");
+    }
+
     private static void TestClassOnlyContributions(string tempDir)
     {
         Console.WriteLine("35. Testing shared tester files with class data only (no maps/monsters: imported and merged)...");
@@ -2156,6 +2254,12 @@ internal static class CoreTests
             Assert(v.GetProperty("rotationSource").GetString() is "UserAdvancedSkills" or "AdvancedSkills" or "none",
                 $"{e.Name}: rotationSource must be one of the three documented values");
             Assert(v.GetProperty("deaths").GetInt32() >= 0, $"{e.Name}: deaths must be recorded");
+            // Version 2: the mana phase (default 30 s auto attack only, the rotation, 30 s idle) is recorded in the entry.
+            var mana = v.GetProperty("mana");
+            Assert(mana.GetProperty("status").GetString() == "done" && mana.GetProperty("autoSeconds").GetInt32() >= 30 &&
+                   mana.GetProperty("idleSeconds").GetInt32() >= 30 && mana.GetProperty("spendSeconds").GetInt32() <= 20 &&
+                   mana.GetProperty("maxMana").GetInt32() > 0,
+                $"{e.Name}: the mana phase must be done with its step times: {mana}");
             Assert(DateTime.Parse(v.GetProperty("startUtc").GetString()!).Year == 2026 &&
                    string.CompareOrdinal(v.GetProperty("startUtc").GetString(), v.GetProperty("endUtc").GetString()) < 0,
                 $"{e.Name}: start/end must be the virtual scenario time, start before end");
