@@ -5,7 +5,7 @@ Thanks for helping. The SkuaSim Collector is a Skua/VibeSkua plugin that writes 
 ## What it does and does not do
 
 - It only **reads** what your client already receives. It never sends anything to the AQW server, never clicks, moves or plays for you, and does not change your scripts.
-- It never collects your account or character name, other players' names, your inventory, bank or house, chat, friends, or IP addresses.
+- It never collects your account or character name, other players' names, your bank or house, chat, friends, or IP addresses. Since 1.7.0 it reads the items in your inventory as game data (item IDs, names and weapon stats such as the damage range), never the per-character item IDs; a few trimmed inventory samples (the first 3 items) go into `packet_schemas.json` so the format can be checked.
 - What it writes is game data, for example "Frost Spirit, level 255, respawns in about 2.4 s, dropped Item X in 12 of 400 kills", plus counts of your class's hits, crits and dodges grouped by level band and enhancements.
 
 ## Install
