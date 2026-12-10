@@ -360,6 +360,11 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       minimum intervals (StoneCrusher, ArchPaladin, Lord of Order, SSoT, DoT) match `cd × 0.5` at the haste cap.
       `FinalState.SkillUses` and a report row. Suite 3/3: legion 1:08:54 → 1:09:44, sandsea 50:40 → 42:10 (first hit on
       engage instead of +1 s, ~1,730 two-hit kills), shaman 23:46 → 28:43 (generic rotation waits on the 16 s skills).
+      **User decisions on B2 (2026-12-10):** merged (test 34 bound tightened to 85-200 s); FFDec may be used to confirm
+      the GCD, `testAction` and the mana check in the game client SWF; the game turns the auto attack on after any
+      offensive skill ("that is how it works") — model it; mana regen is class-specific, so it must be measured in game
+      (collector: own `intMP` series with what caused each change; class sampler: an idle / auto-only / skills phase per
+      class) rather than given one default value; contrib files keep accepting any collected data (classes, shops…).
     - ✅ **C1 collector 1.7.0 / schema v6 (2026-12-10, Calamitas, Collector test 17):** per class and per exact
       level/rank/enhancements/**weapon ItemID** profile (`ClassProfileKeys.SkillKey`, `StatKeyOfSkillKey` joins
       `StatsByProfile`), one bucket per `actRef`: uses, results, hits, crits, misses, dodges, no-effect, damage sum/max,
