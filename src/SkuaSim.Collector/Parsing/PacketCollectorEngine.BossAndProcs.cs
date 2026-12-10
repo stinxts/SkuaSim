@@ -649,6 +649,12 @@ public sealed partial class PacketCollectorEngine
         var hasPlayerAura = false;
         var hasPartyBuff = false;
         var hasSarsa = dataObj["sarsa"] is JArray sa && sa.Count > 0;
+        // 1.7.0: more samples for the aura timeline and DoT attribution (aura removals inside ct, DoT/HoT ticks).
+        var hasAuraRemoved = dataObj["a"] is JArray removedArr && removedArr.OfType<JObject>()
+            .Any(a => string.Equals(a["cmd"]?.ToString(), "aura-", StringComparison.OrdinalIgnoreCase));
+        var hasTick = dataObj["sara"] is JArray tickArr && tickArr.OfType<JObject>()
+            .Select(e => e["actionResult"] as JObject ?? e)
+            .Any(a => string.IsNullOrEmpty(a["type"]?.ToString()) && string.Equals(a["typ"]?.ToString(), "d", StringComparison.OrdinalIgnoreCase));
 
         if (dataObj["anims"] is JArray anims)
         {
@@ -741,6 +747,10 @@ public sealed partial class PacketCollectorEngine
             SchemaSampler.TryCapture("ct_party_buff", "ct", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
         if (hasSarsa)
             SchemaSampler.TryCapture("ct_sarsa_sample", "ct", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
+        if (hasAuraRemoved)
+            SchemaSampler.TryCapture("ct_aura_removed", "ct", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
+        if (hasTick)
+            SchemaSampler.TryCapture("ct_dot_hot_tick", "ct", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
         if (dataObj["p"] is JObject pObj && pObj.Properties().Any(p => p.Value is JObject po && po["intHP"] != null))
             SchemaSampler.TryCapture("ct_player_hp_update", "ct", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
     }

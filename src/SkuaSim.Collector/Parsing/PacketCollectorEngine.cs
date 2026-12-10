@@ -2054,6 +2054,15 @@ public sealed partial class PacketCollectorEngine
         var enh = ParseInt(itemObj["EnhPatternID"]);
         if (enh > 0) item.EnhancementPatternID = enh;
 
+        // v6: item stats (real keys in proto_getQuests/addItems/dropItem/monsterDrops samples), for weapon range buckets.
+        static int? IntOrNull(JToken? t) =>
+            t != null && (t.Type == JTokenType.Integer || (t.Type == JTokenType.String && int.TryParse(t.ToString(), out _))) ? (int)t : null;
+        item.ItemRange = IntOrNull(itemObj["iRng"]) ?? item.ItemRange;
+        item.ItemDps = IntOrNull(itemObj["iDPS"]) ?? item.ItemDps;
+        item.ItemLevel = IntOrNull(itemObj["iLvl"]) ?? item.ItemLevel;
+        item.ItemRarity = IntOrNull(itemObj["iRty"]) ?? item.ItemRarity;
+        RememberItemStats(item);
+
         // "sReqQuests": comma-separated IDs of the quests that use this item (a quest-gated item when non-empty).
         foreach (var part in (itemObj["sReqQuests"]?.ToString() ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             if (int.TryParse(part, out var reqQuestId) && reqQuestId > 0)

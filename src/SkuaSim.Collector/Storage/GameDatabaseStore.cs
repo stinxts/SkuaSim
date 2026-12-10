@@ -479,6 +479,10 @@ public sealed partial class GameDatabaseStore
             if (!string.IsNullOrWhiteSpace(srcItem.FileLink)) dstItem.FileLink = srcItem.FileLink;
             if (!string.IsNullOrWhiteSpace(srcItem.Meta)) dstItem.Meta = srcItem.Meta;
             if (srcItem.EnhancementPatternID > 0) dstItem.EnhancementPatternID = srcItem.EnhancementPatternID;
+            dstItem.ItemRange = srcItem.ItemRange ?? dstItem.ItemRange;
+            dstItem.ItemDps = srcItem.ItemDps ?? dstItem.ItemDps;
+            dstItem.ItemLevel = srcItem.ItemLevel ?? dstItem.ItemLevel;
+            dstItem.ItemRarity = srcItem.ItemRarity ?? dstItem.ItemRarity;
             dstItem.RequiredByQuestIds.UnionWith(srcItem.RequiredByQuestIds);
             if (srcItem.LastSeenUtc > dstItem.LastSeenUtc) dstItem.LastSeenUtc = srcItem.LastSeenUtc;
         }

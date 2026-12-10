@@ -57,7 +57,9 @@ public sealed partial class PacketCollectorEngine
         int capeEnhPattern = 0,
         int capeEnhLevel = 0,
         string? selfUsername = null,
-        int weaponProcId = 0)
+        int weaponProcId = 0,
+        int? weaponItemId = null,
+        string? weaponType = null)
     {
         lock (_sync)
         {
@@ -93,6 +95,12 @@ public sealed partial class PacketCollectorEngine
             _helmEnhLevel = Math.Max(0, helmEnhLevel);
             _capeEnhPattern = Math.Max(0, capeEnhPattern);
             _capeEnhLevel = Math.Max(0, capeEnhLevel);
+            // v6: null leaves the weapon as is; a value (0 = none) replaces it.
+            if (weaponItemId.HasValue)
+            {
+                _weaponItemId = Math.Max(0, weaponItemId.Value);
+                _weaponType = weaponType?.Trim() ?? string.Empty;
+            }
         }
     }
 
@@ -116,7 +124,9 @@ public sealed partial class PacketCollectorEngine
         int capeEnhPattern = 0,
         int capeEnhLevel = 0,
         string? selfUsername = null,
-        int weaponProcId = 0)
+        int weaponProcId = 0,
+        int? weaponItemId = null,
+        string? weaponType = null)
     {
         SetPlayerCombatContext(
             selfEntityId, className, level, maxHealth,
@@ -124,7 +134,7 @@ public sealed partial class PacketCollectorEngine
             classEnhPattern, classEnhLevel,
             helmEnhPattern, helmEnhLevel,
             capeEnhPattern, capeEnhLevel,
-            selfUsername, weaponProcId);
+            selfUsername, weaponProcId, weaponItemId, weaponType);
 
         lock (_sync)
         {
@@ -168,7 +178,11 @@ public sealed partial class PacketCollectorEngine
                 }
 
                 if (capturedSkills.Count > 0)
+                {
+                    // Skua's SkillInfo has no ref/dsrc/tgt/fx/forceResult: keep those from the last sAct packet.
+                    CapturedClassSkill.CarryPacketFields(capturedSkills, cls.Skills);
                     cls.Skills = capturedSkills;
+                }
             }
 
             if (stats != null && _currentLevel > 0)
@@ -265,6 +279,9 @@ public sealed partial class PacketCollectorEngine
         _sta.Clear();
         _tempSta = null;
         _wDps = null;
+        _lastSkillUseUtc.Clear();
+        _weaponItemId = 0;
+        _weaponType = string.Empty;
         // Drops after a login never belong to the previous character's kills.
         FinalizeDueCreditedKillsLocked(DateTime.UtcNow, all: true);
         _lastCreditedKill = null;
@@ -310,6 +327,13 @@ public sealed partial class PacketCollectorEngine
             if (enhPat >= 0) _weaponEnhPattern = enhPat;
             if (enhLvl > 0) _weaponEnhLevel = enhLvl;
             if (procId >= 0) _weaponProcId = procId;
+            // v6: the weapon's ItemID/sType only from this player's own packet (the server sends every room player's).
+            var itemId = ParseInt(dataObj["ItemID"]);
+            if (itemId > 0 && uid > 0 && uid == _selfPlayerEntityId)
+            {
+                _weaponItemId = itemId;
+                _weaponType = dataObj["sType"]?.ToString() ?? string.Empty;
+            }
         }
         else if (slot.Equals("he", StringComparison.OrdinalIgnoreCase))
         {
@@ -379,6 +403,12 @@ public sealed partial class PacketCollectorEngine
                         maxTargets: Math.Max(1, ParseInt(so["tgtMax"], 1)),
                         // Slot 0 without the key keeps the old assumption (automatic); real samples always carry it.
                         auto: ParseBool(so["auto"], fallback: i == 0)));
+                    var skill = skills[^1];
+                    skill.Ref = so["ref"]?.ToString() ?? string.Empty;
+                    skill.DamageSource = so["dsrc"]?.ToString() ?? string.Empty;
+                    skill.TargetType = so["tgt"]?.ToString() ?? string.Empty;
+                    skill.Fx = so["fx"]?.ToString() ?? string.Empty;
+                    skill.ForceResult = so["forceResult"]?.ToString() ?? string.Empty;
                 }
 
                 if (skills.Count > 0)
@@ -567,6 +597,8 @@ public sealed partial class PacketCollectorEngine
                 }
             }
 
+            RecordSkillCombat(dataObj, cls);
+
             // Fallback / complement using ct.p player HP deltas ONLY when explicit actions did not already cover the tick
             ProcessPlayerHpDeltasFromP(dataObj, cls, level, now, sawExplicitHeal, sawExplicitMonsterDmgToSelf, sawSelfInflictedDmg, hasSelfSarsaCast, hasSaraInTick);
 
@@ -583,6 +615,209 @@ public sealed partial class PacketCollectorEngine
                     profile.Add(change);
                 }
             }
+        }
+    }
+
+    /// <summary>Clock for the time between two uses of a skill; replaceable by tests.</summary>
+    public Func<DateTime> CombatClockUtc { get; set; } = () => DateTime.UtcNow;
+
+    // v6: the equipped weapon (RAM only) and the stats of items seen in item packets this session (game data, bounded).
+    private int _weaponItemId;
+    private string _weaponType = string.Empty;
+    private readonly Dictionary<int, CapturedItem> _itemStatsSeen = new();
+    private const int MaxItemStatsSeen = 50_000;
+
+    /// <summary>Keeps an item packet's iRng/iDPS/iLvl/iRty/sType for the weapon context of skill buckets. Under <c>_sync</c>.</summary>
+    private void RememberItemStats(CapturedItem item)
+    {
+        if (item.ItemRange == null && item.ItemDps == null && item.ItemLevel == null && item.ItemRarity == null)
+            return;
+        if (!_itemStatsSeen.ContainsKey(item.ID) && _itemStatsSeen.Count >= MaxItemStatsSeen)
+            return;
+        _itemStatsSeen[item.ID] = new CapturedItem
+        {
+            ID = item.ID,
+            Category = item.Category,
+            ItemRange = item.ItemRange,
+            ItemDps = item.ItemDps,
+            ItemLevel = item.ItemLevel,
+            ItemRarity = item.ItemRarity
+        };
+    }
+
+    // Last use of each actRef by the current class (RAM only), for the time between uses.
+    private readonly Dictionary<string, DateTime> _lastSkillUseUtc = new(StringComparer.Ordinal);
+    private string _lastSkillUseClass = string.Empty;
+
+    /// <summary>
+    /// v6 per-actRef buckets of the player's own results: every self-cast <c>sarsa</c> entry is one use of each actRef
+    /// it carries and each of its <c>a[]</c> results is one result; self DoT/HoT ticks (<c>sara</c>, <c>typ</c> "d")
+    /// go to their own buckets. The class aggregate gets counters only; the exact level/rank/gear bucket also keeps
+    /// per-hit samples. Called under <c>_sync</c>.
+    /// </summary>
+    private void RecordSkillCombat(JObject dataObj, CapturedClassProfile cls)
+    {
+        CapturedSkillCombat? profile = null;
+        var profileKey = string.Empty;
+        if (_currentLevel > 0)
+        {
+            profileKey = ClassProfileKeys.SkillKey(_currentLevel, CurrentClassRank(), CurrentEnhancementSignature(), _weaponItemId);
+            if (!cls.SkillCombatByProfile.TryGetValue(profileKey, out profile))
+                cls.SkillCombatByProfile[profileKey] = profile = new CapturedSkillCombat();
+            if (_weaponItemId > 0)
+            {
+                profile.Weapon ??= new CapturedWeaponContext { ItemID = _weaponItemId };
+                _itemStatsSeen.TryGetValue(_weaponItemId, out var seen);
+                profile.Weapon.MergeFrom(new CapturedWeaponContext
+                {
+                    ItemID = _weaponItemId,
+                    Type = _weaponType.Length > 0 ? _weaponType : seen?.Category ?? string.Empty,
+                    Range = seen?.ItemRange,
+                    Dps = seen?.ItemDps,
+                    Level = seen?.ItemLevel,
+                    Rarity = seen?.ItemRarity
+                });
+            }
+        }
+
+        if (!string.Equals(_lastSkillUseClass, cls.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastSkillUseUtc.Clear();
+            _lastSkillUseClass = cls.Name;
+        }
+
+        if (dataObj["sarsa"] is JArray sarsaArr)
+        {
+            var now = CombatClockUtc();
+            foreach (var entry in sarsaArr.OfType<JObject>())
+            {
+                var caster = entry["cInf"]?.ToString();
+                if (string.IsNullOrWhiteSpace(caster) || !IsSelfEntityRef(caster) || entry["a"] is not JArray results)
+                    continue;
+
+                var usedRefs = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var result in results.OfType<JObject>())
+                {
+                    var actRef = result["actRef"]?.ToString();
+                    if (string.IsNullOrWhiteSpace(actRef))
+                        continue;
+                    // A result naming another caster is not this player's.
+                    var resultCaster = result["cInf"]?.ToString();
+                    if (!string.IsNullOrWhiteSpace(resultCaster) && !IsSelfEntityRef(resultCaster))
+                        continue;
+
+                    var aggregate = cls.SkillCombat.GetOrAdd(actRef);
+                    var perProfile = profile?.GetOrAdd(actRef);
+                    if (usedRefs.Add(actRef))
+                    {
+                        aggregate.Uses++;
+                        if (perProfile != null)
+                            perProfile.Uses++;
+                        if (_lastSkillUseUtc.TryGetValue(actRef, out var previous))
+                        {
+                            var ms = (long)(now - previous).TotalMilliseconds;
+                            aggregate.RecordInterval(ms);
+                            perProfile?.RecordInterval(ms);
+                        }
+                        _lastSkillUseUtc[actRef] = now;
+                    }
+
+                    RecordSkillResult(aggregate, result, keepSamples: false);
+                    if (perProfile != null)
+                        RecordSkillResult(perProfile, result, keepSamples: true);
+                }
+            }
+        }
+
+        if (dataObj["sara"] is JArray saraArr)
+        {
+            foreach (var entry in saraArr.OfType<JObject>())
+            {
+                var act = entry["actionResult"] as JObject ?? entry;
+                // DoT/HoT ticks: "typ": "d" and no "type" (real ct samples with sara=d:p).
+                if (!string.IsNullOrEmpty(act["type"]?.ToString()) ||
+                    !string.Equals(act["typ"]?.ToString(), "d", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var caster = act["cInf"]?.ToString() ?? entry["cInf"]?.ToString();
+                if (string.IsNullOrWhiteSpace(caster) || !IsSelfEntityRef(caster))
+                    continue;
+                var targets = SplitEntityRefs(act["tInf"]?.ToString() ?? string.Empty);
+                if (targets.Length == 0)
+                    continue;
+                var hp = ParseInt(act["hp"]);
+                if (hp > 0 && targets.All(t => t.StartsWith("m:", StringComparison.OrdinalIgnoreCase)))
+                {
+                    cls.SkillCombat.DotTicks.Record(hp, keepSample: false);
+                    profile?.DotTicks.Record(hp, keepSample: true);
+                }
+                else if (hp < 0 && targets.All(t => t.StartsWith("p:", StringComparison.OrdinalIgnoreCase)))
+                {
+                    cls.SkillCombat.HotTicks.Record(-hp, keepSample: false);
+                    profile?.HotTicks.Record(-hp, keepSample: true);
+                }
+            }
+        }
+
+        if (profile is { IsEmpty: true })
+            cls.SkillCombatByProfile.Remove(profileKey);
+    }
+
+    private static void RecordSkillResult(CapturedSkillUseStats bucket, JObject result, bool keepSamples)
+    {
+        bucket.Results++;
+        var type = (result["type"]?.ToString() ?? string.Empty).ToLowerInvariant();
+        var hp = ParseInt(result["hp"]);
+        var crit = type == "crit";
+        var toMonster = (result["tInf"]?.ToString() ?? string.Empty).StartsWith("m:", StringComparison.OrdinalIgnoreCase);
+
+        // The short forms "m"/"d" are read as miss/dodge like the aggregate combat parser does.
+        if (type is "miss" or "m")
+        {
+            bucket.Misses++;
+        }
+        else if (type is "dodge" or "d")
+        {
+            bucket.Dodges++;
+        }
+        else if (hp > 0 && toMonster)
+        {
+            if (crit)
+            {
+                bucket.Crits++;
+                bucket.CritDamageSum += hp;
+                if (keepSamples)
+                    bucket.CritSamples = SampleList.Add(bucket.CritSamples, hp, CapturedSkillUseStats.MaxSamplesPerKind);
+            }
+            else
+            {
+                bucket.Hits++;
+                bucket.HitDamageSum += hp;
+                if (keepSamples)
+                    bucket.HitSamples = SampleList.Add(bucket.HitSamples, hp, CapturedSkillUseStats.MaxSamplesPerKind);
+            }
+            bucket.MaxDamage = Math.Max(bucket.MaxDamage, hp);
+        }
+        else if (hp > 0)
+        {
+            // Damage to a player (a skill that costs the caster HP, or PvP).
+            bucket.DamageToPlayers++;
+            bucket.DamageToPlayersSum += hp;
+        }
+        else if (hp < 0)
+        {
+            var healed = -hp;
+            if (crit)
+                bucket.HealCrits++;
+            else
+                bucket.HealHits++;
+            bucket.HealSum += healed;
+            bucket.MaxHeal = Math.Max(bucket.MaxHeal, healed);
+            if (keepSamples)
+                bucket.HealSamples = SampleList.Add(bucket.HealSamples, healed, CapturedSkillUseStats.MaxSamplesPerKind);
+        }
+        else
+        {
+            bucket.NoEffect++;
         }
     }
 

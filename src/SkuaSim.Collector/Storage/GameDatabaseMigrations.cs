@@ -73,7 +73,34 @@ public static class GameDatabaseMigrations
             lines.Add(MigrateToV4(db));
         if (db.SchemaVersion < 5)
             lines.Add(MigrateToV5(db));
+        if (db.SchemaVersion < 6)
+            lines.Add(MigrateToV6(db));
         return lines;
+    }
+
+    /// <summary>
+    /// v5 → v6. Deletes nothing and changes no counter: the per-actRef skill buckets, DoT/HoT tick buckets and the sAct
+    /// keys (ref, dsrc, tgt, fx, forceResult) start empty. The v5 class combat counters stay as they are; they count the
+    /// player's DoT ticks on monsters as hits, which cannot be separated afterwards.
+    /// </summary>
+    public static string MigrateToV6(GameDatabase db)
+    {
+        if (db.SchemaVersion >= 6)
+            return "already v6";
+
+        foreach (var cls in db.Classes.Values)
+        {
+            cls.SkillCombat ??= new CapturedSkillCombat();
+            cls.SkillCombatByProfile ??= new Dictionary<string, CapturedSkillCombat>(StringComparer.Ordinal);
+        }
+
+        db.SchemaVersion = 6;
+        var summary = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z v5->v6: no records removed. New: per-skill (actRef) combat " +
+                      "buckets per class and per exact level/rank/gear (uses, hits, crits, misses, dodges, damage/heal sums and max, " +
+                      "time between uses, per-hit samples; profile buckets also keyed by the equipped weapon ItemID with its iRng/iDPS/iLvl/iRty/sType), item iRng/iDPS/iLvl/iRty in the item catalog, DoT/HoT tick buckets, and the sAct keys ref/dsrc/tgt/fx/forceResult on skills. " +
+                      "The v5 class combat counters are kept; they include DoT ticks as hits.";
+        db.MigrationLog.Add(summary);
+        return summary;
     }
 
     /// <summary>
