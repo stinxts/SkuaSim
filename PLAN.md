@@ -163,7 +163,7 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
 6. **Phase 4** — after the design discussion below.
 
 **Open decisions (to discuss before implementing):**
-- **Phase 4 architecture:** a clock coordinator for up to 20 clients (today one script thread drives `SimClock`) and per-account / per-system RNG streams (today a single `ctx.Rng`), so multi-client runs stay deterministic. Start with 2 clients.
+- **Phase 4 architecture:** a clock coordinator for up to 20 clients (today one script thread drives `SimClock`) and per-account RNG streams (per-system streams exist since 2026-12-10: `SimContext` `CombatRng`/`DropRng`/…), so multi-client runs stay deterministic. Start with 2 clients.
 - ~~**Background-thread determinism**~~ — done (managed flows, Next item 3); the 2 s wall-clock fallback remains only for threads outside the turn order.
 - ~~**Start date**~~ — done in Phase 3.6 (scenario `startDate`, server resets, AE calendar).
 - ~~**Boost stacking**~~ — additive (user rule, consistent with the live data); implemented.
@@ -203,7 +203,8 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
   (`sAct` skills: coefficient, `auto`, cooldown, mana, targets; `sarsa` hits by `actRef`; auras) give the real numbers for
   classes someone plays; the wiki gives the spec for all, including unobtainable ones. AdvancedSkills.json gives rotations
   and the aura names its rules test.
-  *Phase 0 — class catalog (all classes):* `skuasim classes-update` downloads the wiki class lists and every class page
+  *Phase 0 — class catalog (all classes)* ✅ code done 2026-12-10 (Core test 32, fixtures from real saved wiki pages;
+  first real download still to run, few classes at a time): `skuasim classes-update` downloads the wiki class lists and every class page
   (rate-limited, cached, resumable; simulations stay offline like `calendar-update`) into `data\aqw_classes.json`: per
   class the parsed fields, the raw Description / Special Effects / Notes text, variants and "same skills as" siblings
   (one spec per skill set), and links to the AdvancedSkills.json name, the captured class and the AE calendar class
@@ -244,9 +245,10 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
     `HasActiveAura`/`GetAuraStacks` and the AdvancedSkills rules, and the typed effect model. Validate it on 4-5 captured
     classes, then add the rest of the classes as data. Before the parallel stages, the effect model, schema v6 and
     the catalog schema are agreed between the developers and frozen.
-  - **Split the RNG per domain (user: accepted, one rebaseline):** combat / drops / monsters streams derived with
-    `StableHash.Of(seed, domain)`, so a combat change no longer shifts drops. Scenario asserts are behavioral and must
-    still pass.
+  - ✅ **Split the RNG per domain (user: accepted, one rebaseline; done 2026-12-10):** `SimContext` streams
+    `CombatRng` / `MonsterRng` / `DropRng` / `QuestRng` / `RoomRng` plus the script's `Bot.Random` and `new Random()`,
+    each seeded with `StableHash.Of(seed, RngDomains.X)` (the domain names are data), so a combat change no longer
+    shifts drops. Core test 31; scenarios 3/3 after the rebaseline.
   - **The wiki has no damage numbers.** It gives cooldown, mana, targets, durations and stack limits; damage is words
     ("light/heavy DoT"), as in the official Design Notes. An unknown magnitude stays unknown (like
     `EstimatedDropChance == null`): never 0 and never a made-up "heavy = X %". That skill uses today's model, reported
@@ -282,14 +284,16 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
         "aura absent".
       - Only the first digit of a skill id is parsed.
       - The 2026-11-26 "only auto attack" was most likely a skill timer never started, not a missing class.
-      - The simulator's "class missing → no skills" (commit 1876519, `RotationMissing`) is wrong. Fixes A-F (generic
-        rotation, first-mode fallback, User file only, executor off until Start, Stop cancels the auto attack and
-        target, LoadAdvanced sets SkillTimeout/SkillUseMode, first-digit parse) go to the simulator; cooldown/GCD
-        in `CanUseSkill` and rule evaluation belong to the vertical slice.
-    - `UsesSlot0` ignores rules.
-    - `SkillWeight` misses DoT/buff skills without `damage`.
+      - ✅ Fixes A-F done in the simulator (2026-12-10, Core test 28 rewritten): generic rotation replaces
+        `RotationMissing`, first-mode fallback, User file only (a parse error empties the list → generic), executor
+        off until Start, `Skills.Stop()` cancels the auto attack and target, LoadAdvanced sets SkillTimeout/SkillUseMode,
+        first-digit parse. **Open:** what Skua counts as an "invalid mode" (only the JSON parse error is modeled);
+        scripts that never call Start now deal auto-attack damage only. Cooldown/GCD in `CanUseSkill` and rule
+        evaluation belong to the vertical slice.
+    - ✅ (2026-12-10, Core test 30) `UsesSlot0` follows rules; `SkillWeight` treats a skill without `damage` as unknown;
+      the `StatEngine.ResolveArchetype` table is reported with `Trace.Synthesize`; Crit/Evasion clamps 1.0 and no 4.5×
+      crit cap; rank/CP per class.
     - Slot-0 `Auto` from a pre-1.6.1 collector or contrib file can win the merge.
-    - The `StatEngine.ResolveArchetype` table is invented data without `Trace.Synthesize`.
     - The player never misses.
     - Monsters only attack on the player's 1 s tick.
 - ✅ **Class sample script (2026-12-09, user request, designed in a team debate):** `tools/skua/SkuaSim_ClassSample.cs`

@@ -58,7 +58,9 @@ dotnet run --project src\SkuaSim.UI
 ## Invariants — do not break these
 
 - **Determinism: same script + scenario + seed ⇒ identical result, also across processes.**
-  - All randomness goes through `ctx.Rng` (seeded). Never `new Random()`, `Random.Shared`, `Guid` in sim logic.
+  - All randomness goes through the seeded per-domain streams of `SimContext` (`CombatRng`, `MonsterRng`, `DropRng`,
+    `QuestRng`, `RoomRng`; seeds `StableHash.Of(seed, RngDomains.X)`). Use the stream of the right domain, or add a
+    domain; renaming one changes that domain's luck. Never `new Random()`, `Random.Shared`, `Guid` in sim logic.
   - The default seed is fixed (`SimulationRunner.DefaultSeed` = 42, user decision): a seed only chooses the luck of the random rolls. Scripts with background threads repeat too (managed flows, see Threading; Core test 16).
   - Never use `string.GetHashCode()` / `HashCode.Combine` for anything that becomes data (IDs, ordering, rolls):
     it is randomized per process. Use `World/StableHash.Of`. Core test 13 checks this in two processes.
@@ -74,7 +76,9 @@ dotnet run --project src\SkuaSim.UI
 - **Time & calendar:** the virtual start is `scenario.startDate` (default 2026-01-01 12:00 UTC), or the PC clock when `startAtCurrentTime` (CLI `--start-date now`) is set — the only wall-clock read allowed to shape a run, done once in `Scenario.ResolveStartUtc` and printed in the report so the run can be reproduced. AQW server time is US
   Eastern (`AeCalendar.ToEastern`): dailies reset at 00:00, weeklies Friday 00:00, monthlies on the 1st. The AE calendar
   (`data\ae_calendar.json`) is only downloaded by `skuasim calendar-update`, and the AQW server list (`data\servers.json`,
-  `Data/AqwServerList.cs`) only by `skuasim servers-update`; simulations read the local files and never touch the network.
+  `Data/AqwServerList.cs`) only by `skuasim servers-update`, and the AQW Wiki class catalog (`data\aqw_classes.json`,
+  `Data/AqwClassCatalog*.cs`, cache `data\aqw_wiki_cache\`) only by `skuasim classes-update` (robots.txt, 3 s spacing,
+  ≤ 50 requests per run); simulations read the local files and never touch the network.
 - **Data tiers:** scenario > collected data (`gamedata.json` + other testers' exports in `data\contrib\`, merged in
   memory in file-name order by `GameDataContributions`; `gamedata.json` is never rewritten by SkuaSim, + `QuestData.json`) > synthesized fallback.
   Anything invented must be reported with `Trace.Synthesize(key, description)` (shown in Violet in the UI).
