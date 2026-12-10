@@ -64,6 +64,7 @@ internal static class CoreTests
             TestClassSampleScript(runner, tempDir);
             TestClassUnknownsAndPerClassRank(installation, tempDir);
             TestRngDomainsCombatDoesNotShiftDrops(runner, tempDir);
+            TestEventDrivenCombat(runner, tempDir);
             AqwWikiClassCatalogTests.Run(tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
@@ -1589,6 +1590,72 @@ internal static class CoreTests
         Assert(!slowDrops.SequenceEqual(DropsPerKill(otherSeed)), "Another seed must change the drop luck");
         Console.WriteLine($"   OK: {kills} kills, same drops per kill with damage {slow.FinalState.TotalDamageDealt} vs {fast.FinalState.TotalDamageDealt}; " +
                           $"drops: {string.Join(" ", slowDrops.Take(6))} ...");
+    }
+
+    /// <summary>
+    /// Phase 1 stage B1: combat runs as per-source events. Same-millisecond events run in (time, stable key, creation
+    /// order), and splitting the round into per-source hits keeps the average damage per second.
+    /// </summary>
+    private static void TestEventDrivenCombat(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("34. Testing event-driven combat (same-time event order, per-source hits keep the DPS)...");
+
+        // Scheduler order: due time first, then the stable key, then creation order; key 0 keeps creation order.
+        var scheduler = new SimScheduler();
+        var ran = new List<string>();
+        scheduler.Schedule(1000, "c", () => ran.Add("source1"), SimWorld.CombatEventOrder.PlayerSource + 1);
+        scheduler.Schedule(1000, "c", () => ran.Add("source0"), SimWorld.CombatEventOrder.PlayerSource);
+        scheduler.Schedule(1000, "c", () => ran.Add("monster"), SimWorld.CombatEventOrder.MonsterAttack + 7);
+        scheduler.Schedule(1000, "w", () => ran.Add("world1"));
+        scheduler.Schedule(1000, "c", () => ran.Add("upkeep"), SimWorld.CombatEventOrder.PlayerUpkeep);
+        scheduler.Schedule(1000, "w", () => ran.Add("world2"));
+        scheduler.Schedule(999, "w", () => ran.Add("earlier"), SimWorld.CombatEventOrder.PlayerSource + 4);
+        while (scheduler.TryDequeueDue(1000, out var ev))
+            ev!.Action();
+        Assert(string.Join(",", ran) == "earlier,world1,world2,upkeep,monster,source0,source1",
+            $"Same-time events must run by stable key, then creation order: {string.Join(",", ran)}");
+
+        // Average damage per second is unchanged: with every source firing, 100,000 HP at 1,000 DPS take about 100 rounds.
+        var script = Path.Combine(tempDir, "EventCombatBot.cs");
+        File.WriteAllText(script, """
+        using Skua.Core.Interfaces;
+
+        public class EventCombatBot
+        {
+            public void ScriptMain(IScriptInterface bot)
+            {
+                bot.Map.Join("zzeventmap", "r1", "Left");
+                bot.Skills.Start(); // generic rotation 0-4: every damage source fires
+                bot.Kill.Monster("Event Beast");
+            }
+        }
+        """);
+        const int hp = 100_000, dps = 1_000;
+        var scenario = new Scenario
+        {
+            Name = "Event-driven combat",
+            Player = new PlayerSetup { Level = 100, MaxHealth = 1_000_000, DamagePerSecond = dps, Invulnerable = true },
+            Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["zzeventmap"] = new MapSetup
+                {
+                    Cells = new List<string> { "Enter", "r1" },
+                    Monsters = new List<MonsterSetup> { new() { Name = "Event Beast", Cell = "r1", MaxHP = hp, Level = 10 } }
+                }
+            },
+            World = new WorldSetup { SynthesizeDrops = false },
+            Limits = new LimitsSetup { MaxVirtualMinutes = 30, MaxRealSeconds = 60 }
+        };
+        SimulationReport Run() => runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = scenario, SeedOverride = 11 });
+        var a = Run();
+        var b = Run();
+        Assert(a.Outcome == SimulationOutcome.Completed && a.Kills == 1, $"The kill run must complete ({a.Outcome}: {a.StopReason}, kills={a.Kills})");
+        var seconds = a.VirtualDuration.TotalSeconds;
+        Assert(seconds > 85 && seconds < 120, $"{hp:N0} HP at {dps:N0} DPS must take about 100 s of combat, took {seconds:F1} s");
+        Assert(a.VirtualDuration == b.VirtualDuration && a.FinalState.TotalDamageDealt == b.FinalState.TotalDamageDealt &&
+               a.FinalState.PlayerCrits == b.FinalState.PlayerCrits,
+            "Same scenario and seed must repeat the combat events exactly");
+        Console.WriteLine($"   OK: order {string.Join(",", ran)}; {hp:N0} HP killed in {seconds:F1} s virtual, damage {a.FinalState.TotalDamageDealt:N0}, crits {a.FinalState.PlayerCrits}");
     }
 
     /// <summary>

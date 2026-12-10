@@ -18,7 +18,10 @@ public sealed class SimulationStopException : OperationCanceledException
 public sealed class SimScheduler
 {
     private readonly object _gate = new();
-    private readonly PriorityQueue<ScheduledEvent, (long Due, long Seq)> _queue = new();
+    // Events run in (due time, stable order key, creation order). The key orders events that fall on the same
+    // virtual millisecond by what they are (e.g. the combat events of SimWorld.CombatEvents.cs), not by when they
+    // happened to be scheduled; ordinary world events use key 0, so among themselves they keep creation order.
+    private readonly PriorityQueue<ScheduledEvent, (long Due, long Order, long Seq)> _queue = new();
     private long _seq;
 
     public sealed class ScheduledEvent
@@ -26,29 +29,30 @@ public sealed class SimScheduler
         public required long Due { get; init; }
         public required string Name { get; init; }
         public required Action Action { get; init; }
+        public long Order { get; init; }
         public bool Cancelled { get; private set; }
         public void Cancel() => Cancelled = true;
     }
 
-    public ScheduledEvent Schedule(long dueMs, string name, Action action)
+    public ScheduledEvent Schedule(long dueMs, string name, Action action, long order = 0)
     {
-        var ev = new ScheduledEvent { Due = dueMs, Name = name, Action = action };
+        var ev = new ScheduledEvent { Due = dueMs, Name = name, Action = action, Order = order };
         lock (_gate)
-            _queue.Enqueue(ev, (dueMs, _seq++));
+            _queue.Enqueue(ev, (dueMs, order, _seq++));
         return ev;
     }
 
     /// <summary>
     /// Runs <paramref name="tick"/> every <paramref name="intervalMs"/> while it returns true.
     /// </summary>
-    public void ScheduleRecurring(long firstDueMs, long intervalMs, string name, Func<bool> tick)
+    public void ScheduleRecurring(long firstDueMs, long intervalMs, string name, Func<bool> tick, long order = 0)
     {
         void Run()
         {
             if (tick())
-                Schedule(firstDueMs = Math.Max(firstDueMs + intervalMs, firstDueMs), name, Run);
+                Schedule(firstDueMs = Math.Max(firstDueMs + intervalMs, firstDueMs), name, Run, order);
         }
-        Schedule(firstDueMs, name, Run);
+        Schedule(firstDueMs, name, Run, order);
     }
 
     public bool TryDequeueDue(long untilMs, out ScheduledEvent? ev)

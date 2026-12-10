@@ -1,12 +1,13 @@
 namespace SkuaSim.Core.World;
 
 /// <summary>
-/// Auto attack and skill executor state. The combat tick deals the class's full DPS when both of its damage sources
-/// fire: the slot-0 attack (the "auto attack") and the other skills. AQW starts the auto attack when you attack a
+/// Auto attack and skill executor state. The combat events (one per damage source, SimWorld.CombatEvents.cs) deal the
+/// class's full DPS when both of its damage sources fire: the slot-0 attack (the "auto attack") and the other skills. AQW starts the auto attack when you attack a
 /// monster ("Double click a monster to start Auto Attacking it", from the real skill text) and fires slot 0 on its own
 /// only when the skill's <c>auto</c> flag is set. Some classes (e.g. Chrono ShadowHunter) have a non-automatic slot 0
 /// that only fires when the rotation or the script uses skill 0. When a source does not fire, the tick deals only the
-/// other source's share, estimated from the skills' damage per cooldown (one use per 1 s combat tick at most). Skills
+/// other source's share, estimated from the skills' damage per cooldown (one use per 1 s combat round at most; real
+/// cooldowns and mana are Phase 1 stage B2). Skills
 /// without a damage value and rotation rules are unknowns: they never lower the damage and are warned about
 /// (see <see cref="DamageSourceShare"/>).
 /// </summary>
@@ -119,12 +120,20 @@ public sealed partial class SimWorld
     }
 
     /// <summary>
-    /// Share (0-1) of the class DPS that the active damage sources deal this tick. Rule for what the simulator cannot
+    /// Share (0-1) of the class DPS that the active damage sources deal per 1 s combat round. Rule for what the simulator cannot
     /// know yet (no aura simulation, no damage number): an unknown never lowers the damage, it is reported instead.
     /// A slot 0 that the rotation uses only under rules counts as firing, and when a firing source has an unknown
     /// weight the share is not reduced (the known weights give only an upper bound for the others' share).
     /// </summary>
-    internal double DamageSourceShare()
+    /// <remarks>
+    /// <see cref="DamageSplit.Fractions"/> gives each firing slot (0-4) its part of that share, so the per-skill combat
+    /// events (SimWorld.CombatEvents.cs) deal the same total as the old 1 s tick. A firing slot gets the share in
+    /// proportion to its known weight (damage per cooldown). A firing slot whose weight is unknown gets no part of its
+    /// own: the known sources carry the class damage, as the old model did. Only when every firing slot is unknown is
+    /// the share dealt as one class-level block (<see cref="ClassBlockSource"/>), never averaged over the skills. Both cases are reported per skill with <c>Trace.Synthesize</c> (user
+    /// decision 2026-12-10).
+    /// </remarks>
+    internal DamageSplit DamageSourceSplit()
     {
         var slot0Auto = Skills.Length == 0 || Skills[0].Auto;
         var slot0Name = Skills.Length > 0 ? Skills[0].Name : "Auto Attack";
@@ -207,8 +216,44 @@ public sealed partial class SimWorld
         }
         if (share <= 0)
             WarnOnce("nodamage", $"The player deals no damage: {note}. In Skua the target would not take damage either.");
-        return share;
+
+        var fractions = new double[DamageSourceSlots + 1];
+        if (share > 0 && firing.Count > 0)
+        {
+            var knownFiring = firing.Sum(i => known[i]);
+            var className = CurrentClass?.Name ?? "?";
+            if (knownFiring > 0)
+            {
+                foreach (var i in firing)
+                    fractions[i] = share * known[i] / knownFiring;
+                foreach (var i in unknownFiring)
+                    Trace.Synthesize($"skillshare:{className.ToLowerInvariant()}:{i}",
+                        $"Class '{className}': skill {i} '{Skills[i].Name}' has no damage value in the captured skill data (damage 0), " +
+                        "so it deals no damage of its own; the skills with a known damage carry the class damage (today's model, kept until " +
+                        "auras and DoTs are simulated).");
+            }
+            else
+            {
+                // No firing skill has a known damage: the class DPS is dealt as one class-level block, never averaged
+                // over the skills (user decision 2026-12-10).
+                fractions[ClassBlockSource] = share;
+                Trace.Synthesize($"skillshare-class:{className.ToLowerInvariant()}",
+                    $"Class '{className}': no firing skill has a damage value in the captured skill data " +
+                    $"({string.Join(", ", firing.Select(i => i < Skills.Length ? $"skill {i} '{Skills[i].Name}'" : $"slot {i}"))}), " +
+                    "so the class damage is dealt as one class-level block, not attributed to any skill.");
+            }
+        }
+        return new DamageSplit(share, fractions);
     }
+
+    /// <summary>Number of damage sources: slot 0 (the auto attack) and skills 1-4.</summary>
+    internal const int DamageSourceSlots = 5;
+
+    /// <summary>Index in <see cref="DamageSplit.Fractions"/> of the class-level block, used only when no firing skill has a known damage.</summary>
+    internal const int ClassBlockSource = DamageSourceSlots;
+
+    /// <summary>Total share of the class DPS and each slot's part of it (the parts add up to the share).</summary>
+    internal readonly record struct DamageSplit(double Share, double[] Fractions);
 
     private const string NoSkillsReason = "skill executor not running (Skills.Start/StartAdvanced not called, or Stop/Pause)";
 
