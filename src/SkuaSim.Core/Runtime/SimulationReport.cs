@@ -160,6 +160,8 @@ public sealed class SimulationReport
         sb.AppendLine($"| Player Level / Gold | Lv. {FinalState.Level} / {FinalState.Gold:N0} Gold |");
         sb.AppendLine($"| Class / HP / Effective DPS | {FinalState.EquippedClass ?? "-"} (Rank {FinalState.ClassRank}) / {FinalState.Health:N0} / {FinalState.MaxHealth:N0} HP / {FinalState.EffectiveDps:N0} DPS |");
         sb.AppendLine($"| Combat (Crits / Dodges / Healed) | {FinalState.PlayerCrits:N0} crits / {FinalState.PlayerDodges:N0} dodges / {FinalState.TotalHealingDone:N0} HP healed |");
+        sb.AppendLine($"| Skill uses (slot 0-5) | {string.Join(" / ", FinalState.SkillUses.Select(u => u.ToString("N0")))}" +
+                      (FinalState.SkillsRefusedForMana > 0 ? $"; {FinalState.SkillsRefusedForMana:N0} refused for mana" : "") + " |");
         sb.AppendLine($"| Monsters Killed | {Kills:N0} |");
         sb.AppendLine($"| Player Deaths | {Deaths:N0} |");
         if (PvpMatchesWon > 0)

@@ -5,9 +5,9 @@ namespace SkuaSim.Core.World;
 /// class's full DPS when both of its damage sources fire: the slot-0 attack (the "auto attack") and the other skills. AQW starts the auto attack when you attack a
 /// monster ("Double click a monster to start Auto Attacking it", from the real skill text) and fires slot 0 on its own
 /// only when the skill's <c>auto</c> flag is set. Some classes (e.g. Chrono ShadowHunter) have a non-automatic slot 0
-/// that only fires when the rotation or the script uses skill 0. When a source does not fire, the tick deals only the
-/// other source's share, estimated from the skills' damage per cooldown (one use per 1 s combat round at most; real
-/// cooldowns and mana are Phase 1 stage B2). Skills
+/// that only fires when the rotation or the script uses skill 0. When a source does not fire, only the other sources'
+/// share is dealt, estimated from the skills' damage per second at their real cadence (cooldown × haste, the global
+/// cooldown; SimWorld.Cooldowns.cs, Phase 1 stage B2). Skills
 /// without a damage value and rotation rules are unknowns: they never lower the damage and are warned about
 /// (see <see cref="DamageSourceShare"/>).
 /// </summary>
@@ -41,6 +41,11 @@ public sealed partial class SimWorld
                 return;
             SkillExecutorRunning = running;
             Trace.Info(running ? "Skill executor started." : "Skill executor stopped.");
+            if (running)
+            {
+                _executorStartedMs = Now;
+                EnsureExecutorChain();
+            }
         }
     }
 
@@ -50,6 +55,7 @@ public sealed partial class SimWorld
         lock (Sync)
         {
             SetSkillExecutorRunning(false);
+            ResetRotation(); // AdvancedSkillProvider.Stop resets the rotation
             if (Target != null || AutoAttacking)
                 Trace.Info("Skills.Stop(): auto attack and target cancelled.");
             ClearTarget();
@@ -72,6 +78,7 @@ public sealed partial class SimWorld
                 rotation = SkillRotation.Generic(reason);
             }
             Rotation = rotation;
+            ResetRotation(); // a new provider starts at the first entry
             Trace.Info($"Skill rotation loaded: {rotation.Describe()}.");
         }
     }
@@ -116,7 +123,9 @@ public sealed partial class SimWorld
             return 0;
         if (s.Damage == 0)
             return null;
-        return s.Damage * 1000.0 / Math.Max(1000, s.Cooldown);
+        // Damage per second when the source fires at its real cadence (cooldown × haste, at least the global cooldown
+        // for a non-auto skill; B2), no longer once per 1 s round.
+        return s.Damage * 1000.0 / SourceIntervalMs(index);
     }
 
     /// <summary>

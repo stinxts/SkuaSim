@@ -1318,6 +1318,8 @@ public sealed partial class SimWorld
                 _combatTickerActive = true;
                 StartCombatEvents();
             }
+            else if (startAutoAttack)
+                EnsureAutoAttackChain(firstHitNow: true); // restarts a cancelled auto attack in a running combat
             return true;
         }
     }
@@ -1398,6 +1400,7 @@ public sealed partial class SimWorld
         Health = 0;
         Target = null;
         Deaths++;
+        ResetRotation(); // AdvancedSkillProvider.OnPlayerDeath
         DeadUntilMs = Now + Math.Max(1, Rules.PlayerRespawnSeconds) * 1000L;
         Trace.World($"Player died (killed by {killer.Name} in {Cell}). Respawning in {Rules.PlayerRespawnSeconds}s.");
         _ctx.RaiseEvent("PlayerDeath");
@@ -1408,6 +1411,7 @@ public sealed partial class SimWorld
             {
                 DeadUntilMs = -1;
                 Health = MaxHealth;
+                RefillMana();
                 Trace.World($"Player respawned at {SpawnCell}/{SpawnPad}.");
                 if (!Eq(Cell, SpawnCell))
                     JumpInternal(SpawnCell, SpawnPad, raiseEvents: true);
@@ -2540,8 +2544,8 @@ public sealed partial class SimWorld
                 Coins = Coins,
                 Health = Health,
                 MaxHealth = MaxHealth,
-                Mana = 100,
-                MaxMana = 100,
+                Mana = Mana,
+                MaxMana = MaxMana,
                 Alive = Alive,
                 InCombat = InCombat,
                 LoggedIn = LoggedIn,
@@ -2552,6 +2556,8 @@ public sealed partial class SimWorld
                 DropsPicked = DropsPicked,
                 EffectiveDps = CombatProfile?.EffectiveDps ?? 0,
                 PlayerCrits = PlayerCrits,
+                SkillUses = SkillUses.ToArray(),
+                SkillsRefusedForMana = SkillsRefusedForMana,
                 PlayerDodges = PlayerDodges,
                 TotalDamageDealt = TotalDamageDealt,
                 TotalHealingDone = TotalHealingDone,
@@ -2621,6 +2627,9 @@ public sealed class WorldSnapshot
     public int DropsPicked { get; init; }
     public double EffectiveDps { get; init; }
     public long PlayerCrits { get; init; }
+    /// <summary>Uses that fired per skill slot 0-5 (B2: real cooldowns, global cooldown, mana).</summary>
+    public long[] SkillUses { get; init; } = new long[6];
+    public long SkillsRefusedForMana { get; init; }
     public long PlayerDodges { get; init; }
     public long TotalDamageDealt { get; init; }
     public long TotalHealingDone { get; init; }

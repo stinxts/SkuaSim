@@ -48,8 +48,8 @@ public sealed class PlayerApi : ApiBase
     public bool IsMember => World.IsMember;
     public int Health => World.Health;
     public int MaxHealth => World.MaxHealth;
-    public int Mana => 100;
-    public int MaxMana => 100;
+    public int Mana => World.Mana;
+    public int MaxMana => World.MaxMana;
     public int Level => World.Level;
     public int Gold => (int)Math.Min(int.MaxValue, World.Gold);
     public int Coins => World.Coins;
