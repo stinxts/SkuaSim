@@ -1,0 +1,37 @@
+{
+  "name": "Class sample (Testing Dummy, 3 classes)",
+  "description": "Runs tools/skua/SkuaSim_ClassSample.cs: a level 100 member with Mage (worn, rank 10), Rogue (inventory) and Warrior (bank). The classhall map and its Testing Dummy come from the Collector's gamedata v4 backup (gamedata.v4-backup-20261129-185012.json, Maps/classhall: file Classhall/town-classhallhub-5Apr24.swf, MonsterID 4494, level 75, MaxHP 100,000,000, cell r4, pads Left/Right). Progress goes to %TEMP%, never the real file.",
+  "player": {
+    "username": "Sampler",
+    "level": 100,
+    "gold": 0,
+    "isMember": true,
+    "class": "Mage",
+    "classRank": 10,
+    "inventorySlots": 40,
+    "bankSlots": 30
+  },
+  "location": { "map": "battleon", "cell": "Enter", "pad": "Spawn", "loggedIn": true },
+  "inventory": [
+    { "name": "Mage", "category": "Class", "quantity": 302500, "equipped": true },
+    { "name": "Rogue", "category": "Class", "quantity": 900 }
+  ],
+  "bank": [
+    { "name": "Warrior", "category": "Class", "quantity": 1 }
+  ],
+  "maps": {
+    "classhall": {
+      "cells": [ "Enter", "Wait", "r2", "r3", "r4", "r4c", "r4d", "r4e", "r4f", "r4g", "r4h", "Cut1", "Blank" ],
+      "monsters": [
+        { "name": "Testing Dummy", "cell": "r4", "id": 4494, "count": 1, "maxHP": 100000000, "level": 75 }
+      ]
+    }
+  },
+  "options": {
+    "MinutesPerClass": 5,
+    "WallCapMinutes": 10,
+    "ProgressPath": "%TEMP%\\skuasim_class_sample_progress.json",
+    "ResetProgress": true
+  },
+  "limits": { "maxVirtualMinutes": 60, "maxRealSeconds": 0, "stallRealSeconds": 30 }
+}
