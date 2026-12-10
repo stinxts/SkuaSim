@@ -307,6 +307,70 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
     - Slot-0 `Auto` from a pre-1.6.1 collector or contrib file can win the merge.
     - The player never misses.
     - Monsters only attack on the player's 1 s tick.
+  - **Phase 1 split, agreed 2026-12-10 (team consultation + user decisions):**
+    - **Why the wiki has no skill damage (user):** a hit's damage comes from the equipped weapon's damage range, scaled
+      by the skill. Weapon ranges are fixed (27-27), stable (small spread, 27-33) or wide (0-60). Researching how AQW
+      builds and rolls the range (item fields, formula, interaction with skill coefficients `dsrc`, stats, crits) is the
+      first step; then the simulator models the weapon range. Wiki census (Skeletron): 816 actives in 153 skill sets,
+      only 89 state "X% damage", 105 only tier words, 90 no number; auras 438, conditions 313, stacks 250, DoT 139.
+    - **Three parallel tracks after a shared stage 0** (freeze the effect model C# records + `class_specs` JSON; the
+      catalog and specs join the data snapshot so a wiki re-download never changes a frozen scenario):
+      - *Wiki data (Skeletron):* A1 sentence census (every Description/Note sentence: mapped / hand / unparsed, none
+        dropped); A2 parsers round 1 (apply aura, passive stat lists, stacks, DoT/HoT, mana, stun); A3 round 2
+        (conditions, stack consumption, stances/resources, procs, summons, lifesteal); A4 hand-checked specs, captured
+        classes first, each value with source, URL, quoted sentence, date and page hash (stale when the page changes),
+        in a versioned folder with the CC BY-SA 3.0 attribution (user: accepted). "Legendary ArchFiend" is a cited alias
+        of ArchFiend ("Previously called"); "Cryomancer Mini Pet Coming Soon" is junk in AdvancedSkills.json: ignored (user).
+      - *Simulator (MoonLord):* B1 event engine (per-skill events instead of the 1 s tick, no class behaviour change);
+        B2 real mana and cooldowns; B3 `AuraState`, stacks, DoT/HoT ticks, AdvancedSkills rules evaluated; B4 weapon
+        damage range; B5 vertical slice of 4-5 captured classes compared with captured fights.
+      - *Collector and tests (Calamitas):* C1 collector 1.7.0, schema v6: per-`actRef` buckets (uses, hits, crits,
+        misses, damage sum/max, time between uses), DoT/HoT ticks in their own bucket, `dsrc`/`tgt`/`fx` kept, more
+        samples of `aura-`/`auSnap`/`clearAuras` (user: deploy to testers before Phase 1 ends, deploy still asked
+        first); C2 aura timeline and DoT attribution only after real samples (unattributable ticks → `ambiguous`);
+        C3 fight time and damage per 10 s; C4 golden spec + ratchet tests (no Roslyn, under 2 s).
+    - **User decisions:** one more scenario rebaseline when B1 changes the roll order (yes); a skill with unknown damage
+      keeps its share of today's model, reported per skill with `Trace.Synthesize`, never averaged (yes); Description
+      vs Notes conflicts (37) without a Design Notes post: Notes win, each conflict listed (yes); party auras and stat
+      caps (haste first source, 80 % resistance) wait for captured values; tier words are never turned into numbers —
+      damage comes from the weapon range model and captured numbers.
+    - **Weapon damage range — research 2026-12-10 (Skeletron):**
+      - *Official* ([aq.com stats guide](https://www.aq.com/lore/guides/stats)): "Weapon Damage Range: Displays the
+        variance of the damage range that your weapon grants to non-static skills, including auto attack. Note, this
+        does not change your average damage output." So the range only spreads hits around today's average.
+      - *Wiki* ([Weapon Damage Thread, 2014](http://aqwwiki.wikidot.com/forum/t-819161/weapon-damage-thread)): ranges
+        at level 1 / 15 DPS on a 100 % weapon-damage class: default 27-33, fixed 30-30, other 21-39…29-31, medium
+        11-49…20-40, high -15-75…10-50 (a negative low end may heal the monster). The range is an item property (tag
+        `fixed-dmg`, e.g. Alden's Mace), not an enhancement one; NSoD and BLoD are default 27-33.
+      - *Captured keys* (`packet_schemas.json` item samples): `iRng` (10 on nearly every weapon, 0 on "Skeleton Hand"),
+        `iDPS`, `iLvl`, `iRty`, `sType`, `sES`, shop `EnhDPS`/`EnhRng`/`EnhLvl`/`EnhRty`. No packet carries min/max.
+      - *Inferred, to confirm before treating as fact:* `iRng` = ± spread in % (10 → 27-33 around 30, 0 → fixed). A hit
+        would be average × (1 + u × iRng/100), u in [-1, 1] from `CombatRng`, then crit, then boosts — reported with
+        `Trace.Synthesize` until the distribution is confirmed. Unknown: roll distribution, which skills are "static",
+        the AP/SP formula and the order of crit/boosts.
+      - *User (2026-12-10):* the wiki has range tables with weapon examples (find and cite them); there are no truly
+        "static" skills — practically everything rolls inside the weapon range: direct damage, heals, DoT and HoT. The
+        roll distribution and its order against crits are unknown to players: research more, else measure them with
+        collector 1.7.0 (per-hit damage samples per `actRef`).
+      - *ShadowStalker of Time (user):* the Stigma stack defers the damage dealt in the last 10 s. Solo it stays around
+        the same DPS because it cannot stack its own damage inside the window; in a group at max haste the rotation
+        fits in ~9 s, so every cast re-captures the effective damage of the last 10 s (the previous echo DoT included)
+        and the DoT keeps growing, to absurd numbers over time. Other classes ramp in other ways: read each class's
+        own mechanics carefully, never one generic model.
+    - **Mechanic families (research 2026-12-10, one wiki/official example each):** auto attack driving the class
+      (Dragon Knight: Spell Blade ignites Flammable foes into a 3-stack DoT and may stun after Dragon's Might;
+      Guardian +6 mana per auto attack); recorded damage released later (ShadowStalker of Time, Umbral Stigma); delayed
+      damage (DeathKnight); HP-cost skills (Evolved Pumpkin Lord 20 % HP; SSoT Silhouette 380 % AP to self, official);
+      damage from missing HP + lifesteal (Berserker Breaker); ammo/reload and stances (Chrono ShadowHunter);
+      summons in order (Arcana Invoker); cooldown reset (BladeMaster Uke Negashi); mana from hits scaled by own HP
+      (Legion Revenant, Lord of Order, Dragon Knight); auto attack cooldown 1.5 s (Legion Revenant, Dark Casters,
+      [official 2020](https://www.aq.com/gamedesignnotes/combatchangeslivestreamdns-7888)). No reflection found.
+    - **Vertical slice (proposal):** Chrono ShadowHunter (slot 0 not automatic, ammo, stance), Dragon Knight (auto
+      attack drives DoT stacks and stuns), ShadowStalker of Time (recorded damage echo; [official design
+      notes](https://www.aq.com/gamedesignnotes/heromartcalclass17-6180) + wiki; the echo % is unknown), plus one plain
+      and one mana-heavy captured class.
+    - **Determinism:** same-time events ordered by time, then a stable key, then creation order; effect procs on their
+      own RNG domain; aura collections in ordinal order; stacks in integers.
 - ✅ **Class sample script (2026-12-09, user request, designed in a team debate):** `tools/skua/SkuaSim_ClassSample.cs`
   (installed in `%APPDATA%\VibeSkua\Scripts\SkuaSim\`, which that repo's `.gitignore` now ignores) fights the Testing
   Dummy (`/classhall` r4: `/classhalla`, "Class Hall A", has no monsters) with every owned class for 5 min of active time.
