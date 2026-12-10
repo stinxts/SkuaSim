@@ -62,6 +62,7 @@ internal static class CoreTests
             TestFarmTargetsWithCarriedOverQuests(runner, tempDir);
             TestAutoAttackAndSkillRotations(installation, tempDir);
             TestClassSampleScript(runner, tempDir);
+            AqwWikiClassCatalogTests.Run(tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
