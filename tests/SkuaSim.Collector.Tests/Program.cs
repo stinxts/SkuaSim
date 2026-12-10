@@ -1954,6 +1954,98 @@ try
         Console.WriteLine("   OK: per-actRef uses/hits/crits/heals/intervals, DoT/HoT buckets, capped samples, sAct keys kept, v5->v6 adds only, aura samples private, inventory sample trimmed");
     }
 
+    Console.WriteLine("18. Testing collector 1.7.1 owned items (world.myAvatar.items: catalog stats, weapon context, sample, class-only shared files)...");
+    {
+        static string Self(string dataObj) =>
+            "{\"params\":{\"type\":\"json\",\"dataObj\":" + dataObj.Replace("p:<SELF>", "p:4242").Replace("\"<SELF>\"", "\"selfname\"") + "}}";
+        // Item-level part: real item objects from proto_dropItem samples (packet_schemas.json): Fire Imp Tail 1029 (cape),
+        // ShadowBlade Samurai 44504 (armor, AC), Elemental Attempt Guard 73857 (a house floor item, bHouse true), Kalestri
+        // Polearm 6953, Blue Sneevil Chainsaw 1066. No real world.myAvatar.items sample exists yet: the per-character keys
+        // added by Owned() are the JSON names Skua's own InventoryItem reads from that object (CharItemID, iQty, bEquip,
+        // EnhLvl, EnhPatternID, bBank); their values are test values.
+        const string cape = """{"iLvl":1,"iDPS":0,"iStk":1,"iQSValue":0,"ItemID":1029,"dID":1029,"sLink":"imptail1","bCoins":false,"sReqQuests":"","iRty":12,"bHouse":false,"sIcon":"iicape","sName":"Fire Imp Tail","iQty":1,"bUpg":true,"iCost":5000,"bTemp":false,"metaValues":{},"iQSIndex":-1,"bPTR":false,"sDesc":"You grow a Fire Imps tail!","sType":"Cape","dQty":1,"bStaff":false,"sES":"ba","iRng":10,"sFile":"items/capes/imptail1-29Jan18.swf","sElmt":"None"}""";
+        const string armor = """{"iDPS":0,"iStk":1,"sIcon":"iwarmor","dID":44504,"sLink":"DemonBladeSamurai","bHouse":false,"bCoins":true,"iQty":1,"sFile":"DemonBladeSamurair1.swf","iRty":13,"sName":"ShadowBlade Samurai","bTemp":false,"sReqQuests":"","iCost":0,"ItemID":44504,"sDesc":"These samurai lost their souls thousands of years ago to a vengeful Maou who enslaved them for his mazoku army.","bPTR":false,"metaValues":{},"bUpg":false,"iQSValue":0,"sType":"Armor","sES":"co","dQty":1,"bStaff":false,"iRng":10,"iLvl":1,"iQSIndex":-1,"sElmt":"None"}""";
+        const string houseItem = """{"bStaff":false,"sFile":"items/house/ElementalAttemptGuard.swf","iRng":10,"iLvl":1,"ItemID":73857,"sElmt":"None","sLink":"ElementalAttemptGuard","iDPS":0,"bCoins":true,"dQty":1,"iStk":15,"iQSIndex":-1,"sName":"Elemental Attempt Guard","sIcon":"ihfloor","bUpg":false,"dID":73857,"bHouse":true,"iRty":13,"iQty":1,"bTemp":false,"sDesc":"Are you really sure you want this near your home?","iCost":0,"sReqQuests":"","iQSValue":0,"bPTR":false,"metaValues":{},"sType":"Floor Item","sES":"hi"}""";
+        const string polearm = """{"sDesc":"A gilded three-pronged trident. While it was most likely used in cult rituals, it is sturdy enough to snap a sword in two if caught in the prongs.","sFile":"items/polearms/Kalipolearm01.swf","iStk":1,"ItemID":6953,"bPTR":false,"metaValues":{},"iCost":300,"iQty":1,"sType":"Polearm","sLink":"Kalipolearm01","sES":"Weapon","sName":"Kalestri Polearm","bStaff":false,"iLvl":1,"bUpg":false,"sReqQuests":"","dQty":1,"iDPS":0,"iRng":10,"sIcon":"iwpolearm","sElmt":"None","bHouse":false,"iRty":12,"iQSValue":0,"dID":6953,"bCoins":false,"iQSIndex":-1,"bTemp":false}""";
+        const string chainsaw = """{"iRty":12,"sFile":"items/swords/Chainsaw4a.swf","bTemp":false,"sDesc":"Blue is definitely your color. Seems like it doesn't work all the time though...","ItemID":1066,"iStk":1,"sReqQuests":"","bPTR":false,"iQty":1,"metaValues":{},"sLink":"","iCost":5000,"sType":"Sword","sName":"Blue Sneevil Chainsaw","bUpg":false,"iQSIndex":-1,"iQSValue":0,"bStaff":false,"sES":"Weapon","dQty":1,"iDPS":100,"iLvl":1,"iRng":10,"bCoins":false,"sElmt":"None","bHouse":false,"sIcon":"iwsword","dID":1066}""";
+        static string Owned(string item, int charItemId, bool equipped) =>
+            "{\"CharItemID\":" + charItemId + ",\"bEquip\":" + (equipped ? "true" : "false") + ",\"EnhLvl\":75,\"EnhPatternID\":9,\"bBank\":false," +
+            item[1..].Replace("\"iQty\":1", "\"iQty\":37");
+        var ownedJson = "[" + string.Join(",",
+            Owned(cape, 481516231, true), Owned(armor, 481516232, true), Owned(houseItem, 481516233, false),
+            Owned(polearm, 481516234, false), Owned(chainsaw, 481516235, true)) + "]";
+
+        // Parsing is defensive: anything that is not an array of item objects is "not read yet", never an empty inventory.
+        foreach (var bad in new[] { null, "", "null", "{}", "[]", "[1,2]", "[{\"x\":1}]", "[{\"ItemID\":" })
+            Assert(PacketCollectorEngine.ParseOwnedItems(bad) == null, $"'{bad}' must not parse as owned items");
+        var owned = PacketCollectorEngine.ParseOwnedItems(ownedJson);
+        Assert(owned?.Count == 5, "The owned items array must parse");
+
+        var oEng = new PacketCollectorEngine();
+        oEng.SchemaSampler.Enabled = true;
+        oEng.SetPlayerCombatContext(selfEntityId: 4242, className: "Sample Caster", level: 50, selfUsername: "selfname", weaponItemId: 1066, weaponType: "Sword");
+        Assert(oEng.RecordOwnedItems(owned!, 1066) == 4, "Four owned items upserted (the house item is skipped)");
+        // eridanipast: auto attack crit 1195 on m:4 (real ct sample, also used by test 17).
+        const string aaCrit = """
+        {"sarsa":[{"cInf":"p:<SELF>","actID":19,"iRes":1,"a":[{"hp":1195,"type":"crit","tInf":"m:4","actRef":"aa"}]}],"p":{"<SELF>":{"intState":1}},"m":{"4":{"intHP":0,"targets":["<SELF>"],"intState":0,"intMP":0}},"anims":[{"cInf":"p:<SELF>","strl":"sp_kaaa","tInf":"m:4","strFrame":"r3","fx":"w","animStr":"Cast1"}],"cmd":"ct"}
+        """;
+        oEng.ProcessExtensionPacketJson(Self(aaCrit));
+        var oDelta = oEng.TakeDeltaSnapshot();
+        Assert(oDelta.Items[1066] is { Name: "Blue Sneevil Chainsaw", Category: "Sword", ItemRange: 10, ItemDps: 100, ItemLevel: 1, ItemRarity: 12, EnhancementPatternID: 0 } &&
+               oDelta.Items[44504] is { Coins: true, ItemDps: 0, ItemRarity: 13 } && oDelta.Items[1029].Upgrade && !oDelta.Items.ContainsKey(73857),
+            "Owned items give the catalog their item-level stats; the per-character EnhPatternID is never read; house items never");
+        var oBucket = oDelta.Classes["Sample Caster"].SkillCombatByProfile.Single(p => p.Key.EndsWith("|I1066", StringComparison.Ordinal)).Value;
+        Assert(oBucket.Weapon is { ItemID: 1066, Type: "Sword", Range: 10, Dps: 100, Level: 1, Rarity: 12 },
+            $"A new bucket of an owned weapon (never in an item packet) gets iRng/iDPS/iLvl/iRty; got Range={oBucket.Weapon?.Range}");
+
+        // The stored catalog keeps what owned items must not change (enhancement pattern, quest links).
+        var target = new SkuaSim.Collector.Models.GameDatabase();
+        target.Items[1066] = new SkuaSim.Collector.Models.CapturedItem { ID = 1066, Name = "Blue Sneevil Chainsaw", EnhancementPatternID = 1, RequiredByQuestIds = { 555 } };
+        GameDatabaseStore.MergeInto(target, oDelta);
+        Assert(target.Items[1066] is { EnhancementPatternID: 1, ItemRange: 10, ItemDps: 100 } && target.Items[1066].RequiredByQuestIds.Contains(555),
+            "Merging owned-item stats keeps the catalog's EnhancementPatternID and quest links");
+
+        // Missing or malformed stats stay unknown (null), never 0.
+        var partial = PacketCollectorEngine.ParseOwnedItems("[" + Owned(polearm, 1, false).Replace("\"iRty\":12,", "").Replace("\"iDPS\":0", "\"iDPS\":\"n/a\"") + "]")!;
+        var pEng = new PacketCollectorEngine();
+        pEng.RecordOwnedItems(partial, 0);
+        Assert(pEng.TakeDeltaSnapshot().Items[6953] is { ItemRarity: null, ItemDps: null, ItemRange: 10 }, "A missing iRty or a non-number iDPS stays null");
+
+        // The sample: first 3 non-house items + the equipped weapon, per-character amounts and IDs redacted.
+        var ownedSchemaPath = Path.Combine(tempDir, "owned_packet_schemas.json");
+        oEng.SchemaSampler.FlushToFiles(ownedSchemaPath);
+        var ownedText = File.ReadAllText(ownedSchemaPath);
+        var ownedSamples = JObject.Parse(ownedText)["Categories"]?[SkuaSim.Collector.Diagnostics.PacketSchemaSampler.OwnedItemsCategory] as JArray;
+        var ownedPayload = ownedSamples?[0]?["Payload"];
+        var sampledIds = (ownedPayload?["items"] as JArray)?.Select(i => (int?)i["ItemID"]).ToList() ?? new();
+        Assert(ownedSamples?.Count == 1 && sampledIds.SequenceEqual(new int?[] { 1029, 44504, 6953, 1066 }) &&
+               (int?)ownedPayload?["items#count"] == 4 && (int?)ownedPayload?["equippedWeaponIndex"] == 3,
+            $"One sample with the first 3 owned items + the equipped weapon; got [{string.Join(",", sampledIds)}]");
+        Assert(!ownedText.Contains("48151623") && !ownedText.Contains("\"iQty\": 37") && !ownedText.Contains("Elemental Attempt Guard") &&
+               !ownedText.Contains("selfname") && (string?)ownedPayload?["items"]?[0]?["iQty"] == "<REDACTED>" &&
+               (string?)ownedPayload?["items"]?[0]?["CharItemID"] == "<REDACTED>" && (int?)ownedPayload?["items"]?[3]?["iRng"] == 10,
+            "The owned-items sample never keeps CharItemID, owned quantities, house items or the username");
+
+        // 1.7.0's loadInventoryBig sample now redacts the owned quantity too.
+        var invTrim = SkuaSim.Collector.Diagnostics.PacketSchemaSampler.TrimInventoryPayload(JObject.Parse("{\"cmd\":\"loadInventoryBig\",\"items\":" + ownedJson + "}"));
+        Assert((string?)invTrim["items"]?[0]?["iQty"] == "<REDACTED>" && (int?)invTrim["items"]?[0]?["ItemID"] == 1029,
+            "The trimmed inventory packet sample redacts iQty");
+
+        // Shared files with class data only (no maps/monsters) are collected data (user decision 2026-12-10).
+        var classOnlyPath = Path.Combine(tempDir, "class_only.json");
+        var classOnly = new SkuaSim.Collector.Models.GameDatabase { ContributorId = "dddddddddddddddddddddddddddddddd" };
+        classOnly.Classes["Sample Caster"] = oDelta.Classes["Sample Caster"];
+        GameDatabaseStore.WriteFile(classOnlyPath, classOnly);
+        var classOnlyRead = GameDatabaseStore.ReadSharedFile(classOnlyPath);
+        Assert(classOnlyRead.Classes.ContainsKey("Sample Caster") && classOnlyRead.Maps.Count == 0, "A class-only shared file must be accepted");
+        var emptyPath = Path.Combine(tempDir, "empty_shared.json");
+        GameDatabaseStore.WriteFile(emptyPath, new SkuaSim.Collector.Models.GameDatabase { ContributorId = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" });
+        var emptyRejected = false;
+        try { GameDatabaseStore.ReadSharedFile(emptyPath); } catch (InvalidDataException) { emptyRejected = true; }
+        Assert(emptyRejected, "A file without any collected data is still rejected");
+        Console.WriteLine("   OK: owned-item stats in the catalog and weapon context, per-character keys/house items never read, defensive parse, private sample, class-only shared files");
+    }
+
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }
 finally

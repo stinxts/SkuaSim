@@ -67,6 +67,7 @@ internal static class CoreTests
             TestEventDrivenCombat(runner, tempDir);
             AqwWikiClassCatalogTests.Run(tempDir);
             ClassMechanicsSpecTests.Run();
+            TestClassOnlyContributions(tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -1597,6 +1598,36 @@ internal static class CoreTests
     /// Phase 1 stage B1: combat runs as per-source events. Same-millisecond events run in (time, stable key, creation
     /// order), and splitting the round into per-source hits keeps the average damage per second.
     /// </summary>
+    private static void TestClassOnlyContributions(string tempDir)
+    {
+        Console.WriteLine("35. Testing shared tester files with class data only (no maps/monsters: imported and merged)...");
+        var dataDir = Path.Combine(tempDir, "class_only_contrib");
+        Directory.CreateDirectory(dataDir);
+        var gameDataPath = Path.Combine(dataDir, "gamedata.json");
+        var own = new SkuaSim.Collector.Models.GameDatabase();
+        own.Maps["sharedmap"] = new SkuaSim.Collector.Models.CapturedMap { Name = "sharedmap", Visits = 1 };
+        SkuaSim.Collector.Storage.GameDatabaseStore.WriteFile(gameDataPath, own);
+
+        // A tester who only benched classes (e.g. in the class hall): Classes only.
+        var bench = new SkuaSim.Collector.Models.GameDatabase { ContributorId = "ffffffffffffffffffffffffffffffff", ExportedUtc = new DateTime(2026, 12, 10) };
+        var cls = new SkuaSim.Collector.Models.CapturedClassProfile { Name = "Bench Class" };
+        cls.Combat.Hits = 40;
+        cls.Combat.Crits = 10;
+        bench.Classes["Bench Class"] = cls;
+        var benchPath = Path.Combine(tempDir, "bench_only.json");
+        SkuaSim.Collector.Storage.GameDatabaseStore.WriteFile(benchPath, bench);
+
+        var import = GameDataContributions.Import(benchPath, gameDataPath, ownContributorId: null);
+        Assert(import.StoredAs != null, $"A class-only export must be imported; got '{import.Message}'");
+        var catalog = GameDataCatalog.Load(gameDataPath, null);
+        Assert(catalog.Contributions.Count == 1 && catalog.Contributions[0].Status == "merged",
+            $"The class-only contribution must merge; got {string.Join(", ", catalog.Contributions.Select(c => c.FileName + ":" + c.Status))}");
+        Assert(catalog.Captured.Classes.TryGetValue("Bench Class", out var merged) && merged.Combat.Hits == 40 && merged.Combat.Crits == 10 &&
+               catalog.Captured.Maps.ContainsKey("sharedmap"),
+            "The class-only contribution adds its class data next to the own maps");
+        Console.WriteLine("   OK: class-only shared file imported and merged");
+    }
+
     private static void TestEventDrivenCombat(SimulationRunner runner, string tempDir)
     {
         Console.WriteLine("34. Testing event-driven combat (same-time event order, per-source hits keep the DPS)...");

@@ -362,6 +362,19 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       120 s gap) confirmed. **Inventory may be read** (what is in it is game data, not tracking): the stats of owned
       weapons come from the inventory, not only from item packets (C1b). Contrib files with class data only must be
       accepted. **Data merger (to plan):** add other testers' `gamedata.json` files as they arrive, see the item below.
+    - **C1b collector 1.7.1 (2026-12-10, Calamitas, Collector test 18, Core test 35, no schema change):** 1.7.0 data
+      showed every profile `Weapon` with ItemID/Type but null stats (owned weapons never appear in item packets) and no
+      `loadInventoryBig` during the session (sample never fired). 1.7.1 reads the owned items read-only from the client
+      object `world.myAvatar.items` (Flash GetGameObject, the object Skua's `Inventory.Items` is bound to; no packet is
+      sent) once per character context (plugin load while logged in, login, character change) and again only for an
+      equipped weapon not in the last read (≥ 10 s apart). Only item-level keys reach the catalog (whitelist
+      `OwnedItemCatalogKeys`: never `EnhPatternID`, `CharItemID`, `iQty`, `bEquip`, `EnhLvl`…), house items skipped,
+      missing/malformed stats stay null; the stats feed the weapon context of skill buckets. Sample
+      `client_myAvatarItems` in `packet_schemas.json` (first 3 items + the equipped weapon, `CharItemID`/`*Qty*`
+      redacted; the 1.7.0 `loadInventoryBig` sample now redacts `iQty` too). Shared files with class data only
+      (`Classes`/`Enhancements`/`Procs`/`Shops`) are accepted. Keys confirmed by Skua's own InventoryItem names: ItemID,
+      sName, sDesc, sType, iStk, bTemp, bCoins, bUpg, sES, sFile, sLink, sMeta, iLvl, EnhPatternID, CharItemID, iQty;
+      assumed until the first `client_myAvatarItems` sample: `iRng`, `iDPS`, `iRty` on that object.
     - **Data merger (proposal, to agree with the user):** today `import-data` keeps one export per contributor in
       `data\contrib\` and every load merges them in memory. To add: accept raw `gamedata.json` files (not only
       Export-for-Sharing zips; an ID-less file gets a contributor ID from its content hash) and class-only files; a

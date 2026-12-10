@@ -54,6 +54,16 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
     private volatile bool _runtimePaused;
     private int _playerRefreshPending;
 
+    // 1.7.1 owned-item reads (RAM only; touched only by the single player-refresh task): the character context they
+    // belong to (engine CharacterContextResets), the item IDs of the last read, when it ran and the retries while empty.
+    private int _ownedItemsEpoch = -1;
+    private HashSet<int> _ownedItemIds = new();
+    private DateTime _ownedItemsReadUtc = DateTime.MinValue;
+    private int _ownedItemsRetries;
+    private int _ownedItemsRetryEpoch = -1;
+    private const int MaxOwnedItemsRetries = 5;
+    private static readonly TimeSpan OwnedItemsMinInterval = TimeSpan.FromSeconds(10);
+
     public void Load(IServiceProvider provider, IPluginHelper helper)
     {
         _helper = helper;
@@ -107,6 +117,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
 
         // Capture initial map state if already logged in and loaded
         ScheduleMapSnapshot(delayMs: 1000);
+        // ...and the player state + owned items (a plugin loaded after login never sees loadInventoryBig).
+        SchedulePlayerStateRefresh(delayMs: 1500);
 
         Log("[SkuaSim Collector] Passive data collector started.");
     }
@@ -186,6 +198,11 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                     rawJson.Contains("\"sAct\"", StringComparison.Ordinal))
                 {
                     SchedulePlayerStateRefresh(delayMs: 350);
+                }
+                else if (rawJson.Contains("\"loadInventoryBig\"", StringComparison.Ordinal))
+                {
+                    // Login: read the owned items once the client has filled world.myAvatar.items.
+                    SchedulePlayerStateRefresh(delayMs: 2000);
                 }
             }
         }
@@ -909,11 +926,60 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                 weaponProcId,
                 weaponItemId,
                 weaponType));
+
+            ReadOwnedItemsIfDue(bot, weaponItemId);
         }
         catch
         {
             // Never propagate exceptions from background stat sampling
         }
+    }
+
+    /// <summary>
+    /// Reads the owned items (<see cref="PacketCollectorEngine.OwnedItemsObjectPath"/>, read-only, like Skua's own
+    /// Inventory.Items; no packet is sent) once per character context (login / character change) and again only when the
+    /// equipped weapon is an item the last read did not have (a new weapon), at most every 10 s. While the client list
+    /// is still empty (login in progress) it retries a few times.
+    /// </summary>
+    private void ReadOwnedItemsIfDue(IScriptInterface bot, int? weaponItemId)
+    {
+        if (weaponItemId == null)
+            return; // inventory not readable right now
+        var epoch = _engine.CharacterContextResets;
+        var newContext = epoch != _ownedItemsEpoch;
+        var newWeapon = weaponItemId.Value > 0 && !_ownedItemIds.Contains(weaponItemId.Value);
+        if (!newContext && !(newWeapon && DateTime.UtcNow - _ownedItemsReadUtc >= OwnedItemsMinInterval))
+            return;
+
+        string? raw = null;
+        try { raw = bot.Flash?.GetGameObject(PacketCollectorEngine.OwnedItemsObjectPath); }
+        catch { /* Flash not ready during transitions */ }
+        var items = PacketCollectorEngine.ParseOwnedItems(raw);
+        if (items == null)
+        {
+            if (_ownedItemsRetryEpoch != epoch)
+            {
+                _ownedItemsRetryEpoch = epoch;
+                _ownedItemsRetries = 0;
+            }
+            if (newContext && _ownedItemsRetries++ < MaxOwnedItemsRetries)
+            {
+                var token = _cts?.Token ?? CancellationToken.None;
+                _ = Task.Delay(3000, token).ContinueWith(_ => SchedulePlayerStateRefresh(delayMs: 0), token,
+                    TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+            }
+            return;
+        }
+
+        _ownedItemsEpoch = epoch;
+        _ownedItemsRetries = 0;
+        _ownedItemsReadUtc = DateTime.UtcNow;
+        _ownedItemIds = items.OfType<JObject>()
+            .Select(o => int.TryParse(o["ItemID"]?.ToString(), out var id) ? id : 0)
+            .Where(id => id > 0)
+            .ToHashSet();
+        var weaponId = weaponItemId.Value;
+        EnqueueWork(() => _engine.RecordOwnedItems(items, weaponId));
     }
 
     private bool IsCollectingActive()

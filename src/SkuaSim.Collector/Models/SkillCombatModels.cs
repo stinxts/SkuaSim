@@ -198,7 +198,7 @@ public sealed class CapturedTickStats
 /// <summary>
 /// v6: the equipped weapon of a profile bucket. <c>ItemID</c> comes from the player's own "equipItem" (strES "Weapon")
 /// or Skua's equipped item; the stats from item packets seen in the same session (dropItem, addItems, getQuests…),
-/// null when none carried this item. The inventory is never read. The item catalog (<see cref="CapturedItem"/>)
+/// or (1.7.1) the owned items read from world.myAvatar.items; null when none carried this item. The item catalog (<see cref="CapturedItem"/>)
 /// holds the same stats across sessions for a later join by ItemID.
 /// </summary>
 public sealed class CapturedWeaponContext
