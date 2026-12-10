@@ -69,6 +69,7 @@ internal static class CoreTests
             TestAutoAttackAfterSkillAurasAndRules(runner, tempDir);
             AqwWikiClassCatalogTests.Run(tempDir);
             ClassMechanicsSpecTests.Run();
+            ClassMechanicsParserTests.Run();
             TestClassOnlyContributions(tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");

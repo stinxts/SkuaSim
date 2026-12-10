@@ -21,6 +21,12 @@ public sealed class ClassSpecCensus
     public int SentenceEntries { get; set; }
     public SortedDictionary<string, int> EntriesByStatus { get; set; } = new(StringComparer.Ordinal);
     public SortedDictionary<string, int> EntriesByField { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>The parser round that read the sentences (null: census only, every entry unparsed).</summary>
+    public string? ParsedBy { get; set; }
+    /// <summary>Mapped entries per parser kind (aura, passive, stacks, overTime, mana, stun); an entry counts once per kind it produced.</summary>
+    public SortedDictionary<string, int> MappedByKind { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Partial entries per parser kind (some clauses read, the rest kept in an Unmodelled effect).</summary>
+    public SortedDictionary<string, int> PartialByKind { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Linked pages whose skill lists differ: split into one set per signature, listed for review.</summary>
     public List<SkillSetMismatch> Mismatches { get; set; } = new();
     /// <summary>Pages with an identical skill signature but no "same skills as" link between them (review hint only).</summary>
@@ -188,10 +194,11 @@ public static class ClassMechanicsCensus
     {
         var all = spec.Sentences.Concat(spec.Skills.SelectMany(s => s.Sentences)).ToList();
         var read = all.Count(s => s.Status != SpecStatus.Unparsed);
-        return all.Count > 0 && read == all.Count ? "complete" : read > 0 ? "partial" : SpecStatus.Unparsed;
+        var full = all.Count(s => s.Status is SpecStatus.Mapped or SpecStatus.Hand);
+        return all.Count > 0 && full == all.Count ? "complete" : read > 0 ? "partial" : SpecStatus.Unparsed;
     }
 
-    private static List<WikiSkill> OrderedSkills(WikiClassRecord r) =>
+    internal static List<WikiSkill> OrderedSkills(WikiClassRecord r) =>
         r.Skills.Concat(r.Passives).OrderBy(s => s.PageIndex).ToList();
 
     private static Magnitude? ToMagnitude(SourcedNumber? n, string unit, WikiClassRecord page) =>
@@ -358,7 +365,7 @@ public static class ClassMechanicsCensus
     {
         var c = file.Census;
         var sb = new StringBuilder();
-        sb.AppendLine("# AQW class specs: sentence census (stage A1)");
+        sb.AppendLine(file.Census.ParsedBy == null ? "# AQW class specs: sentence census (stage A1)" : $"# AQW class specs: sentence census and parsers ({file.Census.ParsedBy})");
         sb.AppendLine();
         sb.AppendLine($"Built from the class catalog of {file.CatalogUpdatedUtc:yyyy-MM-dd HH:mm} UTC. Text from the " +
                       $"[{WikiSourceInfo.WikiName}]({WikiSourceInfo.BaseUrl}), {WikiSourceInfo.Credit}, {WikiSourceInfo.License}.");
@@ -379,6 +386,34 @@ public static class ClassMechanicsCensus
         Row("Rejoin failures (must be 0)", c.RejoinFailures.Count);
         Row("Specs complete / partial / unparsed",
             $"{file.Specs.Count(s => s.Status == "complete")} / {file.Specs.Count(s => s.Status == "partial")} / {file.Specs.Count(s => s.Status == SpecStatus.Unparsed)}");
+        if (c.ParsedBy != null)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"## Parsed ({c.ParsedBy})");
+            sb.AppendLine();
+            sb.AppendLine("Entries per kind (an entry counts once under each kind it produced). Partial: some clauses read, the rest kept verbatim in an `unmodelled` effect.");
+            sb.AppendLine();
+            sb.AppendLine("| Kind | Mapped | Partial |");
+            sb.AppendLine("|---|---|---|");
+            foreach (var k in c.MappedByKind.Keys.Union(c.PartialByKind.Keys).OrderBy(k => k, StringComparer.Ordinal))
+                sb.AppendLine($"| {k} | {c.MappedByKind.GetValueOrDefault(k)} | {c.PartialByKind.GetValueOrDefault(k)} |");
+            sb.AppendLine();
+            sb.AppendLine("## Mana sentences per skill set");
+            sb.AppendLine();
+            sb.AppendLine("Every sentence that mentions mana, with its status: what the wiki says about mana gain, regeneration and costs per class.");
+            sb.AppendLine();
+            foreach (var spec in file.Specs)
+            {
+                var lines = spec.Sentences.Select(s => (Where: "class", S: s))
+                    .Concat(spec.Skills.SelectMany(k => k.Sentences.Select(s => (Where: k.Name, S: s))))
+                    .Where(x => x.S.Text.Contains("mana", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (lines.Count == 0)
+                    continue;
+                sb.AppendLine($"- **{spec.Name}** ({spec.Id})");
+                foreach (var (where, s) in lines)
+                    sb.AppendLine($"  - [{s.Status}] {where}: {s.Text}");
+            }
+        }
         sb.AppendLine();
         sb.AppendLine("## Signature mismatches");
         sb.AppendLine();
