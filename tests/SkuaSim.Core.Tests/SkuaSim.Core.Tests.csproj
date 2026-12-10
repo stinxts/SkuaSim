@@ -13,4 +13,9 @@
     <ProjectReference Include="..\..\src\SkuaSim.Collector\SkuaSim.Collector.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Real AQW Wiki pages (CC BY-SA 3.0) for the class catalog parser test. -->
+    <None Include="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

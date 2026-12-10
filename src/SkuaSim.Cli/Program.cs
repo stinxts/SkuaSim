@@ -33,6 +33,7 @@ internal static class CliEntry
             "calendar-show" => RunCalendarShow(rest, installation),
             "servers-update" => RunServersUpdate(rest, installation),
             "servers-show" => RunServersShow(rest, installation),
+            "classes-update" => RunClassesUpdate(rest, installation),
             "whatif" => RunWhatIf(rest, installation),
             "import-data" => RunImportData(rest, installation),
             "snapshot" => RunSnapshot(rest, installation),
@@ -183,6 +184,76 @@ internal static class CliEntry
 
     private static string ServersPathFor(string[] args, SkuaInstallation installation) =>
         GetOption(args, "--servers") ?? new SimulationRunner(installation).FindDefaultServersPath();
+
+    /// <summary>
+    /// Builds the AQW Wiki class catalog (data\aqw_classes.json). The only command that reads class pages from the wiki:
+    /// polite (one request at a time, 3 s apart, robots.txt, a small per-run budget, stop on 429/503), cached under
+    /// data\aqw_wiki_cache\ and resumable. Simulations never touch the network or this cache.
+    /// </summary>
+    private static int RunClassesUpdate(string[] args, SkuaInstallation installation)
+    {
+        var runner = new SimulationRunner(installation);
+        var dataDir = Path.GetDirectoryName(Path.GetFullPath(runner.FindDefaultCalendarPath()))!;
+        var catalogPath = GetOption(args, "--classes") ?? Path.Combine(dataDir, AqwClassCatalog.DefaultFileName);
+        var cacheDir = GetOption(args, "--cache") ?? Path.Combine(dataDir, AqwClassCatalog.DefaultCacheFolderName);
+        bool Flag(string f) => args.Any(a => string.Equals(a, f, StringComparison.OrdinalIgnoreCase));
+
+        var options = new ClassCatalogUpdateOptions
+        {
+            ClassNames = GetOptions(args, "--class"),
+            WikiLists = GetOptions(args, "--list"),
+            IncludeCaptured = !Flag("--no-captured"),
+            AllVariants = Flag("--all-variants"),
+            Refresh = Flag("--refresh"),
+            Offline = Flag("--offline")
+        };
+        if (GetOption(args, "--max-requests") is { } maxText)
+        {
+            if (!int.TryParse(maxText, out var max) || max < 0)
+            {
+                Console.Error.WriteLine($"--max-requests must be a whole number from 0 to {AqwClassCatalogUpdater.HardMaxRequests}.");
+                return 1;
+            }
+            options.MaxRequests = max;
+        }
+        options.MaxRequests = Math.Min(options.MaxRequests, AqwClassCatalogUpdater.HardMaxRequests);
+
+        // Class names the Collector saw (this PC's gamedata.json and the testers' shared files) and Skua's rotations.
+        var gameDataFiles = new List<string>();
+        if ((GetOption(args, "--gamedata") ?? runner.FindDefaultGameDataPath()) is { } gameData)
+        {
+            gameDataFiles.Add(gameData);
+            var contrib = GameDataContributions.FolderFor(gameData);
+            if (Directory.Exists(contrib))
+                gameDataFiles.AddRange(Directory.GetFiles(contrib, "*.json").OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal));
+        }
+        var captured = AqwClassCatalogUpdater.ReadCapturedClasses(gameDataFiles, w => Console.Error.WriteLine("Warning: " + w));
+        var rotations = AqwClassCatalogUpdater.ReadRotationClasses(SimulationRunner.DefaultAdvancedSkillsPaths(installation),
+            w => Console.Error.WriteLine("Warning: " + w));
+
+        var catalog = AqwClassCatalog.TryLoad(catalogPath) ?? new AqwClassCatalog();
+        Console.WriteLine(options.Offline
+            ? $"Rebuilding the class catalog from the cache in {cacheDir} (no network)."
+            : $"Reading class pages from {WikiSourceInfo.BaseUrl} (at most {options.MaxRequests} requests, cache: {cacheDir}).");
+        using var fetcher = new AqwWikiFetcher(cacheDir, options.Offline ? 0 : options.MaxRequests);
+        var updater = new AqwClassCatalogUpdater(fetcher);
+        var result = updater.UpdateAsync(catalog, options, captured, rotations, DateTime.UtcNow).GetAwaiter().GetResult();
+        catalog.Save(catalogPath);
+
+        foreach (var line in result.Log)
+            Console.WriteLine("  " + line);
+        Console.WriteLine($"Requests made: {result.RequestsMade}. Classes: {catalog.Classes.Count}. Pending: {result.Pending}" +
+            (result.Pending > 0 ? " (run again to continue)." : "."));
+        if (result.StopReason != null)
+            Console.WriteLine($"Stopped: {result.StopReason}");
+        if (GetOption(args, "--coverage") is { } coveragePath)
+        {
+            File.WriteAllText(coveragePath, AqwClassCatalogUpdater.CoverageMarkdown(catalog));
+            Console.WriteLine($"Coverage: {coveragePath}");
+        }
+        Console.WriteLine($"Catalog: {catalogPath} (content from the {WikiSourceInfo.WikiName}, {WikiSourceInfo.License}).");
+        return 0;
+    }
 
     /// <summary>Downloads AQW's public server list (game.aq.com/game/api/data/servers) into the local file Bot.Servers serves.</summary>
     private static int RunServersUpdate(string[] args, SkuaInstallation installation)
@@ -770,6 +841,10 @@ internal static class CliEntry
         Console.WriteLine("  skuasim calendar-show [--calendar <path>] [--date <utc>]");
         Console.WriteLine("  skuasim servers-update [--servers <path>]   Download AQW's public server list (game.aq.com) locally for Bot.Servers");
         Console.WriteLine("  skuasim servers-show [--servers <path>]");
+        Console.WriteLine("  skuasim classes-update [--class \"Name\" ...] [--list <wiki-page>] [--max-requests <n>] [--all-variants] [--refresh]");
+        Console.WriteLine("                         [--offline] [--no-captured] [--classes <path>] [--cache <dir>] [--coverage <file.md>]");
+        Console.WriteLine("                                 Build data\\aqw_classes.json from AQW Wiki class pages (captured classes by default;");
+        Console.WriteLine("                                 polite, cached, resumable; simulations stay offline)");
         Console.WriteLine("  skuasim whatif <script.cs> --add \"Item\" [--add ...] [--scenario <file.json>] [--max-virtual-min <num>]   Compare a run with and without items (quest pets...)");
         Console.WriteLine("  skuasim import-data <share.zip|gamedata.json> [...] [--gamedata <path>]   Add testers' shared data (data\\contrib\\, merged when simulating)");
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");

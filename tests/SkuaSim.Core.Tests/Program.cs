@@ -64,6 +64,7 @@ internal static class CoreTests
             TestClassSampleScript(runner, tempDir);
             TestClassUnknownsAndPerClassRank(installation, tempDir);
             TestRngDomainsCombatDoesNotShiftDrops(runner, tempDir);
+            AqwWikiClassCatalogTests.Run(tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
