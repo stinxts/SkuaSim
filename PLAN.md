@@ -394,7 +394,7 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       Mage = ratio skill damage / own max HP, formula unknown; cost deducted after the gain; a missed attack costs no
       mana. "Mana Consumption" = client `$cmc` (cost check `round(mp × $cmc)`); how it scales gains is unknown. None of
       these numbers enter the simulator until the 1.8.0 buckets confirm them. Gap: mana buckets keep no own damage,
-      HP/HPMax or active cost aura, so the HPREL formula cannot be fitted yet.
+      HP/HPMax or active cost aura, so the HPREL formula cannot be fitted yet — closed by collector 1.8.1 (C1d; deployed). The "a miss costs no mana" claim waits for a real `ct_self_cast_avoided` sample.
     - ✅ **FFDec check + auto attack after a skill + B3 (2026-12-10, MoonLord, Core test 37):** FFDec (user-approved)
       decompiled the newest local AQW client `Downloads\Game4000r9.swf` and VibeSkua's `skua.swf` into a scratch folder
       (read-only). Confirmed in `World.as`: `GCDO = 1500`, `GCD = round(haste × GCDO)` on each `$tha` change (`Game.as`);
