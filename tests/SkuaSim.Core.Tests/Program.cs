@@ -68,6 +68,7 @@ internal static class CoreTests
             TestRealCooldownsAndMana(runner, tempDir);
             AqwWikiClassCatalogTests.Run(tempDir);
             ClassMechanicsSpecTests.Run();
+            ClassMechanicsParserTests.Run();
             TestClassOnlyContributions(tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");

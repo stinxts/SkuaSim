@@ -116,6 +116,11 @@ public static class SpecStatus
     public const string Mapped = "mapped";
     /// <summary>A developer turned it into effects by hand (stage A4), with the quote cited on each value.</summary>
     public const string Hand = "hand";
+    /// <summary>
+    /// A parser read some clauses into effects; the clauses it could not read are kept verbatim in an
+    /// <see cref="Unmodelled"/> effect citing the sentence (stage A2 onward).
+    /// </summary>
+    public const string Partial = "partial";
     /// <summary>Not yet read into effects.</summary>
     public const string Unparsed = "unparsed";
 }
@@ -364,9 +369,16 @@ public sealed record ManaChange : SpecEffect
     public string Target { get; init; } = SpecTarget.Self;
     /// <summary>Flat mana, or % of max mana when Unit is "%".</summary>
     public Magnitude? Amount { get; init; }
-    /// <summary>When it happens: "cast", "hit", "crit", "dodge", "autoAttack", "tick", "kill".</summary>
+    /// <summary>
+    /// When it happens: "cast", "hit", "crit", "dodge", "damaged" (struck by an enemy), "autoAttack", "tick", "kill".
+    /// On an active skill "hit"/"crit" mean that skill's hits; in a passive or the class effects, any hit.
+    /// </summary>
     public string Per { get; init; } = "cast";
-    /// <summary>"none", "ownHpPercent" (more mana at higher own HP), "ownMissingHp"; the curve is the simulator's.</summary>
+    /// <summary>
+    /// "none", "ownHpPercent" (more mana at higher own HP), "ownMissingHp", "manaConsumption" (the wiki says the gain
+    /// is "affected by Mana Consumption"), "damageVsOwnMaxHp" (the wiki: "the amount depends on damage relative to
+    /// their own HP total"); the curve is the simulator's.
+    /// </summary>
     public string Scaling { get; init; } = "none";
 }
 

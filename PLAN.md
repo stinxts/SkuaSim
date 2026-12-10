@@ -336,6 +336,22 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       373 pages → 185 skill sets (25 "same skills as" groups split on a real signature mismatch), 909 actives, 513
       passives, 13278 sentences in = 13278 out, 7146 entries, 0 rejoin failures. `snapshot create` now also freezes
       `aqw_classes.json` and `aqw_class_specs.json` (Core test 23).
+    - ✅ **A2 parsers round 1 (2026-12-10, Skeletron, Core test 38):** `Data/ClassMechanicsParser.cs`, run by
+      `skuasim class-specs census` (`--no-parse` gives the A1 census only); offline, reads the local catalog. Each sentence
+      is split into clauses at ", " / " and " / " while " / " but " (the split that reads the most text wins) and read
+      into `ApplyAura` (stat lists, named auras, targets from the text), passive stat lists (permanent self aura), max
+      stacks, `OverTime` (DoT/HoT, tier word kept, tick, duration), `ManaChange` (restores, full restores, per hit, class
+      "gain mana when they:" lists, "Use X (restores N mana, affected by Mana Consumption)"), stuns (aura flag `stun`)
+      and a plain "N% chance" (`Conditional` + `ProcChance`). New status `partial`: the unread clauses stay verbatim in
+      an `Unmodelled` effect. Conditions, alternatives, consumption, triggers ("if", "when", "or", "consumes", "based
+      on"…) are left `unparsed` for A3, and so is a sentence whose unread text gates what was read ("with a 20% chance
+      to make your target Flinch, stunning them"). Targets are never guessed (an aura whose target the sentence does
+      not state is dropped back to unread text); "their/them" resolves only to the aura or enemy named before it. The
+      same mana gain stated twice (class list + skill text, or two page variants) is one effect citing both sentences.
+      Real catalog, entries before → after: mapped 0 → 1033, partial 0 → 250, unparsed 7146 → 5863; per kind
+      mapped/partial: passive 385/33, mana 437/19, aura 207/188, overTime 30/39, stacks 19/31, stun 17/7. Mana: 155 of
+      185 skill sets have a class-level mana rule (hit 154, crit 152, damaged 62, dodge 27, autoAttack 3; 65 sets scale it by "damage relative to their own HP total"), all with
+      unknown amounts (never 0); 26 skill-level mana gains with numbers. Coverage file lists every mana sentence per set.
     - ✅ **B1 event engine (2026-12-10, MoonLord, Core test 34):** `SimWorld.CombatEvents.cs`; `SimScheduler` orders by
       (time, stable key, creation order); per round an upkeep event, the monster's own attack chain at its real interval,
       and one event per damage source (slot 0-4) with its own damage and crit roll; `DamageSourceSplit` gives each source
