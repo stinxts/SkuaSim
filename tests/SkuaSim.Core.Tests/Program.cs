@@ -65,6 +65,7 @@ internal static class CoreTests
             TestClassUnknownsAndPerClassRank(installation, tempDir);
             TestRngDomainsCombatDoesNotShiftDrops(runner, tempDir);
             TestEventDrivenCombat(runner, tempDir);
+            TestRealCooldownsAndMana(runner, tempDir);
             AqwWikiClassCatalogTests.Run(tempDir);
             ClassMechanicsSpecTests.Run();
             TestClassOnlyContributions(tempDir);
@@ -977,7 +978,9 @@ internal static class CoreTests
         var g = gun.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("FARM=")) ?? "";
         Assert(g.Length > 0, "Gunslinger result log missing");
         int farm = Value(g, "FARM"), full = Value(g, "BASE"), stopped = Value(g, "STOPPED"), manual0 = Value(g, "MANUAL0");
-        Assert(farm > 0 && full > farm * 1.6, $"A rotation with skill 0 must deal about twice the damage of one without it (Fire! is half the class damage): {g}");
+        // B2: Fire! (non-auto) fires at most once per global cooldown and the Base rotation waits on skills 1 and 4 (6 s),
+        // so slot 0 no longer doubles the damage of the 1 s rounds; it must still add clearly to it.
+        Assert(farm > 0 && full > farm * 1.3, $"A rotation with skill 0 must deal clearly more damage than one without it: {g}");
         Assert(stopped == 0, $"Executor stopped + non-automatic slot 0: no damage expected: {g}");
         Assert(manual0 > 0 && manual0 < full, $"Skills.UseSkill(0) alone must deal the slot-0 share only: {g}");
         Assert(g.Contains("STOPTARGET=False"), $"Skills.Stop() must cancel the target: {g}");
@@ -993,7 +996,9 @@ internal static class CoreTests
         var w = war.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("NOTSTARTED=")) ?? "";
         Assert(w.Length > 0, "Warrior result log missing");
         int wFull = Value(w, "FULL"), notStarted = Value(w, "NOTSTARTED"), autoOnly = Value(w, "AUTOONLY"), cancelled = Value(w, "CANCELLED");
-        Assert(notStarted > 0 && notStarted < wFull, $"Executor never started: only the automatic slot 0 hits, with its share only: {w}");
+        // B2: the generic rotation waits on each entry in turn, so with Prepared Strike's 12 s cooldown the skills fire
+        // about once per 12 s and add little over a 10 s window; crit luck can outweigh them.
+        Assert(notStarted > 0 && notStarted < wFull * 1.15, $"Executor never started: only the automatic slot 0 hits, with its share only: {w}");
         Assert(autoOnly > 0 && autoOnly < wFull, $"Executor stopped: an automatic slot 0 keeps hitting, with its share only: {w}");
         Assert(w.Contains("STOPTARGET=False"), $"Skills.Stop() must cancel the target: {w}");
         Assert(cancelled == 0 && w.Contains(" TARGET=True"), $"CancelAutoAttack stops the hits and keeps the target: {w}");
@@ -1683,11 +1688,125 @@ internal static class CoreTests
         var b = Run();
         Assert(a.Outcome == SimulationOutcome.Completed && a.Kills == 1, $"The kill run must complete ({a.Outcome}: {a.StopReason}, kills={a.Kills})");
         var seconds = a.VirtualDuration.TotalSeconds;
-        Assert(seconds > 85 && seconds < 120, $"{hp:N0} HP at {dps:N0} DPS must take about 100 s of combat, took {seconds:F1} s");
+        // B2: the DPS is what every source deals at its own cooldown; Skua's generic rotation waits on each entry in turn
+        // (here a 10-12 s skill holds the cycle), so the kill can only take longer than 100 s, never shorter.
+        Assert(seconds > 85 && seconds < 400, $"{hp:N0} HP at {dps:N0} DPS must take at least about 100 s of combat, took {seconds:F1} s");
         Assert(a.VirtualDuration == b.VirtualDuration && a.FinalState.TotalDamageDealt == b.FinalState.TotalDamageDealt &&
                a.FinalState.PlayerCrits == b.FinalState.PlayerCrits,
             "Same scenario and seed must repeat the combat events exactly");
         Console.WriteLine($"   OK: order {string.Join(",", ran)}; {hp:N0} HP killed in {seconds:F1} s virtual, damage {a.FinalState.TotalDamageDealt:N0}, crits {a.FinalState.PlayerCrits}");
+    }
+
+    /// <summary>
+    /// Phase 1 stage B2: skills fire by their real cooldown (cd × haste), the global cooldown (1500 ms × haste) holds
+    /// every non-auto skill, mana is spent and a skill without enough mana is refused (only with a scenario mana regen),
+    /// and Skua's executor waits on each rotation entry in strict order. The class is unknown on purpose so its skills
+    /// are SkuaSim's default slots (cooldowns 2/3/6/8/12 s, mana 0/10/15/20/30), not live captured data.
+    /// </summary>
+    private static void TestRealCooldownsAndMana(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("36. Testing real cooldowns, global cooldown, mana and the strict rotation...");
+        var manual = Path.Combine(tempDir, "CooldownBot.cs");
+        File.WriteAllText(manual, """
+        using Skua.Core.Interfaces;
+
+        public class CooldownBot
+        {
+            public void ScriptMain(IScriptInterface bot)
+            {
+                bot.Map.Join("zzcdmap", "r1", "Left");
+                bool noTarget = bot.Skills.CanUseSkill(1);
+                bot.Combat.Attack("CD Beast");
+                int mana0 = bot.Player.Mana;
+                bool used1 = bot.Skills.UseSkill(1);
+                int mana1 = bot.Player.Mana;
+                bool gcdBlocks = !bot.Skills.CanUseSkill(2);
+                int gcd = 0;
+                while (!bot.Skills.CanUseSkill(2) && gcd < 10000) { bot.Sleep(10); gcd += 10; }
+                bool used2 = bot.Skills.UseSkill(2);
+                bool again2 = bot.Skills.UseSkill(2);
+                int cd1 = gcd;
+                while (!bot.Skills.CanUseSkill(1) && cd1 < 20000) { bot.Sleep(10); cd1 += 10; }
+                string drain = "";
+                for (int i = 0; i < 3; i++)
+                {
+                    int waited = 0;
+                    while (!bot.Skills.CanUseSkill(4) && waited < 30000) { bot.Sleep(50); waited += 50; }
+                    bot.Skills.UseSkill(4);
+                    drain += bot.Player.Mana + ",";
+                }
+                bool readyAfterRefusal = bot.Skills.CanUseSkill(4);
+                bot.Log($"B2 noTarget={noTarget} used1={used1} mana0={mana0} mana1={mana1} gcdBlocks={gcdBlocks} gcd={gcd} used2={used2} again2={again2} cd1={cd1} drain={drain} ready4={readyAfterRefusal}");
+            }
+        }
+        """);
+        var rotation = Path.Combine(tempDir, "RotationBot.cs");
+        File.WriteAllText(rotation, """
+        using Skua.Core.Interfaces;
+
+        public class RotationBot
+        {
+            public void ScriptMain(IScriptInterface bot)
+            {
+                bot.Map.Join("zzcdmap", "r1", "Left");
+                bot.Skills.Start(); // generic rotation 0 | 1 | 2 | 3 | 4
+                bot.Combat.Attack("CD Beast");
+                bot.Sleep(120000);
+            }
+        }
+        """);
+        Scenario MakeScenario(double? manaRegen) => new()
+        {
+            Name = "Cooldowns",
+            Player = new PlayerSetup
+            {
+                Level = 100, Class = "Zz Bench Class", ClassRank = 10, MaxHealth = 1_000_000, DamagePerSecond = 10,
+                Invulnerable = true, ManaRegenPerSecond = manaRegen
+            },
+            Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["zzcdmap"] = new MapSetup
+                {
+                    Cells = new List<string> { "Enter", "r1" },
+                    Monsters = new List<MonsterSetup> { new() { Name = "CD Beast", Cell = "r1", MaxHP = 50_000_000, Level = 10 } }
+                }
+            },
+            World = new WorldSetup { SynthesizeDrops = false },
+            Limits = new LimitsSetup { MaxVirtualMinutes = 30, MaxRealSeconds = 60 }
+        };
+
+        var m = runner.Run(new SimulationRunOptions { ScriptPath = manual, Scenario = MakeScenario(0), SeedOverride = 5 });
+        Assert(m.Outcome == SimulationOutcome.Completed, $"The cooldown script must complete ({m.Outcome}: {m.StopReason})");
+        var line = m.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.Contains("B2 ")) ?? "";
+        string Value(string key) => line.Split(' ').FirstOrDefault(p => p.StartsWith(key + "="))?[(key.Length + 1)..] ?? "?";
+        var h = 1.0 - Math.Clamp(m.FinalState.Haste, -1.0, 0.5);
+        int expectedGcd = (int)Math.Round(1500 * h), expectedCd1 = (int)Math.Round(3000 * h);
+        Assert(Value("noTarget") == "False", $"CanUseSkill needs a living target (Skua's canUseSkill): {line}");
+        Assert(Value("used1") == "True" && Value("mana0") == "100" && Value("mana1") == "90",
+            $"Skill 1 must fire and cost its 10 mana: {line}");
+        Assert(Value("gcdBlocks") == "True" && Math.Abs(int.Parse(Value("gcd")) - expectedGcd) <= 10,
+            $"The global cooldown must hold skill 2 for about {expectedGcd} ms (1500 ms x haste {h:F2}): {line}");
+        Assert(Value("used2") == "True" && Value("again2") == "False", $"A skill on cooldown must not be usable again: {line}");
+        Assert(Math.Abs(int.Parse(Value("cd1")) - expectedCd1) <= 10,
+            $"Skill 1 must be ready again after about {expectedCd1} ms (3000 ms x haste {h:F2}): {line}");
+        Assert(Value("drain") == "45,15,15," && Value("ready4") == "True" && m.FinalState.SkillsRefusedForMana == 1,
+            $"With no regen, skill 4 (30 mana) must fire twice from 75 mana and then be refused without starting its cooldown: {line}, refused {m.FinalState.SkillsRefusedForMana}");
+
+        SimulationReport RunRotation() => runner.Run(new SimulationRunOptions { ScriptPath = rotation, Scenario = MakeScenario(null), SeedOverride = 5 });
+        var a = RunRotation();
+        var b = RunRotation();
+        var uses = a.FinalState.SkillUses;
+        var hr = 1.0 - Math.Clamp(a.FinalState.Haste, -1.0, 0.5);
+        Assert(a.Outcome == SimulationOutcome.Completed, $"The rotation script must complete ({a.Outcome}: {a.StopReason})");
+        Assert(uses.Skip(1).Take(4).Max() - uses.Skip(1).Take(4).Min() <= 1,
+            $"The strict rotation must use skills 1-4 once per cycle each: {string.Join("/", uses)}");
+        Assert(uses[4] <= 120_000 / (12_000 * hr) + 1 && uses[4] >= 120_000 / (12_000 * hr + 2_000) - 1,
+            $"The rotation must wait on skill 4's {12_000 * hr:F0} ms cooldown each cycle: {string.Join("/", uses)}");
+        Assert(uses[0] >= 120_000 / (2_000 * hr) - 2, $"The auto attack must keep its own {2_000 * hr:F0} ms timer: {string.Join("/", uses)}");
+        Assert(a.SynthesizedData.Any(s => s.Key == "mana-regen"), "Without a mana regen source the run must report that mana is not enforced");
+        Assert(uses.SequenceEqual(b.FinalState.SkillUses) && a.FinalState.TotalDamageDealt == b.FinalState.TotalDamageDealt,
+            "Same scenario and seed must repeat the skill uses exactly");
+        Console.WriteLine($"   OK: haste x{h:F2}, GCD {Value("gcd")} ms, skill 1 ready after {Value("cd1")} ms, mana {Value("drain")}; rotation uses {string.Join("/", uses)}");
     }
 
     /// <summary>

@@ -1,0 +1,321 @@
+namespace SkuaSim.Core.World;
+
+/// <summary>
+/// Real cooldowns, the global cooldown and mana (Phase 1 stage B2). Each damage source fires at its own cadence instead
+/// of the 1 s round:
+/// <list type="bullet">
+/// <item>the auto attack (an automatic slot 0) is its own timer, re-armed every <c>cd × haste</c> and never held by the
+/// global cooldown (the game's <c>World.actionTimeCheck</c>: an auto action only checks that its timer is not running);</item>
+/// <item>skills 1-4 (and a non-automatic slot 0) fire through Skua's skill executor or <c>Skills.UseSkill</c>: a skill is
+/// usable when its own cooldown (<c>cd × haste</c>) and the global cooldown (<c>1500 ms × haste</c>) have both ended;
+/// using a non-auto skill starts the global cooldown.</item>
+/// </list>
+/// Haste multiplier = <c>1 − clamp(haste, −1, 0.5)</c>. Sources: VibeSkua <c>Skua.AS3/skua/src/skua/api/Skills.as</c>
+/// (<c>actionTimeCheck</c>, <c>canUseSkill</c>, <c>useSkill</c>; github.com/NinjaXz/VibeSkua) and upstream Skua's copy
+/// (github.com/auqw/Skua, same formula, plus the mana check of <c>World.testAction</c>: <c>round(mp × $cmc) &gt; intMP</c>
+/// refuses the skill); the base global cooldown 1500 ms and <c>GCD = round(haste × 1500)</c> on every <c>stu</c> come
+/// from a community port of the client's <c>World.as</c> (github.com/Ezzeldeen2006/seraph, <c>app/lib/skua/swfworld.js</c>).
+/// The captured per-<c>actRef</c> minimum intervals (collector 1.7.0) match <c>cd × 0.5</c> at the 50 % haste cap within
+/// network jitter (PLAN.md, B2). The executor loop follows Skua.Core's <c>ScriptSkill._Timer/_Poll</c> and
+/// <c>AdvancedSkillCommand.GetNextSkill</c> (decompiled from the installed VibeSkua Skua.Core.dll): every
+/// <c>SkillInterval</c> ms with a target it takes the current rotation entry; an entry whose skill is unlocked but not
+/// usable is waited on (the rotation does not advance), otherwise the rotation advances and the skill is used.
+/// </summary>
+public sealed partial class SimWorld
+{
+    /// <summary>The client's base global cooldown (<c>World.GCDO</c>), scaled by haste.</summary>
+    internal const int BaseGlobalCooldownMs = 1500;
+
+    /// <summary>Player mana pool: every captured <c>intMPMax</c> in packet_schemas.json is 100.</summary>
+    public const int PlayerMaxMana = 100;
+
+    private const long NeverUsedMs = long.MinValue / 4;
+    private readonly long[] _skillUsedAtMs = Enumerable.Repeat(NeverUsedMs, 6).ToArray();
+    private long _gcdStartMs = NeverUsedMs;
+    private int _rotationIndex;
+    private long _executorChain;
+    private bool _executorChainActive;
+    private long _executorStartedMs;
+    private long _autoAttackChain;
+    private bool _autoAttackChainActive;
+    private double _manaAtMark = PlayerMaxMana;
+    private long _manaMarkMs;
+
+    /// <summary>Skua's <c>Skills.SkillInterval</c>: the executor's poll period in ms (default 100).</summary>
+    public int SkillIntervalMs { get; set; } = 100;
+
+    /// <summary>Uses of each slot (0-5) that actually fired, for the report and tests.</summary>
+    public long[] SkillUses { get; } = new long[6];
+
+    /// <summary>Skill uses the game refused for lack of mana (only when mana is modelled).</summary>
+    public long SkillsRefusedForMana { get; private set; }
+
+    /// <summary>Mana the skills would have spent while mana is not modelled (no regen source).</summary>
+    public long ManaSpentUnmodelled { get; private set; }
+
+    /// <summary>The cooldown multiplier from haste: <c>1 − clamp(haste, −1, 0.5)</c>.</summary>
+    internal double HasteMultiplier => 1.0 - Math.Clamp(CombatProfile?.Stats.Haste ?? 0, -1.0, 0.5);
+
+    internal int GlobalCooldownMs => (int)Math.Round(BaseGlobalCooldownMs * HasteMultiplier);
+
+    internal int EffectiveCooldownMs(int slot) =>
+        slot >= 0 && slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].Cooldown) * HasteMultiplier) : 0;
+
+    private bool IsAutoSlot(int slot) => slot == 0 && (Skills.Length == 0 || Skills[0].Auto);
+
+    /// <summary>
+    /// Time between two fires of a source when nothing else holds it: the auto attack its cooldown, any other skill its
+    /// cooldown but at least the global cooldown. Used to split the class DPS (damage per use × uses per second).
+    /// </summary>
+    internal int SourceIntervalMs(int slot)
+    {
+        if (slot == ClassBlockSource)
+            return CombatRoundMs;
+        var cd = EffectiveCooldownMs(slot);
+        return Math.Max(100, IsAutoSlot(slot) ? cd : Math.Max(cd, GlobalCooldownMs));
+    }
+
+    /// <summary>When Skua's time check lets the skill through: its own cooldown and the global cooldown (Skua's copy applies the GCD to every slot).</summary>
+    internal long SkillReadyAtMs(int slot) =>
+        Math.Max(_skillUsedAtMs[slot] + EffectiveCooldownMs(slot), _gcdStartMs + GlobalCooldownMs);
+
+    private bool SlotUnlocked(int slot) => slot >= Skills.Length || (Skills[slot].IsOk && !Skills[slot].Locked);
+
+    /// <summary>
+    /// Skua's <c>Skills.CanUseSkill</c> (VibeSkua's <c>canUseSkill</c>): a living target, the time check, the skill
+    /// unlocked. Mana is not part of VibeSkua's check (the game refuses the skill later); upstream Skua also checks it.
+    /// </summary>
+    public bool CanUseSkill(int slot)
+    {
+        lock (Sync)
+        {
+            if (!Alive || slot is < 0 or > 5)
+                return false;
+            return Target is { Alive: true } && SlotUnlocked(slot) && Now >= SkillReadyAtMs(slot);
+        }
+    }
+
+    /// <summary>
+    /// Skua's <c>Skills.UseSkill</c> (VibeSkua's <c>useSkill</c>): when the time check passes, the game tries the skill
+    /// (<c>World.testAction</c>, which may still refuse it: no target, not enough mana) and the call returns true.
+    /// </summary>
+    public bool UseSkillFromScript(int slot)
+    {
+        lock (Sync)
+        {
+            if (!Alive || slot is < 0 or > 5 || Now < SkillReadyAtMs(slot))
+                return false;
+            RecordManualSkillUse(slot);
+            if (SlotUnlocked(slot) && Target is { Alive: true } target && Eq(target.Cell, Cell))
+            {
+                EngageWithSkill(target);
+                TryFireSkill(slot, target);
+            }
+            return true;
+        }
+    }
+
+    // ---------------------------------------------------------------- mana
+
+    /// <summary>Mana is modelled only when the scenario gives a regeneration rate (no captured source yet).</summary>
+    internal bool ManaModelled => _ctx.Scenario.Player.ManaRegenPerSecond is >= 0;
+
+    public int MaxMana => PlayerMaxMana;
+
+    public int Mana
+    {
+        get
+        {
+            lock (Sync)
+                return ManaModelled ? (int)Math.Floor(CurrentMana()) : PlayerMaxMana;
+        }
+    }
+
+    private double CurrentMana()
+    {
+        var regen = _ctx.Scenario.Player.ManaRegenPerSecond ?? 0;
+        return Math.Min(PlayerMaxMana, _manaAtMark + regen * Math.Max(0, Now - _manaMarkMs) / 1000.0);
+    }
+
+    private void SetMana(double value)
+    {
+        _manaAtMark = Math.Clamp(value, 0, PlayerMaxMana);
+        _manaMarkMs = Now;
+    }
+
+    /// <summary>Full mana on respawn.</summary>
+    private void RefillMana() => SetMana(PlayerMaxMana);
+
+    /// <summary>The game's mana check (<c>round(mp × $cmc) &gt; intMP</c>; every captured <c>$cmc</c> is 1): spends the cost or refuses.</summary>
+    private bool TrySpendMana(int slot)
+    {
+        var cost = slot < Skills.Length ? Math.Max(0, Skills[slot].MP) : 0;
+        if (cost == 0)
+            return true;
+        if (!ManaModelled)
+        {
+            ManaSpentUnmodelled += cost;
+            Trace.Synthesize("mana-regen",
+                "No captured source gives AQW's mana regeneration, so mana never limits the skills in this run (their captured " +
+                "mana costs are counted but not enforced). Set player.manaRegenPerSecond in the scenario to enforce them.");
+            return true;
+        }
+        var mana = CurrentMana();
+        if (cost > mana)
+        {
+            SkillsRefusedForMana++;
+            WarnOnce($"mana:{CurrentClass?.Name}:{slot}",
+                $"Skill {slot} '{Skills[slot].Name}' costs {cost} mana but the player has {(int)mana}: the game refuses it " +
+                $"(mana regen {_ctx.Scenario.Player.ManaRegenPerSecond}/s from the scenario). Further refusals are only counted.");
+            return false;
+        }
+        SetMana(mana - cost);
+        return true;
+    }
+
+    // ---------------------------------------------------------------- firing
+
+    /// <summary>
+    /// The game's <c>World.testAction</c> + <c>doAction</c> for one slot: its own time check (an auto action only needs
+    /// its timer to be off), the mana check, then the use. A non-auto skill starts the global cooldown; an auto action
+    /// starts the auto attack loop. Returns true when the skill fired.
+    /// </summary>
+    private bool TryFireSkill(int slot, SimMonster target)
+    {
+        var auto = IsAutoSlot(slot);
+        if (auto ? _autoAttackChainActive && AutoAttacking : Now < SkillReadyAtMs(slot))
+            return false;
+        if (!TrySpendMana(slot))
+            return false;
+        _skillUsedAtMs[slot] = Now;
+        SkillUses[slot]++;
+        if (slot < Skills.Length)
+            Skills[slot].LastUse = Now;
+        if (!auto)
+            _gcdStartMs = Now;
+        if (auto)
+        {
+            AutoAttacking = true;
+            EnsureAutoAttackChain(firstHitNow: false);
+        }
+        DealSourceDamage(slot, target);
+        return true;
+    }
+
+    /// <summary>Starts the auto attack timer unless it runs: the first hit now (the client attacks on approach), then every <c>cd × haste</c>.</summary>
+    private void EnsureAutoAttackChain(bool firstHitNow)
+    {
+        if (_autoAttackChainActive || !AutoAttacking || !IsAutoSlot(0) || !_combatTickerActive)
+            return;
+        _autoAttackChainActive = true;
+        var chain = ++_autoAttackChain;
+        var generation = _combatGeneration;
+        var due = firstHitNow ? Now : Now + SourceIntervalMs(0);
+        _ctx.Clock.Scheduler.Schedule(due, "combat:autoattack", () => AutoAttackEvent(generation, chain),
+            CombatEventOrder.PlayerSource);
+    }
+
+    private void AutoAttackEvent(long generation, long chain)
+    {
+        lock (Sync)
+        {
+            if (chain != _autoAttackChain)
+                return;
+            if (!AutoAttacking || !IsAutoSlot(0) || !TryCombatTarget(generation, out var target))
+            {
+                _autoAttackChainActive = false;
+                return;
+            }
+            _skillUsedAtMs[0] = Now;
+            SkillUses[0]++;
+            if (Skills.Length > 0)
+                Skills[0].LastUse = Now;
+            if (!DealSourceDamage(0, target) || !AutoAttacking || chain != _autoAttackChain)
+            {
+                if (chain == _autoAttackChain)
+                    _autoAttackChainActive = false;
+                return;
+            }
+            _ctx.Clock.Scheduler.Schedule(Now + SourceIntervalMs(0), "combat:autoattack", () => AutoAttackEvent(generation, chain),
+                CombatEventOrder.PlayerSource);
+        }
+    }
+
+    // ---------------------------------------------------------------- Skua's skill executor
+
+    private void ResetRotation() => _rotationIndex = 0;
+
+    /// <summary>Starts the executor's poll chain for the current combat when the executor runs and none is active.</summary>
+    private void EnsureExecutorChain()
+    {
+        if (_executorChainActive || !SkillExecutorRunning || !_combatTickerActive)
+            return;
+        _executorChainActive = true;
+        var chain = ++_executorChain;
+        var generation = _combatGeneration;
+        // The skill timer polls every SkillInterval from when it was started; the first poll with a target comes on that grid.
+        var interval = Math.Max(1, SkillIntervalMs);
+        var since = Math.Max(0, Now - _executorStartedMs);
+        var due = Now + (interval - since % interval) % interval;
+        _ctx.Clock.Scheduler.Schedule(due, "combat:executor", () => ExecutorPollEvent(generation, chain),
+            CombatEventOrder.PlayerExecutor);
+    }
+
+    /// <summary>
+    /// One poll of Skua's skill timer (<c>ScriptSkill._Poll</c>, UseIfAvailable): the current rotation entry is waited on
+    /// while its unlocked skill cannot be used; otherwise the rotation advances and the skill is tried. Rules are not
+    /// evaluated yet (B3): an entry with rules is used like one without.
+    /// </summary>
+    private void ExecutorPollEvent(long generation, long chain)
+    {
+        lock (Sync)
+        {
+            if (chain != _executorChain)
+                return;
+            var rotation = Rotation;
+            if (!SkillExecutorRunning || rotation == null || rotation.SkillIds.Count == 0 || !TryCombatTarget(generation, out var target))
+            {
+                _executorChainActive = false;
+                return;
+            }
+            var interval = Math.Max(1, SkillIntervalMs);
+            if (_rotationIndex >= rotation.SkillIds.Count)
+                _rotationIndex = 0;
+            var slot = rotation.SkillIds[_rotationIndex];
+            long next;
+            if (SlotUnlocked(slot) && Now < SkillReadyAtMs(slot))
+            {
+                // GetNextSkill stays on this entry; the next poll that finds it ready is on the SkillInterval grid.
+                var wait = SkillReadyAtMs(slot) - Now;
+                next = Now + Math.Max(1, (wait + interval - 1) / interval) * interval;
+                if (IsAutoSlot(slot) && _autoAttackChainActive && AutoAttacking)
+                {
+                    // The running auto attack re-sets slot 0's time stamp at the very moment it becomes ready, so with no
+                    // latency a poll would never see it ready. In the client the timer is re-armed from the server's
+                    // answer (showActionResult: cd − elapsed, clamped to [cd − 100, cd]), which leaves a short window
+                    // after ts + cd. Without a latency source the entry passes at the auto attack's own time.
+                    next = SkillReadyAtMs(slot);
+                    Trace.Synthesize("executor-slot0-window",
+                        "No network latency is simulated: a rotation entry for the automatic slot 0 passes at the moment the " +
+                        "auto attack is ready again (in the client a short window opens there because the auto attack timer is " +
+                        "re-armed from the server's answer).");
+                }
+            }
+            else
+            {
+                _rotationIndex = (_rotationIndex + 1) % rotation.SkillIds.Count;
+                if (SlotUnlocked(slot))
+                    TryFireSkill(slot, target);
+                next = Now + interval;
+            }
+            if (chain != _executorChain || Target != target || !target.Alive || !_combatTickerActive)
+            {
+                if (chain == _executorChain)
+                _executorChainActive = false;
+                return;
+            }
+            _ctx.Clock.Scheduler.Schedule(next, "combat:executor", () => ExecutorPollEvent(generation, chain),
+                CombatEventOrder.PlayerExecutor);
+        }
+    }
+}

@@ -341,30 +341,18 @@ public sealed class SkillsApi : ApiBase
     public SkillsApi(SimContext ctx) : base(ctx) { }
 
     public int SkillTimeout { get; set; } = -1;
-    public int SkillInterval { get; set; } = 100;
+    public int SkillInterval
+    {
+        get => World.SkillIntervalMs;
+        set => World.SkillIntervalMs = value;
+    }
     public bool TimerRunning => World.SkillExecutorRunning;
     public SkillUseMode SkillUseMode { get; set; } = SkillUseMode.UseIfAvailable;
 
-    public bool CanUseSkill(int index)
-    {
-        if (!World.Alive || index is < 0 or > 5)
-            return false;
-        var skills = World.Skills;
-        if (skills.Length > index)
-            return !skills[index].Locked && skills[index].IsOk;
-        return true;
-    }
+    // Skua's canUseSkill / useSkill: target, cooldown × haste and the global cooldown (SimWorld.Cooldowns.cs).
+    public bool CanUseSkill(int index) => World.CanUseSkill(index);
 
-    public bool UseSkill(int index)
-    {
-        if (!CanUseSkill(index))
-            return false;
-        World.RecordManualSkillUse(index);
-        // A skill on the target starts combat but does not switch the auto attack loop on (Combat.Attack does).
-        if (World.Target is { Alive: true } target)
-            World.EngageWithSkill(target);
-        return true;
-    }
+    public bool UseSkill(int index) => World.UseSkillFromScript(index);
 
     public void Resume() => World.SetSkillExecutorRunning(true);
     public void Pause() => World.SetSkillExecutorRunning(false);

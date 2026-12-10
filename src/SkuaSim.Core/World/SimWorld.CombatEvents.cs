@@ -9,8 +9,9 @@ namespace SkuaSim.Core.World;
 /// <item>the targeted monster's attacks as their own chain, at the monster's real attack interval instead of the next
 /// player tick.</item>
 /// </list>
-/// B1 keeps the class behaviour: every source still fires once per 1 s round and the parts add up to the old tick's
-/// share, so the expected damage per second is unchanged; real cooldowns and mana are stage B2, auras and rules B3.
+/// Since B2 each source fires at its real cadence (SimWorld.Cooldowns.cs: the auto attack timer, Skua's executor
+/// polls, cooldown × haste, the global cooldown, mana) and one use deals its part of the class DPS times the time
+/// between its uses; only the class-level block keeps the 1 s round. Auras and rules are stage B3.
 /// Determinism: events at the same virtual millisecond run in (time, <see cref="CombatEventOrder"/> key, creation
 /// order); all rolls use the per-domain streams (<c>CombatRng</c> for the player, <c>MonsterRng</c> for monsters) and
 /// every handler runs under <see cref="Sync"/>.
@@ -27,7 +28,10 @@ public sealed partial class SimWorld
     {
         public const long PlayerUpkeep = 1_000_000;
         public const long MonsterAttack = 2_000_000; // + MapID
-        public const long PlayerSource = 3_000_000;  // + slot
+        public const long PlayerSource = 3_000_000;  // + slot (0 = the auto attack timer, 5 = the class-level block)
+        // Skua's skill executor poll: before the auto attack of the same millisecond, so a rotation entry for slot 0 can
+        // pass when the auto attack becomes ready (SimWorld.Cooldowns.cs, ExecutorPollEvent).
+        public const long PlayerExecutor = 2_999_000;
     }
 
     private SimMonster? _lastInvulnerableNote;
@@ -36,8 +40,9 @@ public sealed partial class SimWorld
     private long _monsterAttackChain;
 
     /// <summary>
-    /// Starts a combat: one recurring event per damage source plus the upkeep, all on the 1 s round from now. A new
-    /// generation makes any event left over from an earlier combat stop by itself.
+    /// Starts a combat: the upkeep on the 1 s round, the auto attack timer (first hit now, as the client attacks on
+    /// approach), Skua's skill executor poll and the class-level block (1 s, only used when no firing skill has a known
+    /// damage). A new generation and new chain ids make any event left over from an earlier combat stop by itself.
     /// </summary>
     private void StartCombatEvents()
     {
@@ -45,12 +50,14 @@ public sealed partial class SimWorld
         var first = Now + CombatRoundMs;
         var scheduler = _ctx.Clock.Scheduler;
         scheduler.ScheduleRecurring(first, CombatRoundMs, "combat:upkeep", () => CombatUpkeepEvent(generation), CombatEventOrder.PlayerUpkeep);
-        for (var slot = 0; slot <= ClassBlockSource; slot++)
-        {
-            var s = slot;
-            scheduler.ScheduleRecurring(first, CombatRoundMs, $"combat:source{s}", () => PlayerSourceEvent(generation, s),
-                CombatEventOrder.PlayerSource + s);
-        }
+        scheduler.ScheduleRecurring(first, CombatRoundMs, "combat:classblock", () => PlayerSourceEvent(generation, ClassBlockSource),
+            CombatEventOrder.PlayerSource + ClassBlockSource);
+        _autoAttackChainActive = false;
+        _executorChainActive = false;
+        _autoAttackChain++;
+        _executorChain++;
+        EnsureAutoAttackChain(firstHitNow: true);
+        EnsureExecutorChain();
     }
 
     /// <summary>The current combat target, or false (and the combat ends) when the player cannot fight it any more.</summary>
@@ -93,18 +100,30 @@ public sealed partial class SimWorld
         }
     }
 
-    /// <summary>One damage source (slot 0-4, or the class-level block) firing: its part of the class DPS, with its own damage and crit roll.</summary>
+    /// <summary>The class-level block's 1 s event (only deals damage when no firing skill has a known damage).</summary>
     private bool PlayerSourceEvent(long generation, int slot)
     {
         lock (Sync)
         {
             if (!TryCombatTarget(generation, out var target))
                 return false;
+            return DealSourceDamage(slot, target);
+        }
+    }
+
+    /// <summary>
+    /// One use of a damage source (slot 0-4, or the class-level block): its part of the class DPS times the time between
+    /// its uses (<see cref="SourceIntervalMs"/>), with its own damage and crit roll. False when the target died.
+    /// </summary>
+    private bool DealSourceDamage(int slot, SimMonster target)
+    {
+        {
             var fraction = DamageSourceSplit().Fractions[slot];
             if (fraction <= 0)
-                return true; // this source does not fire this round: no roll, no hit
+                return true; // this source has no damage of its own: no roll, no hit
 
-            var damage = (int)Math.Round(RollCombatDamageTick(target, out var isCrit) * fraction);
+            var perUse = fraction * SourceIntervalMs(slot) / 1000.0;
+            var damage = (int)Math.Round(RollCombatDamageTick(target, out var isCrit) * perUse);
             isCrit &= damage > 0;
             target.Engaged = true;
             if (BossMechanics.ProtectorFor(MapName, target, Map?.Monsters) is { } protector)

@@ -346,6 +346,20 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       variance that used to one-round the 4,300 HP Frost Spirit), legion −23 s (RNG order, monster interval exact).
       `PlayerAttacks`/`PlayerCrits` now count hits. Discovery: captured `AverageAttackIntervalMs` includes pauses (any
       gap 250 ms-30 s: no target, dead, cell change), median 5.8 s, so the minimum is the reliable value (fix in C3).
+    - ✅ **B2 real cooldowns and mana (2026-12-10, MoonLord, Core test 36):** `SimWorld.Cooldowns.cs`. Haste multiplier
+      `1 − clamp(haste, −1, 0.5)`; skill ready when `cd × haste` and the global cooldown `1500 ms × haste` have ended
+      (VibeSkua/Skua `Skills.as` `actionTimeCheck`; GCD base from a community port of `World.as`); a non-auto skill starts
+      the GCD; the auto attack is its own timer (`cd × haste`, never held by the GCD, first hit on engage). Skua's executor
+      is emulated from the decompiled `ScriptSkill._Poll`/`AdvancedSkillCommand.GetNextSkill`: every `SkillInterval` it
+      waits on the current entry while its unlocked skill is not usable (strict order), else advances and uses it; rules
+      still not evaluated (B3). `CanUseSkill` needs a living target (VibeSkua `canUseSkill`, no mana check); `UseSkill`
+      returns true when the time check passes and the game may still refuse it. Mana: pool 100 (captured `intMPMax`),
+      cost = captured `MpCost` (`$cmc` always 1 in samples); **no source for mana regen**, so mana is enforced only with
+      the new scenario `player.manaRegenPerSecond`, else reported (`Trace.Synthesize("mana-regen")`) and not limiting.
+      One use deals its DPS share × time between uses (class DPS = every source at its own cadence). Captured per-`actRef`
+      minimum intervals (StoneCrusher, ArchPaladin, Lord of Order, SSoT, DoT) match `cd × 0.5` at the haste cap.
+      `FinalState.SkillUses` and a report row. Suite 3/3: legion 1:08:54 → 1:09:44, sandsea 50:40 → 42:10 (first hit on
+      engage instead of +1 s, ~1,730 two-hit kills), shaman 23:46 → 28:43 (generic rotation waits on the 16 s skills).
     - ✅ **C1 collector 1.7.0 / schema v6 (2026-12-10, Calamitas, Collector test 17):** per class and per exact
       level/rank/enhancements/**weapon ItemID** profile (`ClassProfileKeys.SkillKey`, `StatKeyOfSkillKey` joins
       `StatsByProfile`), one bucket per `actRef`: uses, results, hits, crits, misses, dodges, no-effect, damage sum/max,

@@ -177,6 +177,12 @@ public sealed class PlayerSetup
     public int? DamagePerSecond { get; set; }
     /// <summary>Optional fixed HP%/s regen override. Null uses class heal skills, weapon lifesteal, and out-of-combat regen.</summary>
     public double? RegenPercentPerSecond { get; set; }
+    /// <summary>
+    /// Mana regained per second (in and out of combat). No captured source gives AQW's mana regeneration yet, so when
+    /// this is null mana never limits the skills (an unknown never lowers the damage) and the run reports it; when set,
+    /// skills cost their captured mana and a skill without enough mana does not fire (Phase 1 B2).
+    /// </summary>
+    public double? ManaRegenPerSecond { get; set; }
     public bool Invulnerable { get; set; }
 
     /// <summary>
