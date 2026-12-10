@@ -238,6 +238,70 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
   Bases: Hit 90 %, Crit 5 %, Crit multiplier 150 %, Evasion 4 % (`StatEngine` matches). To fix in `StatEngine` with the
   source cited: damage reduction cap 0.75 → 0.80; Crit and Evasion clamps 0.95 / 0.90 → 1.0; drop the invented 4.5× crit
   multiplier cap; haste from the first source only.
+  *Revised 2026-12-09 after the dev team's review (docs/DEV_TEAM.md) and the user's decisions:*
+  - **Order: vertical slice (user).** First the engine: an event-driven combat (skill ready / aura tick / aura expire /
+    monster attack / auto attack on the scheduler, no 1 s tick), an `AuraState` per entity that also answers
+    `HasActiveAura`/`GetAuraStacks` and the AdvancedSkills rules, and the typed effect model. Validate it on 4-5 captured
+    classes, then add the rest of the classes as data. Before the parallel stages, the effect model, schema v6 and
+    the catalog schema are agreed between the developers and frozen.
+  - **Split the RNG per domain (user: accepted, one rebaseline):** combat / drops / monsters streams derived with
+    `StableHash.Of(seed, domain)`, so a combat change no longer shifts drops. Scenario asserts are behavioral and must
+    still pass.
+  - **The wiki has no damage numbers.** It gives cooldown, mana, targets, durations and stack limits; damage is words
+    ("light/heavy DoT"), as in the official Design Notes. An unknown magnitude stays unknown (like
+    `EstimatedDropChance == null`): never 0 and never a made-up "heavy = X %". That skill uses today's model, reported
+    with `Trace.Synthesize`, until a capture gives the number. "All classes" in practice means every documented class.
+  - **Source confidence per number:** packet > official Design Notes > wiki > community guide > user statement, each
+    field with `source` + URL.
+  - **Wiki downloads (user):** few at a time, starting with the classes already captured; no mass download.
+    Credit and link the wiki on every record (CC BY-SA 3.0); the project licence is decided only if a catalog is ever
+    distributed.
+  - **Phase 2 facts found in the samples:**
+    - Every skill in `sAct` carries `dsrc` (damage formula: AP1/AP2/SP1/SP2/APSP1/APSP2/Pyro1/BTX/Leech1/Thief2/EX1/MPd/
+      AoE1/Spell1), `tgt`, `fx` and `desc`. The Collector drops them today, and 1.7.0 keeps them.
+    - Player stacks arrive as `aura+` with `stk`; `aura++` was only seen on monsters.
+    - Aura removal comes as `aura-` (in `ct` and top-level), `aura*` and `clearAuras`.
+    - DoT ticks carry the caster (`cInf`) but no aura name, so they need an `ambiguous` bucket.
+    - `casterId` is not a reliable "self".
+    - The Collector measures no fight time, so `EngagedMs` per profile is needed.
+    - Packet samples are frozen since 2026-11-21, so per-class directed sampling is needed.
+    - Live captures (Chrono ShadowHunter, Shadow Stalker of Time) come from the user when available, with the updated
+      collector.
+  - **Caps:** change now only the logic clamps (Crit/Evasion 0.95/0.90 → 1.0, drop the 4.5× crit multiplier cap);
+    haste "first source only" and the 80 % resistance wait for a captured `stu` showing them.
+  - **Pre-0 fixes:**
+    - Confirm in Skua.Core.dll whether a class missing from the rotation files gets "generic skills" (its XML docs
+      say so; the 2026-11-26 live run only auto-attacked).
+    - `UsesSlot0` ignores rules.
+    - `SkillWeight` misses DoT/buff skills without `damage`.
+    - Slot-0 `Auto` from a pre-1.6.1 collector or contrib file can win the merge.
+    - The `StatEngine.ResolveArchetype` table is invented data without `Trace.Synthesize`.
+    - The player never misses.
+    - Monsters only attack on the player's 1 s tick.
+- ✅ **Class sample script (2026-12-09, user request, designed in a team debate):** `tools/skua/SkuaSim_ClassSample.cs`
+  (installed in `%APPDATA%\VibeSkua\Scripts\SkuaSim\`, which that repo's `.gitignore` now ignores) fights the Testing
+  Dummy (`/classhall` r4: `/classhalla`, "Class Hall A", has no monsters) with every owned class for 5 min of active time.
+  - **Setup per class:** each class gets its own new private room and is equipped through CoreBots `EquipClass` (mode
+    Base); no gear or consumables are changed.
+  - **Timing:** dead, alone-in-room and room-change time do not count; the wall cap is 10 min per class.
+  - **Progress:** a JSON file keyed by "class|rank", resumable, with no character name.
+  - **Caveat:** classes taken out of the bank stay in the inventory, because CoreBots refuses to bank classes on
+    Game4000.
+  - **Test:** scenario `scenarios/class_sample.json` (classhall from the gamedata v4 backup).
+- ✅ **Collector: an unreadable gamedata.json is never replaced (2026-12-09).**
+  - **The incident:** a PC crash on 2026-12-05 06:47 left gamedata.json and its .bak unreadable. The store swallowed
+    the error and saved an empty database over them, losing 444 → 346 maps and 111 → 73 classes. The fullest copy
+    left, from 2026-12-03, is kept in `%APPDATA%\VibeSkua\SkuaSim\recovered\`.
+  - **Now:**
+    - A file that does not load is kept as a dated copy and the .bak is tried.
+    - When nothing loads the store throws, writes `gamedata.load-error.txt` and saves nothing.
+    - The .bak rotates only from a primary that just loaded.
+    - Temp files are flushed to disk before the swap.
+    - No write without the mutex.
+    - A failed flush keeps its delta in memory for the next one.
+  - Collector test 16. **Pending:**
+    - Deploy (version bump + dist zip, clients closed).
+    - The recovery merge (recovered as target, current as source, `MergeInto`), with the user's approval.
 - **Quest prerequisites (user decision, 2026-11-25):** the harvester never forces a quest it cannot accept. Quest-gated sampling only uses quests the account can accept (`IsUnlocked`, requirements met); when a questline is needed it runs autonomously in order (the existing story script) rather than trying to accept a locked quest.
 **Class benchmark (2026-11-28, user request; ✅ phase 1 written, not yet run in game):** `tools/skua/SkuaSim_ClassBench.cs` measures every class of an endgame
 account on the classhall **Testing Dummy** (cell `r4`, level 75, 100M HP; only this target — AoE is a separate test), in a

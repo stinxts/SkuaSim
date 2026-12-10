@@ -16,7 +16,7 @@ Thanks for helping. The SkuaSim Collector is a Skua/VibeSkua plugin that writes 
    - Skua: `%APPDATA%\Skua\plugins\`
 
    Paste the path into the File Explorer address bar to open it.
-3. Start the client. The **SkuaSim Collector** button in the plugins menu shows the status and the collector version, which should be 1.6.1 or newer. If you run several clients, update all of them at the same time: an older collector refuses to write the file once 1.6.0 has moved it to schema v5 (it asks you to update), and only 1.5.0 or newer counts a kill that several of your clients saw once.
+3. Start the client. The **SkuaSim Collector** button in the plugins menu shows the status and the collector version, which should be 1.6.2 or newer (1.6.2 never replaces a database file that does not load, e.g. after a PC crash; it keeps a dated copy and tells you). If you run several clients, update all of them at the same time: an older collector refuses to write the file once 1.6.0 has moved it to schema v5 (it asks you to update), and only 1.5.0 or newer counts a kill that several of your clients saw once.
 
 The collector was built and tested on VibeSkua. It should also work on official Skua, but that has not been fully verified yet. If you use Skua, please report any errors you see.
 
@@ -27,6 +27,33 @@ Play or run bots normally; the collector saves every 30 seconds. To help most:
 - Visit maps and fight monsters that scripts use, especially maps nobody has covered yet.
 - Turn in quests, buy and sell in shops, and rank up classes. Every class and level band counts.
 - Running several clients at once is fine. Each client merges its data into the same file safely, and when several of them fight in the same room, each kill and its drops are counted once (drops are shared in a group), not once per client.
+
+## Class sample script (optional, very helpful)
+
+The zip also has `SkuaSim_ClassSample.cs`. It fights the **Testing Dummy** in `/classhall` with **every class you own**
+for 5 minutes each, so the collector records how each class really fights. Classes that only some players still have
+(rare, seasonal, removed) are the most valuable.
+
+1. Copy `SkuaSim_ClassSample.cs` into `%APPDATA%\VibeSkua\Scripts\SkuaSim\` (create the `SkuaSim` folder; on Skua use
+   `%APPDATA%\Skua\Scripts\SkuaSim\`). It needs the normal Skua scripts (`CoreBots.cs`) in that `Scripts` folder.
+2. Make sure the collector is installed and active, then load and start the script in the client.
+3. Leave it running. It takes about 6-7 minutes per class. You can stop it at any time: it saves after every class and
+   continues where it stopped the next time you start it.
+
+What it does and does not do:
+
+- It equips each class through CoreBots with the class's normal skill rotation (Skua's AdvancedSkills.json, mode Base).
+  It never changes your gear and never uses potions or other consumables.
+- Each class fights in a new private room, alone. If someone else joins, it moves to another room.
+- Only active fighting time counts: time dead or changing rooms does not.
+- Its progress file (`VibeSkua\SkuaSim\class_sample_progress.json`) holds only class names, ranks and times. It never
+  contains your character name.
+- **Classes it takes out of your bank stay in your inventory.** CoreBots does not put classes back in the bank. With
+  many classes in the bank your inventory may fill up; the classes after that are skipped and listed as
+  "inventory full". Free some inventory space first if you can.
+- Member-only classes are skipped on a free account.
+
+When it finishes (or whenever you like), send your data as described below.
 
 ## Send your data
 

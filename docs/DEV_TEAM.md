@@ -54,6 +54,11 @@ The director stops and asks the user before:
   - `data/` is git-ignored, so a worktree has no `data\snapshots\`: the director runs `skuasim test scenarios` after
     the merge.
   - Core tests fall back to the Collector's live `gamedata.json`, so assert on behavior, not on absolute numbers.
+  - A new worktree may start from an old commit: first `git reset --hard <working branch>` (the director names it) and
+    say the base in the report.
+  - Real packet samples are in `%APPDATA%\VibeSkua\SkuaSim\packet_schemas.json` (read only; filter, it is large).
+- **Shared files belong to the director:** PLAN.md, CONTEXT.md, the Collector version, the dist zip and anything in
+  the user's Skua/VibeSkua folders. Developers propose changes to them in the report.
 - **Stay in your task.** Note an unrelated problem in the report and don't fix it on the side.
 - Code, comments, docs and test output are in English. Reports to the director are in Portuguese, because the user
   reads them.
@@ -63,7 +68,9 @@ The director stops and asks the user before:
 ```
 ## <agent> — stage <n>: <task title>
 **Feito:** what changed and where (files, classes, methods), and why this way.
-**Fontes:** the source behind each mechanic or number (file/key, URL, user statement).
+**Fontes:** the source behind each mechanic or number (file/key, URL, user statement) and its confidence:
+packet > official Design Notes > wiki > community guide > user statement.
+**Determinismo/privacidade:** how each was checked.
 **Alternativas descartadas:** what else was considered and why it lost.
 **Testes:** commands run, results, number of attempts if something failed.
 **Riscos:** what could break, invariants touched (determinism, privacy, schema, data tiers).
