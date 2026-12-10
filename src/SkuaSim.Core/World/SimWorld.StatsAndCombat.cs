@@ -244,18 +244,18 @@ public sealed partial class SimWorld
         if (_ctx.Scenario.Player.DamagePerSecond.HasValue)
         {
             var overrideDps = Math.Max(1, _ctx.Scenario.Player.DamagePerSecond.Value);
-            isCrit = _ctx.Rng.NextDouble() < profile.Stats.CriticalChance;
+            isCrit = _ctx.CombatRng.NextDouble() < profile.Stats.CriticalChance;
             var dmgAllMult = profile.GearBoosts.DamageAllMultiplier;
-            return Math.Max(1, (int)Math.Round(overrideDps * dmgAllMult * raceMult * (0.85 + _ctx.Rng.NextDouble() * 0.3)));
+            return Math.Max(1, (int)Math.Round(overrideDps * dmgAllMult * raceMult * (0.85 + _ctx.CombatRng.NextDouble() * 0.3)));
         }
 
         var critChance = profile.Stats.CriticalChance;
         var critMult = Math.Max(1.0, profile.Stats.CriticalMultiplier);
-        isCrit = _ctx.Rng.NextDouble() < critChance;
+        isCrit = _ctx.CombatRng.NextDouble() < critChance;
 
         var expectedCritScale = 1.0 + critChance * (critMult - 1.0);
         var baseTick = (profile.EffectiveDps * raceMult) / Math.Max(1.0, expectedCritScale);
-        var variance = baseTick * (0.85 + _ctx.Rng.NextDouble() * 0.30);
+        var variance = baseTick * (0.85 + _ctx.CombatRng.NextDouble() * 0.30);
         return Math.Max(1, (int)Math.Round(isCrit ? variance * critMult : variance));
     }
 
@@ -432,8 +432,8 @@ public sealed partial class SimWorld
         double healTotal = damageDealt * CombatProfile.LifestealRatio;
         if (CombatProfile.CombatHealPerSecond > 0)
         {
-            var healRoll = CombatProfile.CombatHealPerSecond * (0.90 + _ctx.Rng.NextDouble() * 0.20);
-            if (_ctx.Rng.NextDouble() < CombatProfile.Stats.CriticalChance)
+            var healRoll = CombatProfile.CombatHealPerSecond * (0.90 + _ctx.CombatRng.NextDouble() * 0.20);
+            if (_ctx.CombatRng.NextDouble() < CombatProfile.Stats.CriticalChance)
                 healRoll *= Math.Min(2.0, Math.Max(1.2, CombatProfile.Stats.CriticalMultiplier * 0.7));
             healTotal += healRoll;
         }
@@ -457,14 +457,14 @@ public sealed partial class SimWorld
         // Evasion roll applies in realistic combat mode
         if (!_ctx.Scenario.Player.DamagePerSecond.HasValue || !_ctx.Scenario.Player.MaxHealth.HasValue)
         {
-            if (_ctx.Rng.NextDouble() < CombatProfile.Stats.EvasionChance)
+            if (_ctx.MonsterRng.NextDouble() < CombatProfile.Stats.EvasionChance)
             {
                 PlayerDodges++;
                 return;
             }
         }
 
-        var rawDealt = (int)(avgDamage * (0.8 + _ctx.Rng.NextDouble() * 0.4));
+        var rawDealt = (int)(avgDamage * (0.8 + _ctx.MonsterRng.NextDouble() * 0.4));
         int dealt;
         if (!_ctx.Scenario.Player.DamagePerSecond.HasValue || !_ctx.Scenario.Player.MaxHealth.HasValue)
         {

@@ -63,6 +63,7 @@ internal static class CoreTests
             TestAutoAttackAndSkillRotations(installation, tempDir);
             TestClassSampleScript(runner, tempDir);
             TestClassUnknownsAndPerClassRank(installation, tempDir);
+            TestRngDomainsCombatDoesNotShiftDrops(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -1496,6 +1497,97 @@ internal static class CoreTests
                inactive.SynthesizedData.Any(s => s.Key.StartsWith("droprate:gate beast:990102")),
             "An official drop with no measured rate must use a flagged synthesized chance instead of 0 %");
         Console.WriteLine($"   OK: Gated Fang inactive=0 / active={active.DropsByItem["Gated Fang"]}, Official Pelt synthesized={inactive.DropsByItem["Official Pelt"]}");
+    }
+
+    /// <summary>
+    /// The run's random streams are split per domain (combat, monsters, drops, quests, rooms, script; SimContext,
+    /// StableHash.Of(seed, domain)): two runs that differ only in how many combat and monster-attack rolls each kill
+    /// takes (player DPS and monster HP) must get the same drops per kill, in the same order. With the old single
+    /// Random every extra combat roll shifted the drop rolls.
+    /// </summary>
+    private static void TestRngDomainsCombatDoesNotShiftDrops(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("31. Testing per-domain RNG streams: a combat change does not shift the drops...");
+        const int kills = 24;
+        var script = Path.Combine(tempDir, "RngDomainBot.cs");
+        File.WriteAllText(script, $$"""
+        using System.Linq;
+        using Skua.Core.Interfaces;
+
+        public class RngDomainBot
+        {
+            public void ScriptMain(IScriptInterface bot)
+            {
+                bot.Map.Join("zzrngmap", "r1", "Left");
+                for (int i = 0; i < {{kills}} && !bot.ShouldExit; i++)
+                {
+                    bot.Kill.Monster("Rng Beast");
+                    bot.Log($"KILL{i}=" + string.Join(",", bot.Drops.CurrentDrops.OrderBy(n => n)));
+                    bot.Drops.RejectAll(true);
+                    bot.Sleep(2_000); // single spawn: wait for its respawn (world.monsterRespawnSeconds = 1)
+                }
+            }
+        }
+        """);
+
+        Scenario Make(int dps, int monsterHp) => new()
+        {
+            Name = $"RNG domains dps={dps} hp={monsterHp}",
+            Player = new PlayerSetup { Level = 100, MaxHealth = 1_000_000, DamagePerSecond = dps },
+            Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["zzrngmap"] = new MapSetup
+                {
+                    Cells = new List<string> { "Enter", "r1" },
+                    Monsters = new List<MonsterSetup>
+                    {
+                        new()
+                        {
+                            Name = "Rng Beast", Cell = "r1", MaxHP = monsterHp, Level = 10,
+                            Drops = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                            {
+                                ["Rng Fang"] = 0.5, ["Rng Pelt"] = 0.3, ["Rng Gem"] = 0.1
+                            }
+                        }
+                    }
+                }
+            },
+            World = new WorldSetup { SynthesizeDrops = false, MonsterRespawnSeconds = 1 },
+            Limits = new LimitsSetup { MaxVirtualMinutes = 120, MaxRealSeconds = 60 }
+        };
+
+        SimulationReport Run(int dps, int hp, int seed) =>
+            runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = Make(dps, hp), SeedOverride = seed });
+
+        List<string> DropsPerKill(SimulationReport r) =>
+            r.ScriptLogs.Select(l => l.Text).Where(t => t.StartsWith("KILL")).ToList();
+
+        var slow = Run(400, 4_000, 7);   // ~10 damage ticks (crit + variance rolls) and many monster attacks per kill
+        var fast = Run(50_000, 1_000, 7); // one tick per kill
+        var slowAgain = Run(400, 4_000, 7);
+        var otherSeed = Run(400, 4_000, 8);
+
+        foreach (var r in new[] { slow, fast, slowAgain, otherSeed })
+            Assert(r.Outcome == SimulationOutcome.Completed && r.Kills == kills,
+                $"Each run must complete with {kills} kills ({r.Outcome}: {r.StopReason}, kills={r.Kills})");
+        Assert(slow.FinalState.TotalDamageDealt != fast.FinalState.TotalDamageDealt &&
+               slow.VirtualDuration > fast.VirtualDuration,
+            $"The two variants must roll combat differently (damage {slow.FinalState.TotalDamageDealt} vs {fast.FinalState.TotalDamageDealt}, " +
+            $"virtual time {slow.VirtualDuration} vs {fast.VirtualDuration})");
+
+        var slowDrops = DropsPerKill(slow);
+        var fastDrops = DropsPerKill(fast);
+        Assert(slowDrops.Count == kills && fastDrops.Count == kills, $"Expected {kills} kill logs ({slowDrops.Count}, {fastDrops.Count})");
+        Assert(slowDrops.Any(d => d.EndsWith("=")) && slowDrops.Any(d => !d.EndsWith("=")),
+            "The drop sequence must mix kills with and without drops, or it proves nothing");
+        Assert(slowDrops.SequenceEqual(fastDrops),
+            "A combat change (DPS / monster HP) must not shift the drops: per-kill drops differ\n   slow: " +
+            string.Join(" ", slowDrops) + "\n   fast: " + string.Join(" ", fastDrops));
+        Assert(slowDrops.SequenceEqual(DropsPerKill(slowAgain)) && slow.FinalState.TotalDamageDealt == slowAgain.FinalState.TotalDamageDealt,
+            "Same scenario and seed must repeat drops and combat");
+        Assert(!slowDrops.SequenceEqual(DropsPerKill(otherSeed)), "Another seed must change the drop luck");
+        Console.WriteLine($"   OK: {kills} kills, same drops per kill with damage {slow.FinalState.TotalDamageDealt} vs {fast.FinalState.TotalDamageDealt}; " +
+                          $"drops: {string.Join(" ", slowDrops.Take(6))} ...");
     }
 
     /// <summary>

@@ -924,7 +924,7 @@ public sealed partial class SimWorld
             _recentQueries.Clear();
             Map = BuildMap(name);
             MapName = name;
-            RoomNumber = room ?? _ctx.Rng.Next(1, 30_000);
+            RoomNumber = room ?? _ctx.RoomRng.Next(1, 30_000);
             finalCell = Map.Cells.FirstOrDefault(c => Eq(c, cell)) ?? cell;
             if (Map.Synthesized)
             {
@@ -1701,7 +1701,7 @@ public sealed partial class SimWorld
             foreach (var (itemName, chance) in scenarioDrops)
             {
                 var info = ResolveItem(itemName);
-                if (_ctx.Rng.NextDouble() < chance)
+                if (_ctx.DropRng.NextDouble() < chance)
                 {
                     GiveDrop(info, 1, "scenario drop");
                     dropped.Add(info.ID);
@@ -1770,7 +1770,7 @@ public sealed partial class SimWorld
                     Trace.Synthesize($"droprate:{monster.Name.ToLowerInvariant()}:{drop.ItemID}",
                         $"'{drop.ItemName}' is a known drop of '{monster.Name}' ({why}): using an invented {chance:P0} chance.");
                 }
-                if (_ctx.Rng.NextDouble() >= chance)
+                if (_ctx.DropRng.NextDouble() >= chance)
                     continue;
                 var info = _ctx.Catalog.FindItem(drop.ItemID) ?? new ItemInfo { ID = drop.ItemID, Name = drop.ItemName, Temp = drop.Temp, MaxStack = 1000, Source = DataSource.Captured };
                 // Measured drop size ("dQty") when known, else 1. The legacy TotalQuantity summed the owned stack for
@@ -1804,7 +1804,7 @@ public sealed partial class SimWorld
             var chance = Math.Clamp(Rules.GenericDropChance, 0, 1);
             Trace.Synthesize($"drop:{monster.Name.ToLowerInvariant()}:{id}",
                 $"'{wanted.Info.Name}' drops from '{monster.Name}' with an invented {chance:P0} chance (no captured drop data).");
-            if (_ctx.Rng.NextDouble() < chance)
+            if (_ctx.DropRng.NextDouble() < chance)
             {
                 GiveDrop(wanted.Info, 1, "synthesized drop");
                 dropped.Add(id);
@@ -2193,7 +2193,7 @@ public sealed partial class SimWorld
                 if (rewardItemId > 0 && reward.ID != rewardItemId && q.Rewards!.Any(r => r.ID == rewardItemId))
                     continue;
                 var rate = q.SimpleRewards?.FirstOrDefault(s => s.ID == reward.ID)?.Rate ?? 100.0;
-                if (rewardItemId <= 0 && _ctx.Rng.NextDouble() * 100.0 >= rate)
+                if (rewardItemId <= 0 && _ctx.QuestRng.NextDouble() * 100.0 >= rate)
                     continue;
                 AddToInventory(_ctx.Catalog.FindItem(reward.ID) ?? InfoOf(reward), Math.Max(1, reward.Quantity), $"quest {id} reward");
             }

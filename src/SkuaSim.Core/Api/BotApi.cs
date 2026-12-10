@@ -22,7 +22,7 @@ public sealed class BotApi : ApiBase
 {
     public BotApi(SimContext ctx) : base(ctx)
     {
-        Random = new Random(ctx.Seed);
+        Random = new Random(SkuaSim.Core.World.StableHash.Of(ctx.Seed, SkuaSim.Core.Runtime.RngDomains.Script + "/bot"));
         Version = ctx.SkuaFlavor == "VibeSkua" ? new Version(1, 8, 5, 0) : new Version(1, 4, 4, 4);
     }
 

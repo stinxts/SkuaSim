@@ -60,11 +60,11 @@ public sealed partial class SimClock
         return f != null && ReferenceEquals(f.Clock, this) && !f.Detached ? f : null;
     }
 
-    /// <summary>Seed for a script's <c>new Random()</c>: derived from the run seed and the creation order.</summary>
+    /// <summary>Seed for a script's <c>new Random()</c>: the "script" domain of the run seed plus the creation order.</summary>
     public int NextScriptRandomSeed()
     {
         var n = Interlocked.Increment(ref _scriptRandoms);
-        return unchecked((Context?.Seed ?? 0) * 486_187_739 + n * 16_777_619);
+        return SkuaSim.Core.World.StableHash.Of(Context?.Seed ?? 0, RngDomains.Script + "/" + n.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     /// <summary>
