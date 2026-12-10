@@ -270,8 +270,22 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
   - **Caps:** change now only the logic clamps (Crit/Evasion 0.95/0.90 → 1.0, drop the 4.5× crit multiplier cap);
     haste "first source only" and the 80 % resistance wait for a captured `stu` showing them.
   - **Pre-0 fixes:**
-    - Confirm in Skua.Core.dll whether a class missing from the rotation files gets "generic skills" (its XML docs
-      say so; the 2026-11-26 live run only auto-attacked).
+    - **Confirmed in Skua.Core 2.1.6 (decompiled, 2026-12-09):**
+      - A class missing from UserAdvancedSkills.json, or the name "generic", gets the generic rotation
+        `0 | 1 | 2 | 3 | 4` (UseIfAvailable). `Skills.Start()` with nothing loaded runs that rotation too.
+      - A missing mode falls back to the class's first mode in file order, not to Base (22 classes have no Base).
+      - Only UserAdvancedSkills.json is read; AdvancedSkills.json is only the seed copy when the User file is missing.
+      - A parse error or an invalid mode empties the whole list, so every class goes generic.
+      - The skill timer runs only after `Start`/`StartAdvanced`; `Skills.Stop()` also cancels the auto attack and
+        the target.
+      - The rotation waits for each skill in strict order; rules are inclusive comparisons, and `Aura v0 less` means
+        "aura absent".
+      - Only the first digit of a skill id is parsed.
+      - The 2026-11-26 "only auto attack" was most likely a skill timer never started, not a missing class.
+      - The simulator's "class missing → no skills" (commit 1876519, `RotationMissing`) is wrong. Fixes A-F (generic
+        rotation, first-mode fallback, User file only, executor off until Start, Stop cancels the auto attack and
+        target, LoadAdvanced sets SkillTimeout/SkillUseMode, first-digit parse) go to the simulator; cooldown/GCD
+        in `CanUseSkill` and rule evaluation belong to the vertical slice.
     - `UsesSlot0` ignores rules.
     - `SkillWeight` misses DoT/buff skills without `damage`.
     - Slot-0 `Auto` from a pre-1.6.1 collector or contrib file can win the merge.
@@ -299,9 +313,12 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
     - Temp files are flushed to disk before the swap.
     - No write without the mutex.
     - A failed flush keeps its delta in memory for the next one.
-  - Collector test 16. **Pending:**
-    - Deploy (version bump + dist zip, clients closed).
-    - The recovery merge (recovered as target, current as source, `MergeInto`), with the user's approval.
+  - Collector test 16. Deployed as collector 1.6.2 (2026-12-09).
+  - **Recovered (2026-12-09, user approval):**
+    - The 2026-12-03 database (213979 flushes) was merged with the one restarted on 2026-12-05 (137050) through
+      `MergeInto`, giving 517 maps, 115 classes, 2647 monsters and 13390 items.
+    - The data between 2026-12-03 and 2026-12-05 is lost.
+    - Backups: `gamedata.pre-recovery-20261209.json` and the folder `%APPDATA%\VibeSkua\SkuaSim-backup-20261209-pre-recovery`.
 - **Quest prerequisites (user decision, 2026-11-25):** the harvester never forces a quest it cannot accept. Quest-gated sampling only uses quests the account can accept (`IsUnlocked`, requirements met); when a questline is needed it runs autonomously in order (the existing story script) rather than trying to accept a locked quest.
 **Class benchmark (2026-11-28, user request; ✅ phase 1 written, not yet run in game):** `tools/skua/SkuaSim_ClassBench.cs` measures every class of an endgame
 account on the classhall **Testing Dummy** (cell `r4`, level 75, 100M HP; only this target — AoE is a separate test), in a
