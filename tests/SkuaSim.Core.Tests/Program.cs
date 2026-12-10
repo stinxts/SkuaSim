@@ -66,6 +66,7 @@ internal static class CoreTests
             TestRngDomainsCombatDoesNotShiftDrops(runner, tempDir);
             TestEventDrivenCombat(runner, tempDir);
             TestRealCooldownsAndMana(runner, tempDir);
+            TestAutoAttackAfterSkillAurasAndRules(runner, tempDir);
             AqwWikiClassCatalogTests.Run(tempDir);
             ClassMechanicsSpecTests.Run();
             TestClassOnlyContributions(tempDir);
@@ -1007,9 +1008,10 @@ internal static class CoreTests
         Assert(missing > wFull * 0.9 && missing < wFull * 1.1 && w.Contains("MISSINGMODE=UseIfAvailable"),
             $"A class missing from UserAdvancedSkills.json must run the generic rotation (full damage, UseIfAvailable): {w}");
 
-        // Parser and loader details (Skua.Core 2.1.6): first-digit skill ids, User file only, parse error = all generic.
+        // Parser and loader details (Skua.Core 2.1.6): first-digit skill ids ("12" is skill 1 whose rule text "2" parses
+        // to no rule, B3: ParseUseRule), User file only, parse error = all generic.
         var parsed = SkillRotation.Parse("12 | 3H>50 | 9 | x | 0");
-        Assert(parsed != null && string.Join(",", parsed.SkillIds) == "1,3,0" && string.Join(",", parsed.RuleFlags) == "True,True,False",
+        Assert(parsed != null && string.Join(",", parsed.SkillIds) == "1,3,0" && string.Join(",", parsed.RuleFlags) == "False,True,False",
             $"Only the first digit is the skill id: got [{string.Join(",", parsed?.SkillIds ?? [])}]");
         var onlyUser = AdvancedSkillSets.Load([userSkills, defaultSkills]);
         Assert(onlyUser.Files.Count == 1 && onlyUser.Files[0] == "UserAdvancedSkills.json", "Only the User file must be read");
@@ -1807,6 +1809,164 @@ internal static class CoreTests
         Assert(uses.SequenceEqual(b.FinalState.SkillUses) && a.FinalState.TotalDamageDealt == b.FinalState.TotalDamageDealt,
             "Same scenario and seed must repeat the skill uses exactly");
         Console.WriteLine($"   OK: haste x{h:F2}, GCD {Value("gcd")} ms, skill 1 ready after {Value("cd1")} ms, mana {Value("drain")}; rotation uses {string.Join("/", uses)}");
+    }
+
+    /// <summary>
+    /// Phase 1 stage B3 + the client's auto attack after an offensive skill (Game4000r9.swf <c>World.testAction</c>):
+    /// a skill turns a cancelled auto attack back on; auras, stacks, DoT ticks and passives come only from a class
+    /// mechanics spec (a test fixture here, for the invented bench class); the rotation's use rules are read the way
+    /// Skua.Core 2.1.6 reads them and evaluated on the simulated auras and HP.
+    /// </summary>
+    private static void TestAutoAttackAfterSkillAurasAndRules(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("37. Testing the auto attack after a skill, auras, DoT ticks and evaluated rotation rules...");
+
+        // Rule text exactly as Skua builds it from UserAdvancedSkills.json and parses it back.
+        var json = """
+        [
+          { "skillId": 4, "rules": [
+              { "type": "Health", "value": 70, "comparison": "greater", "isPercentage": true },
+              { "type": "Mana", "value": 70, "comparison": "less", "isPercentage": true },
+              { "type": "Aura", "value": 0, "comparison": "less", "auraName": "Corporeal Ascension", "auraTarget": "self" } ] },
+          { "skillId": 1, "isMultiAura": true, "multiAuraOperator": "OR", "rules": [
+              { "type": "MultiAura", "value": 0, "comparison": "less", "auraName": "Mirrored Pact", "auraTarget": "self" },
+              { "type": "MultiAura", "value": 2, "comparison": "greater", "auraName": "Arcane Pact", "auraTarget": "target" } ] },
+          { "skillId": 2, "isMultiAura": true, "rules": [
+              { "type": "Aura", "value": 0, "comparison": "less", "auraName": "Dropped", "auraTarget": "self" } ] },
+          { "skillId": 3, "skipOnMatch": true, "rules": [ { "type": "Wait", "timeout": 500 } ] }
+        ]
+        """;
+        var text = SkuaRuleText.FromJsonText(json);
+        Assert(text == "4 H>70% M<70% A<\"Corporeal Ascension\" 0 | 1 MA<\"Mirrored Pact\" 0: MA>\"Arcane Pact\" 2 TARGET | 2  | 3 WW500S",
+            $"JSON rules must turn into Skua's text form: {text}");
+        var parsed = SkuaRuleText.ParseSkills(text);
+        Assert(parsed.Select(p => p.SkillId).SequenceEqual([4, 1, 2, 3]), "Skill ids in order");
+        Assert(parsed[0].Rules.Select(r => r.Kind).SequenceEqual([SkillRuleKind.Health, SkillRuleKind.Mana, SkillRuleKind.Aura]) &&
+               parsed[0].Rules[0] is { Greater: true, Value: 70, IsPercentage: true } &&
+               parsed[0].Rules[2].AuraChecks[0] is { AuraName: "corporeal ascension", AuraTarget: "self", Greater: false },
+            "Health > 70 %, Mana < 70 %, self aura absent");
+        Assert(parsed[1].Rules is [{ Kind: SkillRuleKind.MultiAura, AnyOf: true }] && parsed[1].Rules[0].AuraChecks.Count == 2 &&
+               parsed[1].Rules[0].AuraChecks[1] is { AuraTarget: "target", Greater: true, StackCount: 2 },
+            "MultiAura OR with a target check");
+        Assert(parsed[2].Rules is [{ Kind: SkillRuleKind.None }], "Skua drops an Aura rule in a set marked isMultiAura");
+        Assert(parsed[3].Rules is [{ Kind: SkillRuleKind.Wait, Value: 500, ShouldSkip: true }], "Wait 500 ms, skip entry");
+
+        // The bench class's mechanics: a test fixture (the class is invented, so are its numbers).
+        Magnitude M(double v, string unit) => new() { Value = v, Unit = unit, Source = SpecSource.Hand, Quote = "test fixture" };
+        var specs = new ClassSpecsFile
+        {
+            Specs =
+            [
+                new ClassSpec
+                {
+                    Id = "zz-bench-class", Name = "Zz Bench Class",
+                    Members = [new ClassSpecMember { Name = "Zz Bench Class", Slug = "zz-bench-class" }],
+                    Skills =
+                    [
+                        new SkillSpec
+                        {
+                            Name = "Zz Strike", Slot = 1,
+                            Effects =
+                            [
+                                new ApplyAura { Name = "Zz Mark", Target = SpecTarget.Target, Duration = M(8, "s"), MaxStacks = M(3, "stacks") },
+                                new OverTime { Kind = "dot", AuraName = "Zz Burn", Target = SpecTarget.Target, PerTick = M(50, "%"), TickInterval = M(2, "s"), Duration = M(6, "s") }
+                            ]
+                        },
+                        new SkillSpec
+                        {
+                            Name = "Zz Rush", Slot = 2,
+                            Effects = [new ApplyAura { Name = "Zz Haste", Target = SpecTarget.Self, Duration = M(10, "s"), StatMods = [new StatMod { Stat = SpecStat.Haste, Amount = M(20, "%") }] }]
+                        },
+                        new SkillSpec
+                        {
+                            Name = "Zz Focus", Kind = "passive",
+                            Effects = [new ApplyAura { Name = "Zz Passive", StatMods = [new StatMod { Stat = SpecStat.DamageOut, Amount = M(10, "%") }] }]
+                        }
+                    ]
+                }
+            ]
+        };
+        var specsPath = Path.Combine(tempDir, "zz_class_specs.json");
+        specs.Save(specsPath);
+        var noSpecsPath = Path.Combine(tempDir, "no_such_class_specs.json");
+
+        Scenario MakeScenario() => new()
+        {
+            Name = "B3",
+            Player = new PlayerSetup { Level = 100, Class = "Zz Bench Class", ClassRank = 10, MaxHealth = 1_000_000, DamagePerSecond = 1000, Invulnerable = true },
+            Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["zzauramap"] = new MapSetup
+                {
+                    Cells = new List<string> { "Enter", "r1" },
+                    Monsters = new List<MonsterSetup> { new() { Name = "Aura Beast", Cell = "r1", MaxHP = 50_000_000, Level = 10 } }
+                }
+            },
+            World = new WorldSetup { SynthesizeDrops = false },
+            Limits = new LimitsSetup { MaxVirtualMinutes = 30, MaxRealSeconds = 60 }
+        };
+        SimulationReport Run(string script, string specsFile) =>
+            runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = MakeScenario(), SeedOverride = 9, ClassSpecsPath = specsFile });
+
+        // 1. The auto attack after an offensive skill.
+        string Script(string name, string body)
+        {
+            var path = Path.Combine(tempDir, name + ".cs");
+            File.WriteAllText(path, $$"""
+            using Skua.Core.Interfaces;
+            using Skua.Core.Models.Skills;
+
+            public class {{name}}
+            {
+                public void ScriptMain(IScriptInterface bot)
+                {
+                    bot.Map.Join("zzauramap", "r1", "Left");
+                    {{body}}
+                }
+            }
+            """);
+            return path;
+        }
+        var off = Run(Script("AaOff", "bot.Combat.Attack(\"Aura Beast\"); bot.Combat.CancelAutoAttack(); bot.Sleep(20000);"), noSpecsPath);
+        var on = Run(Script("AaOn", "bot.Combat.Attack(\"Aura Beast\"); bot.Combat.CancelAutoAttack(); bot.Sleep(100); bot.Skills.UseSkill(1); bot.Sleep(20000);"), noSpecsPath);
+        var h = 1.0 - Math.Clamp(on.FinalState.Haste, -1.0, 0.5);
+        Assert(off.Outcome == SimulationOutcome.Completed && on.Outcome == SimulationOutcome.Completed, $"Both auto attack scripts must complete ({off.StopReason} / {on.StopReason})");
+        Assert(off.FinalState.SkillUses[0] == 0, $"A cancelled auto attack must not hit: {string.Join("/", off.FinalState.SkillUses)}");
+        Assert(on.FinalState.SkillUses[1] == 1 && on.FinalState.SkillUses[0] >= 20_000 / (2_000 * h) - 1,
+            $"An offensive skill must turn the auto attack back on (its {2_000 * h:F0} ms timer): {string.Join("/", on.FinalState.SkillUses)}");
+        Assert(on.SynthesizedData.Any(s => s.Key.StartsWith("skilltarget:zz bench class:1", StringComparison.Ordinal)),
+            "A skill without a captured target kind must be reported when it decides the auto attack");
+
+        // 2. Auras, stacks, DoT ticks, a passive and rules evaluated on them.
+        var rotation = Script("AuraRotation", """
+            bot.Skills.LoadAdvanced("1 | 2 A>\"Zz Mark\" 3 TARGET | 3 A<\"Zz Haste\" 0 | 4 H<10%", 250, SkillUseMode.UseIfAvailable);
+            bot.Skills.Start();
+            bot.Combat.Attack("Aura Beast");
+            bot.Sleep(60000);
+            bot.Log($"B3 passive={bot.Self.GetAuraStacks("zz passive")} mark={bot.Target.GetAuraStacks("Zz Mark")} burn={bot.Target.HasActiveAura("Zz Burn")}");
+            """);
+        var a = Run(rotation, specsPath);
+        var b = Run(rotation, specsPath);
+        var plain = Run(rotation, noSpecsPath);
+        var line = a.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.Contains("B3 ")) ?? "";
+        var u = a.FinalState.SkillUses;
+        Assert(a.Outcome == SimulationOutcome.Completed, $"The aura rotation must complete ({a.Outcome}: {a.StopReason})");
+        Assert(line.Contains("passive=1") && line.Contains("mark=3") && line.Contains("burn=True"),
+            $"The passive is a permanent self aura; skill 1 stacks Zz Mark to its max of 3 and keeps Zz Burn on the target: {line}");
+        Assert(u[4] == 0, $"H<10% never passes at full HP: skill 4 must never fire: {string.Join("/", u)}");
+        Assert(u[2] > 0 && u[3] > 0 && u[3] < u[1],
+            $"Skill 2 fires once the mark has 3 stacks; skill 3 only while Zz Haste is off: {string.Join("/", u)}");
+        Assert(plain.FinalState.SkillUses[2] == 0 && plain.SynthesizedData.Any(s => s.Key == "rule-aura:zz bench class:zz mark"),
+            $"Without a spec no aura exists, so the 'mark >= 3' entry never fires and the rule is reported: {string.Join("/", plain.FinalState.SkillUses)}");
+        Assert(a.FinalState.AuraTicks >= 60_000 / 2_000 - 2 && a.FinalState.AuraTickDamage > 0 && plain.FinalState.AuraTicks == 0,
+            $"Zz Burn must tick every 2 s while skill 1 keeps it on: {a.FinalState.AuraTicks} ticks, {a.FinalState.AuraTickDamage} damage");
+        Assert(a.SynthesizedData.Any(s => s.Key == "weapon-unit"), "The DoT's weapon damage basis must be reported until B4");
+        Assert(u.SequenceEqual(b.FinalState.SkillUses) && a.FinalState.TotalDamageDealt == b.FinalState.TotalDamageDealt &&
+               a.FinalState.AuraTickDamage == b.FinalState.AuraTickDamage,
+            "Same scenario and seed must repeat the auras, ticks and skill uses exactly");
+        Console.WriteLine($"   OK: auto attack after a skill {on.FinalState.SkillUses[0]} hits (cancelled: {off.FinalState.SkillUses[0]}); " +
+                          $"rotation uses {string.Join("/", u)} (no spec: {string.Join("/", plain.FinalState.SkillUses)}); " +
+                          $"{a.FinalState.AuraTicks} DoT ticks, {a.FinalState.AuraTickDamage:N0} damage; {line}");
     }
 
     /// <summary>

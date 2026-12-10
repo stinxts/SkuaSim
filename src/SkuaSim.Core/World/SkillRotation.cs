@@ -4,8 +4,7 @@ namespace SkuaSim.Core.World;
 
 /// <summary>
 /// A skill rotation as Skua's advanced skill executor runs it: skill slots in order (0 = the slot-0 attack, the
-/// "auto attack"). The simulator reads only which slots the rotation fires; rules (aura, health, mana) are kept as a
-/// flag because auras are not simulated.
+/// "auto attack") and the use rules of each entry, evaluated by the executor (SimWorld.Rules.cs, stage B3).
 /// </summary>
 public sealed class SkillRotation
 {
@@ -28,17 +27,26 @@ public sealed class SkillRotation
     public static SkillRotation Generic(string reason) => new()
     {
         SkillIds = [0, 1, 2, 3, 4],
-        RuleFlags = [false, false, false, false, false],
+        Rules = Enumerable.Repeat(new[] { SkillUseRule.None }, 5).ToList(),
         Source = $"generic rotation ({reason})",
         UseMode = "UseIfAvailable",
         IsGeneric = true
     };
 
     /// <summary>
-    /// Per rotation entry: true when the entry has a use rule (Aura, MultiAura, Health, Mana, Wait...; type "None" is no
-    /// rule). Same order as <see cref="SkillIds"/>; a missing flag means no rule.
+    /// Per rotation entry, its use rules as Skua parses them (<see cref="SkuaRuleText"/>); <see cref="SkillUseRule.None"/>
+    /// alone = no rule. Same order as <see cref="SkillIds"/>; a missing entry means no rule.
     /// </summary>
-    public IReadOnlyList<bool> RuleFlags { get; init; } = [];
+    public IReadOnlyList<SkillUseRule[]> Rules { get; init; } = [];
+
+    /// <summary>
+    /// Per rotation entry: true when the entry has a use rule (Aura, MultiAura, Health, Mana, Wait...). Same order as
+    /// <see cref="SkillIds"/>; a missing flag means no rule.
+    /// </summary>
+    public IReadOnlyList<bool> RuleFlags => Rules.Select(r => r.Length > 0 && r[0].Kind != SkillRuleKind.None).ToList();
+
+    /// <summary>The rules of entry <paramref name="index"/> (<see cref="SkillUseRule.None"/> when it has none).</summary>
+    public SkillUseRule[] RulesAt(int index) => index >= 0 && index < Rules.Count ? Rules[index] : [SkillUseRule.None];
 
     /// <summary>Skill 0 is in the rotation at all, with or without a rule.</summary>
     public bool UsesSlot0 => SkillIds.Contains(0);
@@ -48,42 +56,35 @@ public sealed class SkillRotation
 
     /// <summary>
     /// Skill 0 is in the rotation only with rules, e.g. AdvancedSkills.json "Archivist of Time/Solo": skill 0 only while
-    /// the self aura "Lore Inscribed" has fewer than 1 stack. The simulator does not evaluate rules (auras are not
-    /// simulated yet), so whether and how often it fires is unknown.
+    /// the self aura "Lore Inscribed" has fewer than 1 stack. The executor evaluates the rules (B3); how often it fires
+    /// depends on the auras a class spec gives.
     /// </summary>
     public bool UsesSlot0Conditionally => UsesSlot0 && !UsesSlot0Always;
 
     public string Describe() =>
-        $"{Source} [{string.Join(" | ", SkillIds)}]{(UseMode != null ? $" {UseMode}" : "")}{(HasRules ? " (rules not simulated)" : "")}";
+        $"{Source} [{string.Join(" | ", SkillIds)}]{(UseMode != null ? $" {UseMode}" : "")}{(HasRules ? " (with use rules)" : "")}";
 
     /// <summary>
     /// Parses Skua's rotation text (<c>"4 | 1 | 3M&lt;30 | 2H&lt;30"</c>): each '|' part starts with the skill slot.
     /// Like Skua.Core 2.1.6, only the first character is the skill id (one digit: "12" is skill 1 followed by rule text
-    /// "2"); the rest of the part is its rule text. Null when no part starts with a slot number 0-5.
+    /// "2"); the rest of the part is its rule text (<see cref="SkuaRuleText.ParseUseRule"/>). Null when no part starts
+    /// with a slot number 0-5.
     /// </summary>
-    public static SkillRotation? Parse(string? skills, string? useMode = null, int? skillTimeout = null)
+    public static SkillRotation? Parse(string? skills, string? useMode = null, int? skillTimeout = null) =>
+        string.IsNullOrWhiteSpace(skills) ? null : FromText(skills, $"skill string \"{skills.Trim()}\"", useMode, skillTimeout);
+
+    /// <summary>Builds a rotation from Skua's text form; slots past 5 are dropped. Null when no slot 0-5 is left.</summary>
+    internal static SkillRotation? FromText(string skills, string source, string? useMode, int? skillTimeout)
     {
-        if (string.IsNullOrWhiteSpace(skills))
+        var entries = SkuaRuleText.ParseSkills(skills).Where(e => e.SkillId <= 5).ToList();
+        if (entries.Count == 0)
             return null;
-        var ids = new List<int>();
-        var flags = new List<bool>();
-        foreach (var part in skills.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        var rules = entries.Select(e => e.Rules).ToList();
+        return new SkillRotation
         {
-            if (!char.IsAsciiDigit(part[0]))
-                continue;
-            var id = part[0] - '0';
-            if (id > 5)
-                continue;
-            ids.Add(id);
-            flags.Add(part.Length > 1);
-        }
-        return ids.Count == 0
-            ? null
-            : new SkillRotation
-            {
-                SkillIds = ids, Source = $"skill string \"{skills.Trim()}\"", UseMode = useMode, SkillTimeout = skillTimeout,
-                HasRules = flags.Contains(true), RuleFlags = flags
-            };
+            SkillIds = entries.Select(e => e.SkillId).ToList(), Source = source, UseMode = useMode, SkillTimeout = skillTimeout,
+            Rules = rules, HasRules = rules.Any(r => r[0].Kind != SkillRuleKind.None)
+        };
     }
 }
 
@@ -148,31 +149,19 @@ public sealed class AdvancedSkillSets
                 : (null, null);
             if (set == null)
                 continue;
-            var ids = new List<int>();
-            var flags = new List<bool>();
-            if (set["skills"] is JArray skills)
-                foreach (var s in skills.OfType<JObject>())
-                {
-                    if (s["skillId"]?.Type != JTokenType.Integer)
-                        continue;
-                    var id = s["skillId"]!.Value<int>();
-                    if (id is < 0 or > 5)
-                        continue;
-                    ids.Add(id);
-                    flags.Add(s["rules"] is JArray rules && rules.OfType<JObject>().Any(r => !string.Equals((string?)r["type"], "None", StringComparison.OrdinalIgnoreCase)));
-                }
-            if (ids.Count == 0)
-                continue;
+            // Skua turns the JSON set into its text form and parses that (AdvancedSkillContainer.ConvertSkillsToString,
+            // then AdvancedSkillProvider.Load), so the simulator does the same.
+            var text = set["skills"] is JArray skills
+                ? SkuaRuleText.FromJson(new JArray(skills.OfType<JObject>().Where(s => s["skillId"]?.Type == JTokenType.Integer && s["skillId"]!.Value<int>() >= 0)))
+                : "";
             var fellBack = !string.Equals(modeName, mode, StringComparison.OrdinalIgnoreCase);
-            return new SkillRotation
-            {
-                SkillIds = ids,
-                Source = $"{fileName}: {className.Trim()}/{modeName}{(fellBack ? $" (no '{mode}' mode, first mode used)" : "")}",
-                UseMode = (string?)set["skillUseMode"],
-                SkillTimeout = set["skillTimeout"]?.Type == JTokenType.Integer ? set["skillTimeout"]!.Value<int>() : null,
-                HasRules = flags.Contains(true),
-                RuleFlags = flags
-            };
+            var rotation = SkillRotation.FromText(text,
+                $"{fileName}: {className.Trim()}/{modeName}{(fellBack ? $" (no '{mode}' mode, first mode used)" : "")}",
+                (string?)set["skillUseMode"],
+                set["skillTimeout"]?.Type == JTokenType.Integer ? set["skillTimeout"]!.Value<int>() : null);
+            if (rotation == null)
+                continue;
+            return rotation;
         }
         return null;
     }

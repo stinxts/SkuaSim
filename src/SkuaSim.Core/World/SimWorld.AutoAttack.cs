@@ -205,8 +205,8 @@ public sealed partial class SimWorld
         if (slot0Conditional)
             WarnOnce($"slot0rules:{CurrentClass?.Name}:{Rotation?.Source}",
                 $"Class '{CurrentClass?.Name ?? "?"}': the skill rotation ({Rotation?.Source}) uses skill 0 '{slot0Name}' only " +
-                "under rules (aura/health/mana conditions) that the simulator does not evaluate yet: it is counted as firing, " +
-                "so the class damage is an upper bound.");
+                "under rules (aura/health/mana conditions): its share of the class damage is counted as if it fired at its own " +
+                "cadence, and it deals damage only on the uses the rules allow.");
 
         if (!slot0Auto && executor && !aaFires)
             WarnOnce($"nonauto:{CurrentClass?.Name}:{Rotation?.Source}",

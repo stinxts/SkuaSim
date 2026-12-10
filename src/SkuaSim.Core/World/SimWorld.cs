@@ -34,6 +34,9 @@ public sealed class SimMonster
     public MonsterSetup? Setup { get; init; }
     public bool Synthesized { get; init; }
     public long NextAttackMs { get; set; }
+
+    /// <summary>Auras on this monster (class effects, B3); cleared when it dies.</summary>
+    public AuraState Auras { get; } = new();
     public bool Alive => HP > 0;
 
     /// <summary>Being fought by the player: reported as AQW monster state 2 (scripts such as CoreBots.KillEscherion check it).</summary>
@@ -1353,6 +1356,7 @@ public sealed partial class SimWorld
     {
         monster.HP = 0;
         monster.Engaged = false;
+        monster.Auras.ClearAll();
         Kills++;
         KillsByMonster[monster.Name] = KillsByMonster.GetValueOrDefault(monster.Name) + 1;
 
@@ -1401,6 +1405,7 @@ public sealed partial class SimWorld
         Target = null;
         Deaths++;
         ResetRotation(); // AdvancedSkillProvider.OnPlayerDeath
+        SelfAuras.ClearTemporary();
         DeadUntilMs = Now + Math.Max(1, Rules.PlayerRespawnSeconds) * 1000L;
         Trace.World($"Player died (killed by {killer.Name} in {Cell}). Respawning in {Rules.PlayerRespawnSeconds}s.");
         _ctx.RaiseEvent("PlayerDeath");
@@ -2558,6 +2563,9 @@ public sealed partial class SimWorld
                 PlayerCrits = PlayerCrits,
                 SkillUses = SkillUses.ToArray(),
                 SkillsRefusedForMana = SkillsRefusedForMana,
+                AuraTicks = AuraTicks,
+                AuraTickDamage = AuraTickDamage,
+                AuraTickHealing = AuraTickHealing,
                 PlayerDodges = PlayerDodges,
                 TotalDamageDealt = TotalDamageDealt,
                 TotalHealingDone = TotalHealingDone,
@@ -2630,6 +2638,10 @@ public sealed class WorldSnapshot
     /// <summary>Uses that fired per skill slot 0-5 (B2: real cooldowns, global cooldown, mana).</summary>
     public long[] SkillUses { get; init; } = new long[6];
     public long SkillsRefusedForMana { get; init; }
+    /// <summary>DoT/HoT ticks from class effects (B3), their damage and healing.</summary>
+    public long AuraTicks { get; init; }
+    public long AuraTickDamage { get; init; }
+    public long AuraTickHealing { get; init; }
     public long PlayerDodges { get; init; }
     public long TotalDamageDealt { get; init; }
     public long TotalHealingDone { get; init; }

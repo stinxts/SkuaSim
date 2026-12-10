@@ -162,6 +162,8 @@ public sealed class SimulationReport
         sb.AppendLine($"| Combat (Crits / Dodges / Healed) | {FinalState.PlayerCrits:N0} crits / {FinalState.PlayerDodges:N0} dodges / {FinalState.TotalHealingDone:N0} HP healed |");
         sb.AppendLine($"| Skill uses (slot 0-5) | {string.Join(" / ", FinalState.SkillUses.Select(u => u.ToString("N0")))}" +
                       (FinalState.SkillsRefusedForMana > 0 ? $"; {FinalState.SkillsRefusedForMana:N0} refused for mana" : "") + " |");
+        if (FinalState.AuraTicks > 0)
+            sb.AppendLine($"| Aura ticks (DoT damage / HoT healing) | {FinalState.AuraTicks:N0} ticks / {FinalState.AuraTickDamage:N0} / {FinalState.AuraTickHealing:N0} |");
         sb.AppendLine($"| Monsters Killed | {Kills:N0} |");
         sb.AppendLine($"| Player Deaths | {Deaths:N0} |");
         if (PvpMatchesWon > 0)
