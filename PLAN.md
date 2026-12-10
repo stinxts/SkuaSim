@@ -209,7 +209,11 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
   first real download done 2026-12-10 for the 114 captured classes: 112 complete, 2 partial from wiki markup errors left
   for hand review (PaladinSlayer SHADOW GRASP: description in Range; Thief of Hours EXTERMINATE: one bold over two labels);
   parser now also takes "Location", "Special Effect", "Cool Down", "Rank 10" and the underline span around the bold title;
-  next: the wiki class lists (`--list`) for the classes nobody captured): `skuasim classes-update` downloads the wiki class lists and every class page
+  then the wiki list `--list classes` (373 pages, 279 classes known, 277 with a page: 272 complete, 5 partial, 0 failed;
+  list boxes are read all, not only the first; older pages with skill blocks right after a bold "Skills:" label; "Special
+  Skills", "Alpha Starting Weapon", "Tank Melee", "Stat Mode"). Partial, by hand: the markup errors above, ClawSuit
+  (Jacknife Frost "Mana Cost" without a colon), Glacial Berserker (AC) ("Old" item text inside the skills div). Open:
+  pages with version tabs (Dark BattleMage (Non-Legend), Evolved ClawSuit, Prismatic ClawSuit) need one record per version): `skuasim classes-update` downloads the wiki class lists and every class page
   (rate-limited, cached, resumable; simulations stay offline like `calendar-update`) into `data\aqw_classes.json`: per
   class the parsed fields, the raw Description / Special Effects / Notes text, variants and "same skills as" siblings
   (one spec per skill set), and links to the AdvancedSkills.json name, the captured class and the AE calendar class

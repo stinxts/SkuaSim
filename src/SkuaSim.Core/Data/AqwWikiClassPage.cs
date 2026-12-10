@@ -121,9 +121,18 @@ public static partial class AqwWikiClassPage
     public static List<WikiPageRef> ListEntries(string html)
     {
         var content = ExtractPageContent(html) ?? "";
-        var box = content.IndexOf("<div class=\"list-pages-box\"", StringComparison.Ordinal);
-        if (box >= 0)
-            content = BalancedDivInner(content, box).Inner ?? content;
+        // A list may hold several boxes (/classes: one per letter, the first one empty); read them all.
+        var boxes = new System.Text.StringBuilder();
+        for (var box = content.IndexOf("<div class=\"list-pages-box\"", StringComparison.Ordinal); box >= 0;)
+        {
+            var (inner, end) = BalancedDivInner(content, box);
+            if (inner == null)
+                break;
+            boxes.Append(inner).Append('\n');
+            box = content.IndexOf("<div class=\"list-pages-box\"", end, StringComparison.Ordinal);
+        }
+        if (boxes.Length > 0)
+            content = boxes.ToString();
         return AnchorRegex().Matches(content)
             .Select(m => ToRef(m.Groups["href"].Value, m.Groups["text"].Value))
             .OfType<WikiPageRef>()
@@ -163,6 +172,13 @@ public static partial class AqwWikiClassPage
             skillsHtml = inner ?? "";
             trailer = end < content.Length ? content[end..] : "";
         }
+        else if (LegacySkillBlocks(content) is { } legacy)
+        {
+            // Older pages (e.g. Classic Legion DoomKnight): the same skill blocks follow the "Skills:" label with no wrapper div.
+            header = content[..legacy.Start];
+            skillsHtml = content[legacy.Start..legacy.End];
+            trailer = content[legacy.End..];
+        }
         else
         {
             header = content;
@@ -200,7 +216,7 @@ public static partial class AqwWikiClassPage
     }
 
     private static readonly string[] HeaderLabels =
-        ["Location", "Locations", "Price", "Sellback", "Starting Weapon", "Weapon Damage", "Description", "Stat Model", "Special Effects", "Special Effect", "Skills",
+        ["Location", "Locations", "Price", "Sellback", "Starting Weapon", "Alpha Starting Weapon", "Weapon Damage", "Description", "Stat Model", "Stat Mode", "Tank Melee", "Special Effects", "Special Effect", "Special Skills", "Skills",
          "Rarity", "Base Level", "Required Reputation", "Required Level", "Required Rank", "Note", "Notes"];
 
     private static void ParseHeader(string header, WikiClassRecord record)
@@ -223,8 +239,8 @@ public static partial class AqwWikiClassPage
             switch (f.Label)
             {
                 case "Description": record.Description = f.Raw; break;
-                case "Stat Model": record.StatModel = f.Raw; break;
-                case "Special Effects" or "Special Effect": record.SpecialEffects = f.Raw; break;
+                case "Stat Model" or "Stat Mode": record.StatModel = f.Raw; break; // "Stat Mode": SkyGuard Grenadier
+                case "Special Effects" or "Special Effect" or "Special Skills": record.SpecialEffects = f.Raw; break; // "Special Skills": the Chrono classes
                 case "Weapon Damage":
                     var pct = PercentRegex().Match(f.Raw);
                     record.WeaponDamagePercent = Number(pct.Success ? pct.Groups[1].Value : null, "%", f.Raw, record.Url);
@@ -236,6 +252,32 @@ public static partial class AqwWikiClassPage
     }
 
     private static readonly string[] SkillLabels = ["Rank Needed", "Mana Cost", "Cooldown", "Cool Down", "Type", "Range", "Description", "Notes", "Note"];
+
+    /// <summary>The run of top-level collapsible blocks right after a bold "Skills:" label, or null when the page has none.</summary>
+    private static (int Start, int End)? LegacySkillBlocks(string content)
+    {
+        var label = content.IndexOf("<strong>Skills:</strong>", StringComparison.Ordinal);
+        if (label < 0)
+            return null;
+        const string Block = "<div class=\"collapsible-block\">";
+        var start = content.IndexOf(Block, label, StringComparison.Ordinal);
+        if (start < 0 || StripTags(content[(label + "<strong>Skills:</strong>".Length)..start]).Trim().Length > 0)
+            return null; // only markup may sit between the label and the first block
+        var end = start;
+        while (true)
+        {
+            var next = end;
+            while (next < content.Length && char.IsWhiteSpace(content[next]))
+                next++;
+            if (!content.AsSpan(next).StartsWith(Block, StringComparison.Ordinal))
+                break;
+            var (inner, after) = BalancedDivInner(content, next);
+            if (inner == null)
+                break;
+            end = after;
+        }
+        return end > start ? (start, end) : null;
+    }
 
     private static void ParseSkills(string skillsHtml, WikiClassRecord record)
     {
