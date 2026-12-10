@@ -1655,9 +1655,35 @@ internal static class CoreTests
         var again = Run(Make(progressB, reset: true, minutes: 2, maxVirtualMinutes: 60));
         Assert(again.Outcome == SimulationOutcome.Completed, $"The repeated run must complete ({again.Outcome})");
         Assert(File.ReadAllText(progressB) == firstJson, "Two runs with the same seed must write the same progress JSON");
-        // The room numbers are not compared: the script's "private readonly Random _rng = new()" field is created before
-        // SimHooks.Source is set (SimulationRunner.CreateScriptInstance runs before the script thread binds the clock),
-        // so it is unseeded. Reported to the director; compare them here once that is fixed.
+        // The rooms come from the script's "private readonly Random _rng = new()" field: the clock is bound before the
+        // script class is created, so that field is seeded from the run seed too.
+        Assert(System.Text.RegularExpressions.Regex.Matches(Logs(again), @"Joined classhall-(\d+)\.").Select(m => m.Groups[1].Value).SequenceEqual(rooms),
+            "Two runs with the same seed must pick the same private rooms");
+
+        // Minimal regression for that: a Random created by a field initializer repeats with the seed and follows it.
+        var fieldRandomScript = Path.Combine(dir, "FieldRandomBot.cs");
+        File.WriteAllText(fieldRandomScript, """
+        using System;
+        using Skua.Core.Interfaces;
+
+        public class FieldRandomBot
+        {
+            private readonly Random _r = new();
+
+            public void ScriptMain(IScriptInterface bot)
+            {
+                bot.Log($"field={_r.Next()} local={new Random().Next()}");
+            }
+        }
+        """);
+        string FieldRandom(int seed) => string.Join(" | ", runner.Run(new SimulationRunOptions
+        {
+            ScriptPath = fieldRandomScript, Scenario = new Scenario { Player = new PlayerSetup { Username = "Tester" } }, SeedOverride = seed
+        }).ScriptLogs.Select(l => l.Text).Where(t => t.StartsWith("field=", StringComparison.Ordinal)));
+        var fieldA = FieldRandom(7);
+        Assert(fieldA.StartsWith("field=", StringComparison.Ordinal) && fieldA == FieldRandom(7),
+            $"A field-initializer Random must give the same values in two runs with the same seed ('{fieldA}')");
+        Assert(fieldA != FieldRandom(8), "A field-initializer Random must be seeded from the run seed");
 
         // 4. Edge cases: a member-only class on a free account, and a banked class with a full inventory.
         var edges = Make(Path.Combine(dir, "progress_edges.json"), reset: true, minutes: 1, maxVirtualMinutes: 60);

@@ -352,8 +352,21 @@ public sealed class SimulationRunner
         ctx.World.InitializeFromScenario();
         var initialSnapshot = ctx.World.Snapshot();
 
-        // Find and instantiate the script class containing ScriptMain(IScriptInterface).
-        var (scriptInstance, scriptMainMethod) = CreateScriptInstance(mainAssembly, ctx);
+        // Find and instantiate the script class containing ScriptMain(IScriptInterface). The virtual clock is bound
+        // first, so field initializers use the run's hooks: "private Random _r = new()" gets a seed from the run seed
+        // (the first script seeds, in creation order) and DateTime.Now/Stopwatch fields read virtual time.
+        SkuaSim.Runtime.SimHooks.Source = clock;
+        object scriptInstance;
+        MethodInfo scriptMainMethod;
+        try
+        {
+            (scriptInstance, scriptMainMethod) = CreateScriptInstance(mainAssembly, ctx);
+        }
+        catch
+        {
+            SkuaSim.Runtime.SimHooks.Source = null;
+            throw;
+        }
 
         session.AttachRuntime(ctx, clock, trace);
 
