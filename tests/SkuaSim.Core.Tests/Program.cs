@@ -1690,7 +1690,7 @@ internal static class CoreTests
         var seconds = a.VirtualDuration.TotalSeconds;
         // B2: the DPS is what every source deals at its own cooldown; Skua's generic rotation waits on each entry in turn
         // (here a 10-12 s skill holds the cycle), so the kill can only take longer than 100 s, never shorter.
-        Assert(seconds > 85 && seconds < 400, $"{hp:N0} HP at {dps:N0} DPS must take at least about 100 s of combat, took {seconds:F1} s");
+        Assert(seconds > 85 && seconds < 200, $"{hp:N0} HP at {dps:N0} DPS must take at least about 100 s of combat, took {seconds:F1} s");
         Assert(a.VirtualDuration == b.VirtualDuration && a.FinalState.TotalDamageDealt == b.FinalState.TotalDamageDealt &&
                a.FinalState.PlayerCrits == b.FinalState.PlayerCrits,
             "Same scenario and seed must repeat the combat events exactly");
