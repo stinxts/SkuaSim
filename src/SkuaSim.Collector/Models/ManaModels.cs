@@ -74,7 +74,10 @@ public sealed class CapturedManaStats
         foreach (var key in ByCause.Where(p => p.Value == null).Select(p => p.Key).ToList())
             ByCause.Remove(key);
         foreach (var bucket in ByCause.Values)
+        {
             bucket.Histogram = new SortedDictionary<int, long>(bucket.Histogram ?? new SortedDictionary<int, long>());
+            bucket.Context?.Normalize();
+        }
     }
 
     public CapturedManaStats Clone()
@@ -117,7 +120,8 @@ public static class ManaCauses
     public const string Mixed = "mixed";
 }
 
-/// <summary>Intervals of the own mana that ended in one cause.</summary>
+/// <summary>Intervals of the own mana that ended in one cause. Since 1.8.1 <c>cast:*</c> and <c>taken</c> of the class
+/// aggregate also carry a <see cref="CapturedManaContext"/>.</summary>
 public sealed class CapturedManaBucket
 {
     /// <summary>Intervals (pairs of consecutive values).</summary>
@@ -147,6 +151,15 @@ public sealed class CapturedManaBucket
 
     /// <summary>Intervals whose delta did not fit in the histogram.</summary>
     public long HistogramOverflow { get; set; }
+
+    /// <summary>
+    /// 1.8.1: what the HP-relative mana rule and Mana Consumption need, for <c>cast:*</c> and <c>taken</c> buckets of the
+    /// class aggregate only (<see cref="CapturedManaContext"/>); null for every other bucket, in profiles and in older files.
+    /// </summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public CapturedManaContext? Context { get; set; }
+
+    public CapturedManaContext GetOrAddContext() => Context ??= new CapturedManaContext();
 
     public void Record(int delta, long elapsedMs, long events, long avoided, long crits)
     {
@@ -186,6 +199,227 @@ public sealed class CapturedManaBucket
         Events += o.Events;
         Avoided += o.Avoided;
         Crits += o.Crits;
+        HistogramOverflow += o.HistogramOverflow;
+        if (o.Histogram != null)
+        {
+            foreach (var (delta, count) in o.Histogram)
+                AddToHistogram(delta, count);
+        }
+        if (o.Context != null)
+            GetOrAddContext().Add(o.Context);
+    }
+}
+
+/// <summary>
+/// Collector 1.8.1 (additive, schema stays 6): the context of the <c>cast:&lt;actRef&gt;</c> and <c>taken</c> intervals,
+/// kept as small grids so the HP-relative rule can be fitted later (wiki family "gain mana from all hits… the amount
+/// depends on damage relative to their own HP total"; Harbinger / Soul Cleaver "the lower your health the more").
+/// <para>
+/// Sources (packet_schemas.json): the damage is the <c>hp</c> of the own <c>sarsa</c> results of the actRef that landed on
+/// another entity (casts), or of the monster results on self in <c>sara</c> that landed (taken); own HP is
+/// <c>ct.p.&lt;own&gt;.intHP</c> of the same packet (else the last one sent); own HP max is Skua's
+/// <c>Player.MaxHealth</c> (no <c>ct</c> sample carries <c>intHPMax</c>; the own <c>uotls</c> may); a target's HP max is
+/// the monster's <c>intHPMax</c> from <c>moveToArea.monBranch</c>; Mana Consumption is <c>stu.sta.$cmc</c>, which the
+/// server re-sends alone when an aura changes it (census <c>keys:stu:cmd,sta{$cmc}</c>), so it is the resolved value of
+/// every active cost aura. "Their own HP total" may mean the player's or the target's, so both ratios are kept.
+/// </para>
+/// Bounded: at most <see cref="RatioEdgesPermille"/>.Length ratio cells per grid, 11 HP cells,
+/// <see cref="MaxManaConsumptionStates"/> cost states, <see cref="CapturedManaCell.MaxHistogramValues"/> delta values per cell.
+/// </summary>
+public sealed class CapturedManaContext
+{
+    /// <summary>Lower edges (‰ of an HP max) of the ratio cells; a ratio falls in the last edge ≤ it.</summary>
+    public static readonly int[] RatioEdgesPermille = { 0, 1, 5, 10, 20, 30, 40, 50, 75, 100, 150, 200, 300, 500, 1000 };
+
+    /// <summary>Distinct Mana Consumption values kept; more go to <see cref="OtherManaConsumption"/>.</summary>
+    public const int MaxManaConsumptionStates = 16;
+
+    /// <summary>Key of the Mana Consumption grid when no <c>$cmc</c> was sent since login.</summary>
+    public const string UnknownManaConsumption = "?";
+
+    /// <summary>Key of the Mana Consumption grid past <see cref="MaxManaConsumptionStates"/> values.</summary>
+    public const string OtherManaConsumption = "other";
+
+    /// <summary>Intervals recorded here.</summary>
+    public long Samples { get; set; }
+
+    /// <summary>Own damage dealt by the cast (or landed damage taken), summed over the intervals.</summary>
+    public long DamageSum { get; set; }
+
+    /// <summary>Intervals with own HP max known (they are in <see cref="ByOwnHpRatio"/>).</summary>
+    public long OwnHpMaxKnown { get; set; }
+
+    /// <summary>Intervals with the own current HP known as well (they are in <see cref="ByHpPercent"/>).</summary>
+    public long OwnHpKnown { get; set; }
+
+    /// <summary>Cast intervals whose every damaged target had a known HP max (they are in <see cref="ByTargetHpRatio"/>).</summary>
+    public long TargetHpMaxKnown { get; set; }
+
+    /// <summary>Key: lower edge (‰) of damage / own HP max. Cell ratios: that ratio in ‰.</summary>
+    public SortedDictionary<int, CapturedManaCell> ByOwnHpRatio { get; set; } = new();
+
+    /// <summary>Key: lower edge (‰) of Σ damage on a target / that target's HP max (casts only). Cell ratios: that ratio in ‰.</summary>
+    public SortedDictionary<int, CapturedManaCell> ByTargetHpRatio { get; set; } = new();
+
+    /// <summary>Key: own current HP in % of the max, floored to 10 (0…100; 100 = full). Cell ratios: damage / own HP max in ‰.</summary>
+    public SortedDictionary<int, CapturedManaCell> ByHpPercent { get; set; } = new();
+
+    /// <summary>Key: the own <c>$cmc</c> (invariant, up to 3 decimals) at the interval. Cell ratios: damage / own HP max in ‰.</summary>
+    public SortedDictionary<string, CapturedManaCell> ByManaConsumption { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Intervals where every result missed or was avoided (a cast whose every result was a miss/dodge, or monster attacks
+    /// on self that were all avoided): the community says a missed attack costs no mana. They are also in the other
+    /// grids (at ratio 0, as a buff with no damage is), so compare this cell with ratio cell 0.
+    /// </summary>
+    public CapturedManaCell AllAvoided { get; set; } = new();
+
+    /// <summary>Ratio cell key: the last edge of <see cref="RatioEdgesPermille"/> not above <paramref name="permille"/>.</summary>
+    public static int RatioCell(long permille)
+    {
+        var key = RatioEdgesPermille[0];
+        foreach (var edge in RatioEdgesPermille)
+        {
+            if (permille >= edge)
+                key = edge;
+        }
+        return key;
+    }
+
+    /// <summary>HP cell key: <paramref name="hp"/> / <paramref name="hpMax"/> in %, floored to 10 and clamped to 0…100.</summary>
+    public static int HpPercentCell(int hp, int hpMax) =>
+        (int)Math.Clamp(hp * 100L / hpMax / 10 * 10, 0, 100);
+
+    /// <summary>Records one interval. Ratios in ‰; null = unknown.</summary>
+    public void Record(int delta, long damage, bool allAvoided, long? ownRatioPermille, int? hpPercentCell,
+        long? targetRatioPermille, string manaConsumption)
+    {
+        Samples++;
+        DamageSum += Math.Max(0, damage);
+        if (ownRatioPermille.HasValue)
+        {
+            OwnHpMaxKnown++;
+            Cell(ByOwnHpRatio, RatioCell(ownRatioPermille.Value)).Record(delta, ownRatioPermille);
+        }
+        if (hpPercentCell.HasValue && ownRatioPermille.HasValue)
+        {
+            OwnHpKnown++;
+            Cell(ByHpPercent, hpPercentCell.Value).Record(delta, ownRatioPermille);
+        }
+        if (targetRatioPermille.HasValue)
+        {
+            TargetHpMaxKnown++;
+            Cell(ByTargetHpRatio, RatioCell(targetRatioPermille.Value)).Record(delta, targetRatioPermille);
+        }
+        CostCell(manaConsumption).Record(delta, ownRatioPermille);
+        if (allAvoided)
+            AllAvoided.Record(delta, ownRatioPermille);
+    }
+
+    private static CapturedManaCell Cell<TKey>(SortedDictionary<TKey, CapturedManaCell> grid, TKey key) where TKey : notnull
+    {
+        if (!grid.TryGetValue(key, out var cell))
+            grid[key] = cell = new CapturedManaCell();
+        return cell;
+    }
+
+    private CapturedManaCell CostCell(string key)
+    {
+        if (!ByManaConsumption.ContainsKey(key) && ByManaConsumption.Count >= MaxManaConsumptionStates)
+            key = OtherManaConsumption;
+        return Cell(ByManaConsumption, key);
+    }
+
+    public void Add(CapturedManaContext o)
+    {
+        Samples += o.Samples;
+        DamageSum += o.DamageSum;
+        OwnHpMaxKnown += o.OwnHpMaxKnown;
+        OwnHpKnown += o.OwnHpKnown;
+        TargetHpMaxKnown += o.TargetHpMaxKnown;
+        AddGrid(ByOwnHpRatio, o.ByOwnHpRatio, key => Cell(ByOwnHpRatio, RatioCell(key)));
+        AddGrid(ByTargetHpRatio, o.ByTargetHpRatio, key => Cell(ByTargetHpRatio, RatioCell(key)));
+        AddGrid(ByHpPercent, o.ByHpPercent, key => Cell(ByHpPercent, Math.Clamp(key / 10 * 10, 0, 100)));
+        AddGrid(ByManaConsumption, o.ByManaConsumption, CostCell);
+        if (o.AllAvoided != null)
+            AllAvoided.Add(o.AllAvoided);
+    }
+
+    // A loaded file's keys go through the same cell functions, so a hand-edited key cannot grow a grid past its bound.
+    private static void AddGrid<TKey>(SortedDictionary<TKey, CapturedManaCell> _, SortedDictionary<TKey, CapturedManaCell>? src,
+        Func<TKey, CapturedManaCell> cellFor) where TKey : notnull
+    {
+        if (src == null)
+            return;
+        foreach (var (key, cell) in src)
+        {
+            if (cell != null)
+                cellFor(key).Add(cell);
+        }
+    }
+
+    /// <summary>Gives null members of a loaded record their empty defaults (and re-bounds the grids).</summary>
+    public void Normalize()
+    {
+        var copy = new CapturedManaContext();
+        copy.Add(this);
+        ByOwnHpRatio = copy.ByOwnHpRatio;
+        ByTargetHpRatio = copy.ByTargetHpRatio;
+        ByHpPercent = copy.ByHpPercent;
+        ByManaConsumption = copy.ByManaConsumption;
+        AllAvoided = copy.AllAvoided;
+    }
+}
+
+/// <summary>One cell of a <see cref="CapturedManaContext"/> grid: the mana deltas of the intervals that fell in it.</summary>
+public sealed class CapturedManaCell
+{
+    /// <summary>Distinct delta values kept per cell; more go to <see cref="HistogramOverflow"/>.</summary>
+    public const int MaxHistogramValues = 16;
+
+    public long Samples { get; set; }
+
+    /// <summary>Sum of the mana change (new − previous), signed.</summary>
+    public long DeltaSum { get; set; }
+
+    /// <summary>Intervals with a known ratio (see the grid's doc for which ratio), and the sum of those ratios in ‰.</summary>
+    public long RatioSamples { get; set; }
+
+    public long RatioPermilleSum { get; set; }
+
+    public SortedDictionary<int, long> Histogram { get; set; } = new();
+
+    public long HistogramOverflow { get; set; }
+
+    public void Record(int delta, long? ratioPermille)
+    {
+        Samples++;
+        DeltaSum += delta;
+        if (ratioPermille.HasValue)
+        {
+            RatioSamples++;
+            RatioPermilleSum += ratioPermille.Value;
+        }
+        AddToHistogram(delta, 1);
+    }
+
+    private void AddToHistogram(int delta, long count)
+    {
+        Histogram ??= new SortedDictionary<int, long>();
+        if (Histogram.TryGetValue(delta, out var n))
+            Histogram[delta] = n + count;
+        else if (Histogram.Count < MaxHistogramValues)
+            Histogram[delta] = count;
+        else
+            HistogramOverflow += count;
+    }
+
+    public void Add(CapturedManaCell o)
+    {
+        Samples += o.Samples;
+        DeltaSum += o.DeltaSum;
+        RatioSamples += o.RatioSamples;
+        RatioPermilleSum += o.RatioPermilleSum;
         HistogramOverflow += o.HistogramOverflow;
         if (o.Histogram != null)
         {

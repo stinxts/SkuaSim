@@ -482,6 +482,20 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       entries `class|rank|w<ItemID>` with `weaponId`/`weaponName`/`weaponRange`; the worn weapon is put back. Version 1
       progress resumes with only the missing steps. Options: `ManaPhase`, `ManaPhaseSeconds`, `WeaponPass`,
       `WeaponPassMinutes`, `WeaponPassMaxWeapons`, `WeaponPassWeapons`.
+    - **C1d collector 1.8.1: mana context (2026-12-10, Calamitas, Collector test 20, no schema change; not deployed):**
+      closes the gap named in the mana research (no own damage / HP / cost state in the buckets). `cast:*` and `taken`
+      buckets of the class aggregate (not the profiles: size) carry `Context` (`CapturedManaContext`,
+      `Models/ManaModels.cs`): `DamageSum`, and cells (`Samples`, `DeltaSum`, `RatioSamples`/`RatioPermilleSum`, delta
+      histogram ≤ 16) by damage / own HP max (‰, 15 edges 0…1000), Σ damage / target HP max (casts; "their own HP total"
+      is ambiguous, so both), own HP % (floor 10; 100 = full) and Mana Consumption (`$cmc`, ≤ 16 values + `other`, `?`
+      before any), plus `AllAvoided` (every result missed/dodged). Sources: `sarsa[].a[].hp`/`type`/`tInf`,
+      `sara[].actionResult` on self, `ct.p.<own>.intHP` (else the last one), HP max from Skua `Player.MaxHealth` (no
+      `ct` sample has `intHPMax`), target max from `moveToArea.monBranch.intHPMax`, `stu.sta.$cmc` (re-sent alone when an
+      aura changes it: census `keys:stu:cmd,sta{$cmc}` 285k, so it is the resolved value of every active cost aura;
+      only `$cmc` 1 seen in samples). **No real own-cast miss exists in packet_schemas.json** (51 `miss` / 78 `dodge` are
+      all monster attacks), so 1.8.1 counts own result types (`mana:selfResultType:<type>` in CommandCounts) and samples
+      `ct_self_cast_avoided`; the cast all-avoided path is tested only after such a sample arrives (taken all-avoided is
+      tested with a real packet).
     - **Data merger (proposal, to agree with the user):** today `import-data` keeps one export per contributor in
       `data\contrib\` and every load merges them in memory. To add: accept raw `gamedata.json` files (not only
       Export-for-Sharing zips; an ID-less file gets a contributor ID from its content hash) and class-only files; a

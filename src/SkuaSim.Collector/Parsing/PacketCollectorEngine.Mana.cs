@@ -16,6 +16,9 @@ public sealed partial class PacketCollectorEngine
     private int _selfIntState = -1;
     private int _selfMaxMana;
 
+    /// <summary>1.8.1: sample category of a <c>ct</c> with an own cast result that missed or was avoided.</summary>
+    public const string OwnCastAvoidedCategory = "ct_self_cast_avoided";
+
     /// <summary>How many own mana values were filed in a bucket this session.</summary>
     public int SessionManaIntervals { get; private set; }
 
@@ -136,9 +139,48 @@ public sealed partial class PacketCollectorEngine
 
         var c = classify();
         var delta = mp - previous;
-        aggregate.GetOrAdd(c.Cause).Record(delta, elapsedMs, c.Events, c.Avoided, c.Crits);
+        var bucket = aggregate.GetOrAdd(c.Cause);
+        bucket.Record(delta, elapsedMs, c.Events, c.Avoided, c.Crits);
         profile?.GetOrAdd(c.Cause).Record(delta, elapsedMs, c.Events, c.Avoided, c.Crits);
+        // 1.8.1: the context grids go to the class aggregate only (they are normalized by the own HP max already; per
+        // profile they would multiply the file size for little gain).
+        if (c.HasContext)
+            RecordManaContext(bucket.GetOrAddContext(), self, delta, c);
         SessionManaIntervals++;
+    }
+
+    /// <summary>
+    /// 1.8.1: own damage, own HP / HP max and Mana Consumption of a <c>cast:*</c> / <c>taken</c> interval. Own HP: the
+    /// packet's <c>intHP</c>, else the last one the player-HP parser kept (it runs after this, so it is the previous
+    /// packet's). HP max: the packet's <c>intHPMax</c> (own <c>uotls</c>), else Skua's <c>Player.MaxHealth</c>.
+    /// </summary>
+    private void RecordManaContext(CapturedManaContext context, JObject self, int delta, ManaClassification c)
+    {
+        var hpMax = ParseInt(self["intHPMax"], 0);
+        if (hpMax <= 0)
+            hpMax = _currentMaxHealth;
+        var hp = self["intHP"] != null ? ParseInt(self["intHP"], -1) : _lastSelfHp;
+        long? ownRatio = hpMax > 0 ? c.Damage * 1000L / hpMax : null;
+        int? hpCell = hpMax > 0 && hp > 0 ? CapturedManaContext.HpPercentCell(hp, hpMax) : null;
+        var cmc = _sta.TryGetValue("$cmc", out var v) && double.IsFinite(v)
+            ? Math.Round(v, 3).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+            : CapturedManaContext.UnknownManaConsumption;
+        context.Record(delta, c.Damage, c.AllAvoided, ownRatio, hpCell, c.TargetRatioPermille, cmc);
+    }
+
+    /// <summary>Σ damage / target HP max in ‰ for one landed own result; null when the target's HP max is unknown.</summary>
+    private long? TargetRatioPermille(string target, long damage)
+    {
+        if (!target.StartsWith("m:", StringComparison.OrdinalIgnoreCase) || !int.TryParse(target.AsSpan(2), out var monMapId))
+            return null;
+        return _mapMonsters.TryGetValue(monMapId, out var st) && st.MaxHP > 0 ? damage * 1000L / st.MaxHP : null;
+    }
+
+    /// <summary>Server result types seen on own casts are counted (census), so the miss vocabulary of own casts is confirmed.</summary>
+    private void CountOwnResultType(string type)
+    {
+        var safe = type.Length is > 0 and <= 12 && type.All(char.IsAsciiLetterLower) ? type : "<other>";
+        SchemaSampler.CountCommand("mana:selfResultType:" + safe);
     }
 
     private void ManaStatsFor(CapturedClassProfile cls, out CapturedManaStats aggregate, out CapturedManaStats? profile)
@@ -154,9 +196,20 @@ public sealed partial class PacketCollectorEngine
             cls.ManaByProfile[key] = profile = new CapturedManaStats();
     }
 
-    private readonly record struct ManaClassification(string Cause, long Events, long Avoided, long Crits)
+    /// <summary>
+    /// The cause of an interval. 1.8.1: <see cref="HasContext"/> (casts and taken) with the damage dealt / landed on self,
+    /// whether every result was avoided, and Σ damage / target HP max in ‰ (casts; null when a damaged target's max is unknown).
+    /// </summary>
+    private readonly record struct ManaClassification(string Cause, long Events, long Avoided, long Crits,
+        bool HasContext = false, long Damage = 0, bool AllAvoided = false, long? TargetRatioPermille = null)
     {
         public static ManaClassification Single(string cause) => new(cause, 0, 0, 0);
+    }
+
+    private struct CastTally
+    {
+        public long Results, Avoided, Crits, Damage, TargetRatio;
+        public bool TargetRatioUnknown;
     }
 
     private static bool IsAvoidedType(string type) => type is "miss" or "m" or "dodge" or "d";
@@ -168,8 +221,9 @@ public sealed partial class PacketCollectorEngine
     /// </summary>
     private ManaClassification ClassifyCombatTickForMana(JObject dataObj)
     {
-        var casts = new Dictionary<string, (long Results, long Avoided, long Crits)>(StringComparer.Ordinal);
-        long takenLanded = 0, takenAvoided = 0;
+        var casts = new Dictionary<string, CastTally>(StringComparer.Ordinal);
+        long takenLanded = 0, takenAvoided = 0, takenDamage = 0;
+        var castAvoided = false;
         var ally = false;
         var tick = false;
         var aura = false;
@@ -197,9 +251,14 @@ public sealed partial class PacketCollectorEngine
             if (caster.StartsWith("m:", StringComparison.OrdinalIgnoreCase))
             {
                 if (IsAvoidedType(type))
+                {
                     takenAvoided++;
+                }
                 else
+                {
                     takenLanded++;
+                    takenDamage += Math.Max(0, ParseInt(act["hp"], 0));
+                }
             }
             else if (caster.StartsWith("p:", StringComparison.OrdinalIgnoreCase))
             {
@@ -228,12 +287,32 @@ public sealed partial class PacketCollectorEngine
                         if (string.IsNullOrWhiteSpace(actRef))
                             actRef = "?";
                         var type = (r["type"]?.ToString() ?? string.Empty).ToLowerInvariant();
+                        CountOwnResultType(type);
+                        var avoided = IsAvoidedType(type);
+                        castAvoided |= avoided;
                         casts.TryGetValue(actRef, out var n);
-                        casts[actRef] = (n.Results + 1, n.Avoided + (IsAvoidedType(type) ? 1 : 0), n.Crits + (type == "crit" ? 1 : 0));
+                        n.Results++;
+                        if (avoided)
+                            n.Avoided++;
+                        if (type == "crit")
+                            n.Crits++;
+                        // Damage: a landed result with positive hp on another entity (heals are negative, self-damage
+                        // such as a self-hurting skill is on self).
+                        var target = r["tInf"]?.ToString() ?? string.Empty;
+                        var hp = ParseInt(r["hp"], 0);
+                        if (!avoided && hp > 0 && target.Length > 0 && !IsSelfEntityRef(target))
+                        {
+                            n.Damage += hp;
+                            if (TargetRatioPermille(target, hp) is { } ratio)
+                                n.TargetRatio += ratio;
+                            else
+                                n.TargetRatioUnknown = true;
+                        }
+                        casts[actRef] = n;
                         any = true;
                     }
                     if (!any)
-                        casts.TryAdd("?", (0, 0, 0));
+                        casts.TryAdd("?", default);
                 }
                 else
                 {
@@ -253,16 +332,23 @@ public sealed partial class PacketCollectorEngine
                 Result(entry, null);
         }
 
+        // A real sample of an own cast with a missed/avoided result (none in packet_schemas.json up to 1.8.0).
+        if (castAvoided)
+            SchemaSampler.TryCapture(OwnCastAvoidedCategory, "ct", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
+
         var kinds = casts.Count + (takenLanded + takenAvoided > 0 ? 1 : 0) + (ally ? 1 : 0) + (tick ? 1 : 0);
         if (kinds > 1)
             return ManaClassification.Single(ManaCauses.Mixed);
         if (casts.Count == 1)
         {
             var (actRef, n) = casts.First();
-            return new ManaClassification(ManaCauses.CastPrefix + actRef, n.Results, n.Avoided, n.Crits);
+            return new ManaClassification(ManaCauses.CastPrefix + actRef, n.Results, n.Avoided, n.Crits,
+                HasContext: true, Damage: n.Damage, AllAvoided: n.Results > 0 && n.Avoided == n.Results,
+                TargetRatioPermille: n.TargetRatioUnknown ? null : n.TargetRatio);
         }
         if (takenLanded + takenAvoided > 0)
-            return new ManaClassification(ManaCauses.Taken, takenLanded, takenAvoided, 0);
+            return new ManaClassification(ManaCauses.Taken, takenLanded, takenAvoided, 0,
+                HasContext: true, Damage: takenDamage, AllAvoided: takenLanded == 0);
         if (ally)
             return ManaClassification.Single(ManaCauses.Ally);
         if (tick)
