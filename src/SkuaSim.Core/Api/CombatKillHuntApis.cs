@@ -368,8 +368,14 @@ public sealed class SkillsApi : ApiBase
 
     public void Resume() => World.SetSkillExecutorRunning(true);
     public void Pause() => World.SetSkillExecutorRunning(false);
-    public void LoadAdvanced(string skills, int skillTimeout, SkillUseMode skillMode) =>
-        World.SetRotation(SkillRotation.Parse(skills, skillMode.ToString()), $"skill string \"{skills}\"");
+    // Skua.Core 2.1.6: LoadAdvanced sets SkillTimeout and SkillUseMode from its arguments (string form) or from the class
+    // set in UserAdvancedSkills.json (class form); a class missing from the file gets the generic rotation (UseIfAvailable).
+    public void LoadAdvanced(string skills, int skillTimeout, SkillUseMode skillMode)
+    {
+        SkillTimeout = skillTimeout;
+        SkillUseMode = skillMode;
+        World.SetRotation(SkillRotation.Parse(skills, skillMode.ToString(), skillTimeout), $"skill string \"{skills}\"");
+    }
     public void LoadAdvanced(string className, bool autoEquip, ClassUseMode useMode) => LoadAdvanced(className, useMode.ToString(), autoEquip);
     public void LoadAdvanced(string className, string mode, bool autoEquip)
     {
@@ -379,7 +385,15 @@ public sealed class SkillsApi : ApiBase
             if (item != null)
                 World.Equip(item.ID);
         }
-        World.SetRotation(Ctx.AdvancedSkills.Find(className, mode), $"class '{className}' mode {mode}");
+        var rotation = string.Equals(className?.Trim(), "generic", StringComparison.OrdinalIgnoreCase)
+            ? SkillRotation.Generic("class name \"generic\"")
+            : Ctx.AdvancedSkills.Find(className, mode);
+        World.SetRotation(rotation, $"class '{className}' mode {mode}");
+        var loaded = World.Rotation!;
+        if (Enum.TryParse<SkillUseMode>(loaded.UseMode, true, out var useMode))
+            SkillUseMode = useMode;
+        if (loaded.SkillTimeout is { } timeout)
+            SkillTimeout = timeout;
     }
     // Skua: StartAdvanced = LoadAdvanced + Start (the skill thread). CoreBots.EquipClass uses the class form.
     public void StartAdvanced(string skills, int skillTimeout, SkillUseMode skillMode)
@@ -398,6 +412,6 @@ public sealed class SkillsApi : ApiBase
         Start();
     }
     public void Start() => World.SetSkillExecutorRunning(true);
-    public void Stop() => World.SetSkillExecutorRunning(false);
+    public void Stop() => World.StopSkills();
     public void UseBaseProvider() { }
 }

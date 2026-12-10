@@ -99,6 +99,10 @@ public sealed class ComputedCombatProfile
     public bool UsesCapturedClassData { get; init; }
     public int CapturedSkillCount { get; init; }
     public long CapturedSamples { get; init; }
+    /// <summary>The invented archetype values the profile used (see <see cref="StatEngine.ResolveArchetype(string, CapturedClassProfile?, out string)"/>).</summary>
+    public ClassArchetype? Archetype { get; init; }
+    /// <summary>How the archetype was chosen, e.g. <c>table row "mage"</c>.</summary>
+    public string ArchetypeBasis { get; init; } = string.Empty;
     /// <summary>Which collected combat profile was blended (empty = none compatible with this character).</summary>
     public string ObservedCombatMatch { get; init; } = string.Empty;
 }
@@ -136,7 +140,7 @@ public static class StatEngine
         var normalizedClass = string.IsNullOrWhiteSpace(className) ? "Warrior" : className.Trim();
 
         var capturedClass = catalog.FindClassProfile(normalizedClass);
-        var archetype = ResolveArchetype(normalizedClass, capturedClass);
+        var archetype = ResolveArchetype(normalizedClass, capturedClass, out var archetypeBasis);
 
         InventoryItem? weapon = null, clsItem = null, helm = null, cape = null;
         foreach (var item in equippedItems)
@@ -317,19 +321,24 @@ public static class StatEngine
             : rDex * 0.14 + rInt * 0.05 + rLck * 0.04;
         var haste = (float)Math.Clamp(statHaste + archetype.PassiveHasteBonus + bonusHaste, 0.0, 0.50);
 
+        // Caps (PLAN.md "Every AQW class", revised 2026-12-09, user decision): crit and evasion are chances, so only the
+        // logical bound of 100 % applies; the former 95 % / 90 % caps and the 4.5x crit multiplier cap had no source and
+        // were removed. Haste (50 %) and the damage reduction cap are kept until a captured stu packet shows them.
+        const double MaxChance = 1.0;
+
         // Crit Chance
         double statCrit = 0.05 + (archetype.DamageKind == ClassDamageKind.Magic
             ? rWis * 0.12 + rLck * 0.18 + rInt * 0.04
             : rStr * 0.10 + rLck * 0.18 + rDex * 0.04);
-        var critChance = (float)Math.Clamp(statCrit + archetype.PassiveCritBonus + bonusCrit, 0.01, 0.95);
+        var critChance = (float)Math.Clamp(statCrit + archetype.PassiveCritBonus + bonusCrit, 0.01, MaxChance);
 
-        // Crit Multiplier
+        // Crit Multiplier (no upper cap, see above)
         double statCritMult = 1.50 + rLck * 1.15;
-        var critMult = (float)Math.Clamp(statCritMult + archetype.PassiveCritMultBonus + bonusCritMult, 1.25, 4.50);
+        var critMult = (float)Math.Max(statCritMult + archetype.PassiveCritMultBonus + bonusCritMult, 1.25);
 
         // Evasion/Dodge Chance
         double statDodge = 0.04 + rDex * 0.14 + rWis * 0.08 + rLck * 0.03;
-        var evasion = (float)Math.Clamp(statDodge + archetype.PassiveDodgeBonus + bonusDodge, 0.01, 0.90);
+        var evasion = (float)Math.Clamp(statDodge + archetype.PassiveDodgeBonus + bonusDodge, 0.01, MaxChance);
 
         // Blend observed Collector dodge/crit rates only from characters in the same level band with the same
         // enhancement patterns (Phase 3.5 item 16): an endgame VHL's gear must not inflate a level-30 VHL.
@@ -341,9 +350,9 @@ public static class StatEngine
         if (observed is { } obs)
         {
             if (obs.AttacksTaken >= 20)
-                evasion = (float)Math.Clamp(evasion * 0.6 + obs.ObservedDodgeRate * 0.4, 0.01, 0.90);
+                evasion = (float)Math.Clamp(evasion * 0.6 + obs.ObservedDodgeRate * 0.4, 0.01, MaxChance);
             if (obs.Hits + obs.Crits >= 20)
-                critChance = (float)Math.Clamp(critChance * 0.65 + obs.ObservedCritRate * 0.35, 0.01, 0.95);
+                critChance = (float)Math.Clamp(critChance * 0.65 + obs.ObservedCritRate * 0.35, 0.01, MaxChance);
         }
 
         // Max Health from AQW level formula + END * 5
@@ -447,53 +456,60 @@ public static class StatEngine
             UsesCapturedClassData = capturedClass != null,
             CapturedSkillCount = capturedClass?.Skills.Count ?? 0,
             CapturedSamples = capturedClass?.SamplesObserved ?? 0,
+            Archetype = archetype,
+            ArchetypeBasis = archetypeBasis,
             ObservedCombatMatch = observedMatch?.Description ?? string.Empty
         };
     }
 
-    public static ClassArchetype ResolveArchetype(string className, CapturedClassProfile? captured)
+    /// <summary>
+    /// SkuaSim's built-in class archetype table, matched by substring in this order. Its numbers (DPS multiplier,
+    /// self-heal, passive crit/haste/dodge bonuses, damage reduction) have no captured or wiki source, so the simulator
+    /// reports them with <c>Trace.Synthesize("class-archetype:&lt;class&gt;")</c> until the class effect model replaces them.
+    /// </summary>
+    private static readonly (string[] Keys, ClassArchetype Archetype)[] ArchetypeTable =
+    {
+        (["yami no ronin"], new(AqwStatModel.DodgeMelee, ClassDamageKind.Physical, 2.55, 0.06, 0.10, 0.25, 0.20, 0.55, 0.10)),
+        (["chrono assassin", "horc evader", "great thief"], new(AqwStatModel.DodgeMelee, ClassDamageKind.Physical, 2.00, 0.08, 0.12, 0.20, 0.25, 0.48, 0.10)),
+        (["void highlord"], new(AqwStatModel.TankMelee, ClassDamageKind.Physical, 3.20, 0.35, 0.18, 0.45, 0.25, 0.08, 0.45)),
+        (["chaos avenger", "verus doomknight"], new(AqwStatModel.TankMelee, ClassDamageKind.Physical, 3.10, 0.30, 0.16, 0.40, 0.20, 0.05, 0.40)),
+        (["legion revenant"], new(AqwStatModel.OffensiveCaster, ClassDamageKind.Magic, 2.95, 0.32, 0.15, 0.35, 0.25, 0.12, 0.30)),
+        (["archmage"], new(AqwStatModel.OffensiveCaster, ClassDamageKind.Magic, 3.30, 0.22, 0.15, 0.40, 0.25, 0.12, 0.25)),
+        (["archpaladin", "paladin"], new(AqwStatModel.TankMelee, ClassDamageKind.Hybrid, 1.95, 0.48, 0.12, 0.20, 0.12, 0.06, 0.42)),
+        (["lord of order"], new(AqwStatModel.DefensiveCaster, ClassDamageKind.Hybrid, 1.65, 0.50, 0.15, 0.25, 0.20, 0.10, 0.35)),
+        (["stonecrusher"], new(AqwStatModel.PowerCaster, ClassDamageKind.Magic, 2.15, 0.40, 0.18, 0.35, 0.22, 0.08, 0.25)),
+        (["lightcaster"], new(AqwStatModel.PowerCaster, ClassDamageKind.Magic, 2.65, 0.35, 0.15, 0.25, 0.22, 0.10, 0.20)),
+        (["blaze binder", "pyromancer", "shaman"], new(AqwStatModel.OffensiveCaster, ClassDamageKind.Magic, 1.80, 0.16, 0.10, 0.15, 0.12, 0.06, 0.15)),
+        (["scarlet sorceress", "blood sorceress", "vampire lord"], new(AqwStatModel.FullHybrid, ClassDamageKind.Magic, 1.85, 0.32, 0.10, 0.20, 0.15, 0.08, 0.18)),
+        (["archfiend", "master ranger", "eternal inversionist"], new(AqwStatModel.LuckHybrid, ClassDamageKind.Hybrid, 2.05, 0.14, 0.15, 0.30, 0.18, 0.12, 0.12)),
+        (["oracle"], new(AqwStatModel.DefensiveCaster, ClassDamageKind.Magic, 1.05, 0.42, 0.08, 0.10, 0.08, 0.12, 0.25)),
+        (["healer", "acolyte", "bard"], new(AqwStatModel.DefensiveCaster, ClassDamageKind.Magic, 0.90, 0.48, 0.05, 0.05, 0.06, 0.05, 0.15)),
+        (["rogue", "ninja", "pirate", "assassin", "swordmaster"], new(AqwStatModel.DodgeMelee, ClassDamageKind.Physical, 1.05, 0.00, 0.08, 0.15, 0.15, 0.26, 0.05)),
+        // The necromancer shared the caster row with a 0.22 self-heal (any name with "necromancer" got it): same values.
+        (["necromancer"], new(AqwStatModel.OffensiveCaster, ClassDamageKind.Magic, 1.00, 0.22, 0.05, 0.10, 0.06, 0.05, 0.10)),
+        (["mage", "sorcerer", "dark caster"], new(AqwStatModel.OffensiveCaster, ClassDamageKind.Magic, 1.00, 0.00, 0.05, 0.10, 0.06, 0.05, 0.10)),
+        (["warrior", "knight", "berserker", "dragonslayer"], new(AqwStatModel.PowerMelee, ClassDamageKind.Physical, 1.00, 0.05, 0.06, 0.10, 0.06, 0.05, 0.18)),
+        (["no class"], new(AqwStatModel.FullHybrid, ClassDamageKind.Physical, 0.55, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00)),
+    };
+
+    public static ClassArchetype ResolveArchetype(string className, CapturedClassProfile? captured) =>
+        ResolveArchetype(className, captured, out _);
+
+    /// <summary>
+    /// The class archetype and, in <paramref name="basis"/>, how it was chosen: the matched table key, the stat model the
+    /// collector inferred, or the generic default. Every path uses invented multipliers; only that stat model is captured.
+    /// </summary>
+    public static ClassArchetype ResolveArchetype(string className, CapturedClassProfile? captured, out string basis)
     {
         var n = className.Trim().ToLowerInvariant();
 
-        // Exact/canonical AQW class families
-        if (n.Contains("yami no ronin"))
-            return new(AqwStatModel.DodgeMelee, ClassDamageKind.Physical, 2.55, 0.06, 0.10, 0.25, 0.20, 0.55, 0.10);
-        if (n.Contains("chrono assassin") || n.Contains("horc evader") || n.Contains("great thief"))
-            return new(AqwStatModel.DodgeMelee, ClassDamageKind.Physical, 2.00, 0.08, 0.12, 0.20, 0.25, 0.48, 0.10);
-        if (n.Contains("void highlord"))
-            return new(AqwStatModel.TankMelee, ClassDamageKind.Physical, 3.20, 0.35, 0.18, 0.45, 0.25, 0.08, 0.45);
-        if (n.Contains("chaos avenger") || n.Contains("verus doomknight"))
-            return new(AqwStatModel.TankMelee, ClassDamageKind.Physical, 3.10, 0.30, 0.16, 0.40, 0.20, 0.05, 0.40);
-        if (n.Contains("legion revenant"))
-            return new(AqwStatModel.OffensiveCaster, ClassDamageKind.Magic, 2.95, 0.32, 0.15, 0.35, 0.25, 0.12, 0.30);
-        if (n.Contains("archmage"))
-            return new(AqwStatModel.OffensiveCaster, ClassDamageKind.Magic, 3.30, 0.22, 0.15, 0.40, 0.25, 0.12, 0.25);
-        if (n.Contains("archpaladin") || n.Contains("paladin"))
-            return new(AqwStatModel.TankMelee, ClassDamageKind.Hybrid, 1.95, 0.48, 0.12, 0.20, 0.12, 0.06, 0.42);
-        if (n.Contains("lord of order"))
-            return new(AqwStatModel.DefensiveCaster, ClassDamageKind.Hybrid, 1.65, 0.50, 0.15, 0.25, 0.20, 0.10, 0.35);
-        if (n.Contains("stonecrusher"))
-            return new(AqwStatModel.PowerCaster, ClassDamageKind.Magic, 2.15, 0.40, 0.18, 0.35, 0.22, 0.08, 0.25);
-        if (n.Contains("lightcaster"))
-            return new(AqwStatModel.PowerCaster, ClassDamageKind.Magic, 2.65, 0.35, 0.15, 0.25, 0.22, 0.10, 0.20);
-        if (n.Contains("blaze binder") || n.Contains("pyromancer") || n.Contains("shaman"))
-            return new(AqwStatModel.OffensiveCaster, ClassDamageKind.Magic, 1.80, 0.16, 0.10, 0.15, 0.12, 0.06, 0.15);
-        if (n.Contains("scarlet sorceress") || n.Contains("blood sorceress") || n.Contains("vampire lord"))
-            return new(AqwStatModel.FullHybrid, ClassDamageKind.Magic, 1.85, 0.32, 0.10, 0.20, 0.15, 0.08, 0.18);
-        if (n.Contains("archfiend") || n.Contains("master ranger") || n.Contains("eternal inversionist"))
-            return new(AqwStatModel.LuckHybrid, ClassDamageKind.Hybrid, 2.05, 0.14, 0.15, 0.30, 0.18, 0.12, 0.12);
-        if (n.Contains("oracle"))
-            return new(AqwStatModel.DefensiveCaster, ClassDamageKind.Magic, 1.05, 0.42, 0.08, 0.10, 0.08, 0.12, 0.25);
-        if (n.Contains("healer") || n.Contains("acolyte") || n.Contains("bard"))
-            return new(AqwStatModel.DefensiveCaster, ClassDamageKind.Magic, 0.90, 0.48, 0.05, 0.05, 0.06, 0.05, 0.15);
-        if (n.Contains("rogue") || n.Contains("ninja") || n.Contains("pirate") || n.Contains("assassin") || n.Contains("swordmaster"))
-            return new(AqwStatModel.DodgeMelee, ClassDamageKind.Physical, 1.05, 0.00, 0.08, 0.15, 0.15, 0.26, 0.05);
-        if (n.Contains("mage") || n.Contains("sorcerer") || n.Contains("dark caster") || n.Contains("necromancer"))
-            return new(AqwStatModel.OffensiveCaster, ClassDamageKind.Magic, 1.00, n.Contains("necromancer") ? 0.22 : 0.00, 0.05, 0.10, 0.06, 0.05, 0.10);
-        if (n.Contains("warrior") || n.Contains("knight") || n.Contains("berserker") || n.Contains("dragonslayer"))
-            return new(AqwStatModel.PowerMelee, ClassDamageKind.Physical, 1.00, 0.05, 0.06, 0.10, 0.06, 0.05, 0.18);
-        if (n.Contains("no class"))
-            return new(AqwStatModel.FullHybrid, ClassDamageKind.Physical, 0.55, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00);
+        foreach (var (keys, archetype) in ArchetypeTable)
+            foreach (var key in keys)
+                if (n.Contains(key, StringComparison.Ordinal))
+                {
+                    basis = $"table row \"{key}\"";
+                    return archetype;
+                }
 
         // If unknown class name, infer from Collector's captured stat model / skill hints
         if (captured != null)
@@ -515,9 +531,11 @@ public static class StatEngine
                 : model is AqwStatModel.FullHybrid or AqwStatModel.LuckHybrid
                     ? ClassDamageKind.Hybrid
                     : ClassDamageKind.Physical;
+            basis = $"collector stat model \"{captured.InferredStatModel}\" with generic multipliers";
             return new(model, kind, 1.25, hasHeal ? 0.25 : 0.05, 0.06, 0.15, 0.08, model == AqwStatModel.DodgeMelee ? 0.28 : 0.06, 0.12);
         }
 
+        basis = "generic default (no table row, not captured)";
         return new(AqwStatModel.PowerMelee, ClassDamageKind.Physical, 1.15, 0.05, 0.05, 0.10, 0.05, 0.05, 0.10);
     }
 

@@ -6,7 +6,9 @@ namespace SkuaSim.Core.World;
 /// monster ("Double click a monster to start Auto Attacking it", from the real skill text) and fires slot 0 on its own
 /// only when the skill's <c>auto</c> flag is set. Some classes (e.g. Chrono ShadowHunter) have a non-automatic slot 0
 /// that only fires when the rotation or the script uses skill 0. When a source does not fire, the tick deals only the
-/// other source's share, estimated from the skills' damage per cooldown (one use per 1 s combat tick at most).
+/// other source's share, estimated from the skills' damage per cooldown (one use per 1 s combat tick at most). Skills
+/// without a damage value and rotation rules are unknowns: they never lower the damage and are warned about
+/// (see <see cref="DamageSourceShare"/>).
 /// </summary>
 public sealed partial class SimWorld
 {
@@ -18,16 +20,22 @@ public sealed partial class SimWorld
     /// <summary>The client's auto attack loop: started by attacking a monster, stopped by CancelAutoAttack or losing the target.</summary>
     public bool AutoAttacking { get; private set; }
 
-    /// <summary>Skua's skill executor (Skills.Start/Stop/Pause/Resume). Starts running, as the simulator always did.</summary>
-    public bool SkillExecutorRunning { get; private set; } = true;
+    /// <summary>
+    /// Skua's skill executor (Skills.Start/Stop/Pause/Resume). Off until the script starts it: in Skua.Core 2.1.6 the
+    /// skill timer runs only after <c>Start</c>/<c>StartAdvanced</c> (PLAN.md), so a script that never starts it
+    /// fights with the auto attack alone.
+    /// </summary>
+    public bool SkillExecutorRunning { get; private set; }
 
-    /// <summary>The rotation the executor runs (null: none loaded, or the class is in no rotations file).</summary>
+    /// <summary>The rotation the executor runs (null: nothing loaded yet; starting the executor then loads the generic one).</summary>
     public SkillRotation? Rotation { get; private set; }
 
     public void SetSkillExecutorRunning(bool running)
     {
         lock (Sync)
         {
+            if (running && Rotation == null)
+                SetRotation(null, "Skills.Start() with no rotation loaded");
             if (SkillExecutorRunning == running)
                 return;
             SkillExecutorRunning = running;
@@ -35,30 +43,37 @@ public sealed partial class SimWorld
         }
     }
 
-    /// <summary>
-    /// A rotation was asked for and none was found while rotations files are loaded: Skua then loads no skills (there
-    /// is no generic entry), so the executor fires nothing and only the auto attack hits. Without any rotations file
-    /// (e.g. an older data snapshot) the rotation is just unknown and the skills keep firing as before.
-    /// </summary>
-    public bool RotationMissing { get; private set; }
+    /// <summary>Skua's Skills.Stop(): stops the skill timer and, like Skua.Core 2.1.6, cancels the auto attack and the target.</summary>
+    public void StopSkills()
+    {
+        lock (Sync)
+        {
+            SetSkillExecutorRunning(false);
+            if (Target != null || AutoAttacking)
+                Trace.Info("Skills.Stop(): auto attack and target cancelled.");
+            ClearTarget();
+        }
+    }
 
+    /// <summary>
+    /// Loads the rotation the executor runs. Null (a class missing from the rotations file, no file, or a skill string
+    /// with no skill) loads Skua's generic rotation <c>0 | 1 | 2 | 3 | 4</c>, as Skua.Core 2.1.6 does.
+    /// </summary>
     public void SetRotation(SkillRotation? rotation, string requested)
     {
         lock (Sync)
         {
+            if (rotation == null)
+            {
+                var reason = _ctx.AdvancedSkills.Files.Count > 0
+                    ? $"{requested} is not in {string.Join(", ", _ctx.AdvancedSkills.Files)}"
+                    : $"{requested}; no rotations file loaded";
+                rotation = SkillRotation.Generic(reason);
+            }
             Rotation = rotation;
-            RotationMissing = rotation == null && _ctx.AdvancedSkills.Files.Count > 0;
-            if (rotation != null)
-                Trace.Info($"Skill rotation loaded: {rotation.Describe()}.");
-            else if (RotationMissing)
-                Trace.Warn($"No skill rotation for {requested} in {RotationFilesText()}: Skua loads no skills for it, so only the auto attack hits.");
-            else
-                Trace.Info($"Skill rotation for {requested} unknown (no rotations file loaded): the skills are assumed to fire.");
+            Trace.Info($"Skill rotation loaded: {rotation.Describe()}.");
         }
     }
-
-    private string RotationFilesText() =>
-        _ctx.AdvancedSkills.Files.Count > 0 ? string.Join(", ", _ctx.AdvancedSkills.Files) : "none loaded";
 
     /// <summary>Skua's Combat.CancelAutoAttack: stops the auto attack loop; the target stays selected.</summary>
     public void CancelAutoAttack()
@@ -84,47 +99,73 @@ public sealed partial class SimWorld
 
     private bool UsedManuallyRecently(int index) => Now - _manualSkillUseMs[index] <= ManualSkillWindowMs;
 
-    /// <summary>Damage per cooldown of a damaging, unlocked skill in slots 0-4 (0 otherwise).</summary>
-    private double SkillWeight(int index)
+    /// <summary>
+    /// Damage per cooldown of an unlocked skill in slots 0-4, used to split the class DPS between its sources.
+    /// 0 for a locked slot, a slot past 4 or a heal (negative <c>damage</c>). Null = unknown: the captured <c>sAct</c>
+    /// says <c>damage: 0</c>, which real data shows on DoT, buff and effect skills (e.g. Blaze Binder "Choking Shadow
+    /// Smoke", Rogue "Footwork", Lord of Order "Harmony" in gamedata.json) whose damage comes from auras, so 0 would be
+    /// a guess. Like an unknown drop rate, an unknown weight is never treated as 0 (PLAN.md, revised 2026-12-09).
+    /// </summary>
+    private double? SkillWeight(int index)
     {
         if (index >= Skills.Length || index > 4)
             return 0;
         var s = Skills[index];
-        if (s.Locked || !s.IsOk || s.Damage <= 0)
+        if (s.Locked || !s.IsOk || s.Damage < 0)
             return 0;
+        if (s.Damage == 0)
+            return null;
         return s.Damage * 1000.0 / Math.Max(1000, s.Cooldown);
     }
 
-    /// <summary>Share (0-1) of the class DPS that the active damage sources deal this tick.</summary>
+    /// <summary>
+    /// Share (0-1) of the class DPS that the active damage sources deal this tick. Rule for what the simulator cannot
+    /// know yet (no aura simulation, no damage number): an unknown never lowers the damage, it is reported instead.
+    /// A slot 0 that the rotation uses only under rules counts as firing, and when a firing source has an unknown
+    /// weight the share is not reduced (the known weights give only an upper bound for the others' share).
+    /// </summary>
     internal double DamageSourceShare()
     {
         var slot0Auto = Skills.Length == 0 || Skills[0].Auto;
         var slot0Name = Skills.Length > 0 ? Skills[0].Name : "Auto Attack";
-        var executor = SkillExecutorRunning && !RotationMissing;
+        var executor = SkillExecutorRunning;
         var rotationFires0 = executor && Rotation?.UsesSlot0 == true;
-        var aaFires = (slot0Auto && AutoAttacking) || rotationFires0 || UsedManuallyRecently(0);
+        var aaFiresUnconditionally = (slot0Auto && AutoAttacking) || UsedManuallyRecently(0) ||
+                                     (rotationFires0 && Rotation!.UsesSlot0Always);
+        var aaFires = aaFiresUnconditionally || rotationFires0;
+        var slot0Conditional = aaFires && !aaFiresUnconditionally;
 
         var weights = Enumerable.Range(0, 5).Select(SkillWeight).ToArray();
-        var total = weights.Sum();
-        var aaShare = total > 0 ? weights[0] / total : 0;
-        var manualSkillsShare = total > 0 ? Enumerable.Range(1, 4).Where(UsedManuallyRecently).Sum(i => weights[i]) / total : 0;
+        var known = weights.Select(w => w ?? 0).ToArray();
+        var total = known.Sum();
+        var aaShare = total > 0 ? known[0] / total : 0;
+        var manualSkills = Enumerable.Range(1, 4).Where(UsedManuallyRecently).ToList();
+        var manualSkillsShare = total > 0 ? manualSkills.Sum(i => known[i]) / total : 0;
+
+        // Firing sources whose weight is unknown: then the split is unknown and the damage is not reduced.
+        var firing = new List<int>();
+        if (aaFires)
+            firing.Add(0);
+        firing.AddRange(executor ? Enumerable.Range(1, 4) : manualSkills);
+        var unknownFiring = firing.Where(i => weights[i] == null).ToList();
+        var splitUnknown = !(executor && aaFires) && firing.Count > 0 && unknownFiring.Count > 0;
 
         double share;
         string note;
         if (executor && aaFires)
         {
             share = 1.0;
-            note = "skills + slot 0";
+            note = slot0Conditional ? "skills + slot 0 (used under rules, counted as firing)" : "skills + slot 0";
         }
         else if (executor)
         {
-            share = 1.0 - aaShare;
+            share = splitUnknown ? 1.0 : 1.0 - aaShare;
             note = $"skills only: slot 0 '{slot0Name}' does not fire";
         }
         else
         {
-            share = (aaFires ? aaShare : 0) + manualSkillsShare;
-            note = (aaFires, manualSkillsShare > 0) switch
+            share = splitUnknown ? 1.0 : (aaFires ? aaShare : 0) + manualSkillsShare;
+            note = (aaFires, manualSkills.Any(i => weights[i] != 0)) switch
             {
                 (true, true) => "slot 0 + skills used by the script",
                 (true, false) => slot0Auto && AutoAttacking ? $"auto attack only ({NoSkillsReason})" : $"slot 0 '{slot0Name}' used by the script only",
@@ -132,13 +173,30 @@ public sealed partial class SimWorld
                 _ => $"nothing fires: {NoSkillsReason} and no auto attack"
             };
         }
+        if (splitUnknown)
+            note += " (split unknown, not reduced)";
         share = Math.Clamp(share, 0, 1);
+
+        if (splitUnknown)
+            WarnOnce($"unknownweight:{CurrentClass?.Name}",
+                $"Class '{CurrentClass?.Name ?? "?"}': {string.Join(", ", unknownFiring.Select(i => $"skill {i} '{Skills[i].Name}'"))} " +
+                (unknownFiring.Count == 1 ? "has" : "have") + " no damage value in the captured skill data (damage 0: a DoT, buff or effect skill whose damage comes from " +
+                "auras), so the share of the class damage that each source deals is unknown. The simulator does not reduce " +
+                $"the damage for the sources that do not fire ({note}); the real damage may be lower.");
+
+        if (slot0Conditional)
+            WarnOnce($"slot0rules:{CurrentClass?.Name}:{Rotation?.Source}",
+                $"Class '{CurrentClass?.Name ?? "?"}': the skill rotation ({Rotation?.Source}) uses skill 0 '{slot0Name}' only " +
+                "under rules (aura/health/mana conditions) that the simulator does not evaluate yet: it is counted as firing, " +
+                "so the class damage is an upper bound.");
 
         if (!slot0Auto && executor && !aaFires)
             WarnOnce($"nonauto:{CurrentClass?.Name}:{Rotation?.Source}",
                 $"Class '{CurrentClass?.Name ?? "?"}': slot 0 '{slot0Name}' is not automatic (auto: false) and " +
                 (Rotation != null ? $"the skill rotation ({Rotation.Source}) never uses skill 0" : "no skill rotation is loaded") +
-                $": it never fires, so the simulator drops its estimated {aaShare:P0} share of the class damage. " +
+                (splitUnknown
+                    ? ": it never fires. Its share of the class damage is unknown (other skills have no damage value), so the simulator does not reduce the damage. "
+                    : $": it never fires, so the simulator drops its estimated {aaShare:P0} share of the class damage. ") +
                 "Add skill 0 to the rotation (e.g. in UserAdvancedSkills.json) or call Skills.UseSkill(0).");
 
         if (note != _damageSourceNote)
@@ -152,7 +210,7 @@ public sealed partial class SimWorld
         return share;
     }
 
-    private string NoSkillsReason => SkillExecutorRunning ? "no skill rotation loaded for the class" : "skill executor stopped";
+    private const string NoSkillsReason = "skill executor not running (Skills.Start/StartAdvanced not called, or Stop/Pause)";
 
     private void WarnOnce(string key, string text)
     {

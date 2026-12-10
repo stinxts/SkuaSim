@@ -435,6 +435,8 @@ public sealed partial class SimWorld
         if (setup.Member.HasValue)
             info.Upgrade = setup.Member.Value;
         var item = NewInventoryItem(info, setup.Quantity);
+        if (EquipGroup(info.Category) == "class" && setup.Quantity <= 1)
+            item.Quantity = LegacyClassPoints(setup);
         if (setup.EnhancementPatternID.HasValue)
             item.EnhancementPatternID = Math.Max(0, setup.EnhancementPatternID.Value);
         if (setup.EnhancementLevel.HasValue)
@@ -446,6 +448,30 @@ public sealed partial class SimWorld
         container.Add(item);
         if (setup.Equipped && container == Inventory)
             EquipInternal(item, log: false);
+    }
+
+    /// <summary>
+    /// Class points for a scenario class item given with quantity 1 (or none), the format of scenarios written before
+    /// the rank followed the class item: such an item takes the scenario's <c>classRank</c> (its rank threshold) and, for
+    /// the player's class, <c>classPoints</c> when larger. A quantity above 1 is the item's real CP (AQW iQty) and wins.
+    /// </summary>
+    private int LegacyClassPoints(ItemSetup setup)
+    {
+        var p = _ctx.Scenario.Player;
+        var cp = RepForRank(Math.Clamp(p.ClassRank, 1, MaxFactionRank));
+        var isPlayersClass = string.IsNullOrWhiteSpace(p.Class) ? setup.Equipped : Eq(setup.Name, p.Class);
+        if (isPlayersClass && p.ClassPoints is > 0)
+            cp = Math.Max(cp, p.ClassPoints.Value);
+        return Math.Clamp(cp, 1, MaxFactionRep);
+    }
+
+    /// <summary>Class rank for a class's total CP: the highest rank r (1-10) whose threshold (5·r·(r+1))² it reaches.</summary>
+    internal static int RankForClassPoints(int classPoints)
+    {
+        var rank = 1;
+        while (rank < MaxFactionRank && classPoints >= RepForRank(rank + 1))
+            rank++;
+        return rank;
     }
 
     // ================================================================ Items
@@ -497,7 +523,11 @@ public sealed partial class SimWorld
     {
         ID = info.ID,
         Name = info.Name,
-        Quantity = Math.Clamp(quantity, 1, Math.Max(1, info.MaxStack)),
+        // A class item's quantity is its class points in AQW (iQty = CP, read by SimWorld.Unlocks ClassPointsFor and by
+        // tools/skua/SkuaSim_ClassSample.cs), so it is not clamped to the max stack of 1.
+        Quantity = EquipGroup(info.Category) == "class"
+            ? Math.Clamp(quantity, 1, MaxFactionRep)
+            : Math.Clamp(quantity, 1, Math.Max(1, info.MaxStack)),
         MaxStack = Math.Max(1, info.MaxStack),
         CategoryString = info.Category,
         Coins = info.Coins,
@@ -746,6 +776,12 @@ public sealed partial class SimWorld
         foreach (var other in Inventory.Where(i => i.Equipped && i != item && EquipGroup(i.CategoryString) == group))
             other.Equipped = false;
         item.Equipped = true;
+        if (group == "class")
+        {
+            // Rank and CP belong to each class: they follow the worn class item's CP (AQW iQty).
+            ClassPoints = Math.Clamp(item.Quantity, 0, MaxFactionRep);
+            ClassRank = RankForClassPoints(ClassPoints);
+        }
         if (CombatProfile != null)
             RecalculateStats();
         if (log)

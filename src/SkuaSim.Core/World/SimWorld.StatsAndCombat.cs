@@ -96,6 +96,7 @@ public sealed partial class SimWorld
         var className = CurrentClass?.Name ?? _ctx.Scenario.Player.Class ?? "Warrior";
         CombatProfile = StatEngine.ComputeProfile(Level, className, Math.Max(1, ClassRank), equipped, _ctx.Catalog);
         Skills = CombatProfile.Skills.ToArray();
+        ReportInventedArchetype(className, CombatProfile);
 
         if (!_ctx.Scenario.Player.MaxHealth.HasValue)
         {
@@ -109,6 +110,27 @@ public sealed partial class SimWorld
                     Health = Math.Min(MaxHealth, Math.Max(1, Health));
             }
         }
+    }
+
+    /// <summary>
+    /// The class archetype (DPS multiplier, self-heal, passive bonuses, damage reduction) is SkuaSim's own table, not
+    /// captured data: report it once per class. No capture replaces it today; a matching collected combat profile only
+    /// blends 30 % of the DPS and a scenario damagePerSecond only replaces the DPS, so the report says which applies.
+    /// </summary>
+    private void ReportInventedArchetype(string className, ComputedCombatProfile profile)
+    {
+        if (profile.Archetype is not { } a)
+            return;
+        var name = className.Trim();
+        var dps = _ctx.Scenario.Player.DamagePerSecond.HasValue
+            ? "the scenario's damagePerSecond replaces the DPS, the other values still apply"
+            : profile.ObservedCombatMatch.Length > 0
+                ? $"the DPS is blended 30 % with collected damage ({profile.ObservedCombatMatch})"
+                : "no collected damage replaces it";
+        Trace.Synthesize($"class-archetype:{name.ToLowerInvariant()}",
+            $"Class '{name}' uses SkuaSim's invented archetype ({profile.ArchetypeBasis}): {a.StatModel}/{a.DamageKind}, DPS multiplier " +
+            $"{a.BaseDpsMultiplier.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}x, self-heal, passive " +
+            $"crit/haste/dodge bonuses and damage reduction have no source; {dps}.");
     }
 
     internal void ApplyNaturalOutOfCombatRegen()
