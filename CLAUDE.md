@@ -47,9 +47,11 @@ dotnet run --project src\SkuaSim.UI
     watchdog), `SimulationRunner` (compile → load → run thread → report), `SimulationTrace`.
   - `Proxies/ProxyHub.cs` — `DispatchProxy` that routes every Skua interface member to handlers in `Api/`.
   - `Api/` — the fake Skua APIs. Unimplemented members return defaults and are counted in the report.
-  - `World/` — `SimWorld` (all game state and mechanics), `StatEngine` (AQW stat formulas). Combat deals the class DPS
-    scaled by the damage sources that fire (`SimWorld.AutoAttack.cs`: auto attack loop, a non-automatic slot 0, the skill
-    executor and the rotation loaded from Skua's (User)AdvancedSkills.json by `SkillRotation.cs`).
+  - `World/` — `SimWorld` (all game state and mechanics), `StatEngine` (AQW stat formulas). Combat is event-driven
+    (`SimWorld.CombatEvents.cs`: one event per damage source with its own roll, the monster's own attack chain, same-ms
+    events in a stable key order) and deals the class DPS split over the sources that fire (`SimWorld.AutoAttack.cs`:
+    auto attack loop, a non-automatic slot 0, the skill executor and the rotation loaded from Skua's
+    (User)AdvancedSkills.json by `SkillRotation.cs`; a class with no known skill damage gets one class-level block).
   - `Scenarios/` — scenario JSON model + real AQW boost-gear and enhancement-unlock catalogs.
 - `src/SkuaSim.Cli`, `src/SkuaSim.UI` (Avalonia 12 + CommunityToolkit.Mvvm) — thin front-ends over Core.
 - `tools/skua/` — Skua scripts the user runs in Skua/VibeSkua (`SkuaSim_Diagnostic.cs`); `docs/` — bug report template, tester guide.
@@ -83,15 +85,17 @@ dotnet run --project src\SkuaSim.UI
   memory in file-name order by `GameDataContributions`; `gamedata.json` is never rewritten by SkuaSim, + `QuestData.json`) > synthesized fallback.
   Anything invented must be reported with `Trace.Synthesize(key, description)` (shown in Violet in the UI).
   Never invent data for captured or scenario-defined maps.
-- **Privacy:** the Collector must never persist account/player names, inventories, chat or IPs (`unm`/`uid`/
+- **Privacy:** the Collector must never persist account/player names, chat or IPs (`unm`/`uid`/
   `casterId`/`CharItemID`/`iQtyNow` are redacted; the username and the active quest list may be held in RAM only).
-  Inventory, bank, friend, chat, login and house packets are never sampled.
+  Bank, friend, chat, login and house packets are never sampled. **Inventory (user decision 2026-12-10):** reading the
+  inventory is allowed — which items are present is game data, not personal tracking — so item stats (ID, type,
+  `iRng`/`iDPS`/`iLvl`/`iRty`…) of owned items may enter the item catalog; `CharItemID` and names stay redacted.
 - **The Collector is passive:** it never sends packets to the server. New data comes from packets the client
   already receives (e.g. `monsterDrops` only when another tool requests it).
 - **Verify before parsing:** confirm real packet keys from `packet_schemas.json` samples (allowlist in
   `PacketSchemaSampler.ProtocolCommands`, plus the command census) before writing a parser, and build tests from
   those real anonymized samples, never from invented packets.
-- **`gamedata.json` is versioned** (`GameDatabase.CurrentSchemaVersion`, now 5). A schema change needs a migration step in
+- **`gamedata.json` is versioned** (`GameDatabase.CurrentSchemaVersion`, now 6). A schema change needs a migration step in
   `Storage/GameDatabaseMigrations.cs` (chained by `MigrateToCurrent`); the store writes a dated backup first, and a
   migration only deletes provably wrong records. Quest-gated denominators come from `CreditedKillsByActiveQuestSet` (v4; legacy `KillsByActiveQuestSet`) (never sum
   per-quest counts: a kill made with several required quests active must count once).

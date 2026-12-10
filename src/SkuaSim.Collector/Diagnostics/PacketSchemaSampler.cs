@@ -256,6 +256,38 @@ public sealed class PacketSchemaSampler
         }
     }
 
+    /// <summary>The login inventory packet (1.7.0: sampled trimmed, see <see cref="TrimInventoryPayload"/>).</summary>
+    public const string InventoryCommand = "loadInventoryBig";
+    public const int MaxInventorySamples = 3;
+    public const int InventoryItemsPerList = 3;
+
+    /// <summary>
+    /// Copy of the inventory packet with every list cut to its first <see cref="InventoryItemsPerList"/> entries (the
+    /// full count is kept in "&lt;list&gt;#count") and any house list ("hitems", or a key containing "house") omitted. The normal
+    /// sanitizer then redacts CharItemID, quantities and names as in every sample.
+    /// </summary>
+    public static JObject TrimInventoryPayload(JObject dataObj)
+    {
+        var dst = new JObject();
+        foreach (var prop in dataObj.Properties())
+        {
+            if (prop.Name.Equals("hitems", StringComparison.OrdinalIgnoreCase) ||
+                prop.Name.Contains("house", StringComparison.OrdinalIgnoreCase))
+            {
+                dst[prop.Name] = "<OMITTED house items>";
+                continue;
+            }
+            if (prop.Value is JArray list)
+            {
+                dst[prop.Name] = new JArray(list.Take(InventoryItemsPerList).Select(t => t.DeepClone()));
+                dst[prop.Name + "#count"] = list.Count;
+            }
+            else
+                dst[prop.Name] = prop.Value.DeepClone();
+        }
+        return dst;
+    }
+
     /// <summary>
     /// Samples a JSON server packet for protocol verification: allowlisted world packets in full (anonymized),
     /// any other non-personal command as a value-free skeleton (key names only). Personal commands are never sampled.
@@ -266,6 +298,15 @@ public sealed class PacketSchemaSampler
             return;
 
         NoteAuraNames(dataObj);
+
+        if (cmd == InventoryCommand)
+        {
+            // User decision 2026-12-10: the inventory may be read (item stats of owned weapons). Sampled trimmed (first
+            // items of each list) so the item parser can be built from the real packet; house items are never sampled.
+            CaptureCore("proto_" + cmd, cmd, TrimInventoryPayload(dataObj), selfEntityId, selfUsername, mapContext,
+                MaxInventorySamples, skeletonOnly: false);
+            return;
+        }
 
         if (ProtocolCommands.Contains(cmd))
         {

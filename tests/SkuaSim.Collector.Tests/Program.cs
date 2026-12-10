@@ -809,7 +809,7 @@ try
     } } }
     """);
     Send("""{ "params": { "type": "json", "dataObj": { "cmd": "addGoldExp", "intGold": 12, "intExp": 340, "iCP": 5, "typ": "m", "id": 1 } } }""");
-    Send("""{ "params": { "type": "json", "dataObj": { "cmd": "loadInventoryBig", "items": [ { "sName": "SecretPersonalSword", "ItemID": 999001 } ] } } }""");
+    Send("""{ "params": { "type": "json", "dataObj": { "cmd": "loadInventoryBig", "items": [ { "sName": "SecretPersonalSword", "ItemID": 999001, "CharItemID": 777123, "iRng": 10 } ] } } }""");
     Send("""{ "params": { "type": "json", "dataObj": { "cmd": "mysteryCmd", "someValue": 98765, "label": "SecretValueText", "list": [1, 2, 3] } } }""");
     Send("""{ "params": { "type": "json", "dataObj": { "cmd": "mysteryCmd", "someValue": 1, "label": "x", "list": [] } } }""");
     Send("""{ "params": { "type": "str", "dataObj": [ "respawnMon", "-1", "1" ] } }""");
@@ -826,8 +826,8 @@ try
     Assert(!protoText.Contains("RoomStranger") && !protoText.Contains("roomstranger") && !protoText.Contains("424242") && !protoText.Contains("ProtoTester") && !protoText.Contains("31337"),
         "Protocol samples must not contain other players, the own username or entity IDs");
     Assert(cats["proto_addGoldExp"] != null && protoText.Contains("340"), "addGoldExp must be sampled with its values");
-    Assert(!protoText.Contains("SecretPersonalSword") && !protoText.Contains("999001") && cats["skeleton_loadInventoryBig"] == null,
-        "Personal packets (inventory) must never be sampled, not even as skeletons");
+    Assert(cats["proto_loadInventoryBig"] != null && protoText.Contains("SecretPersonalSword") && !protoText.Contains("777123") && cats["skeleton_loadInventoryBig"] == null,
+        "The inventory is sampled trimmed (user decision 2026-12-10) with CharItemID redacted");
     Assert(cats["skeleton_mysteryCmd"] != null && !protoText.Contains("98765") && !protoText.Contains("SecretValueText") && protoText.Contains("<int>"),
         "Unknown commands must be sampled as value-free skeletons");
     Assert(counts.Value<long>("mysteryCmd") == 2 && counts.Value<long>("loadInventoryBig") == 1 && counts.Value<long>("str:respawnMon") == 1,
@@ -1943,7 +1943,15 @@ try
         Assert(removals.Contains("p:<SELF>") && removals.Contains("<ref>") && auraDoc["Categories"]?["proto_clearAuras"] != null &&
                auraDoc["Categories"]?["ct_dot_hot_tick"] != null,
             $"aura-/clearAuras sampled in full, a non-numeric player ref masked, DoT/HoT tick packets sampled; got [{string.Join(", ", removals)}]");
-        Console.WriteLine("   OK: per-actRef uses/hits/crits/heals/intervals, DoT/HoT buckets, capped samples, sAct keys kept, v5->v6 adds only, aura samples private");
+
+        // Inventory packet (user decision 2026-12-10): trimmed sample, house list omitted. Only the trimming is tested
+        // here; the item parser waits for a real loadInventoryBig sample.
+        var inv = JObject.Parse("{\"cmd\":\"loadInventoryBig\",\"items\":[{\"ItemID\":1},{\"ItemID\":2},{\"ItemID\":3},{\"ItemID\":4},{\"ItemID\":5}],\"hitems\":[{\"ItemID\":9}]}");
+        var trimmed = SkuaSim.Collector.Diagnostics.PacketSchemaSampler.TrimInventoryPayload(inv);
+        Assert((trimmed["items"] as JArray)?.Count == SkuaSim.Collector.Diagnostics.PacketSchemaSampler.InventoryItemsPerList && (int?)trimmed["items#count"] == 5 &&
+               trimmed["hitems"]?.Type == JTokenType.String,
+            $"The inventory sample keeps the first items of each list and omits house items; got {trimmed}");
+        Console.WriteLine("   OK: per-actRef uses/hits/crits/heals/intervals, DoT/HoT buckets, capped samples, sAct keys kept, v5->v6 adds only, aura samples private, inventory sample trimmed");
     }
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");

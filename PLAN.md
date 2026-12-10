@@ -306,7 +306,7 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       crit cap; rank/CP per class.
     - Slot-0 `Auto` from a pre-1.6.1 collector or contrib file can win the merge.
     - The player never misses.
-    - Monsters only attack on the player's 1 s tick.
+    - ~~Monsters only attack on the player's 1 s tick.~~ Fixed by B1 (2026-12-10): each monster has its own attack chain.
   - **Phase 1 split, agreed 2026-12-10 (team consultation + user decisions):**
     - **Why the wiki has no skill damage (user):** a hit's damage comes from the equipped weapon's damage range, scaled
       by the skill. Weapon ranges are fixed (27-27), stable (small spread, 27-33) or wide (0-60). Researching how AQW
@@ -336,6 +336,38 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       373 pages → 185 skill sets (25 "same skills as" groups split on a real signature mismatch), 909 actives, 513
       passives, 13278 sentences in = 13278 out, 7146 entries, 0 rejoin failures. `snapshot create` now also freezes
       `aqw_classes.json` and `aqw_class_specs.json` (Core test 23).
+    - ✅ **B1 event engine (2026-12-10, MoonLord, Core test 34):** `SimWorld.CombatEvents.cs`; `SimScheduler` orders by
+      (time, stable key, creation order); per round an upkeep event, the monster's own attack chain at its real interval,
+      and one event per damage source (slot 0-4) with its own damage and crit roll; `DamageSourceSplit` gives each source
+      its part of the unchanged class share (by known weight; unknown skills reported per skill with
+      `Trace.Synthesize("skillshare:…")`); when no firing skill has a known damage the share is one class-level block
+      (`skillshare-class:…`, user: never averaged over skills). No class behaviour change (every source still once per
+      1 s round; B2 brings real cooldowns). Suite rebaselined, 3/3 pass: shaman 21:54 → 23:46 (per-source crits lower the
+      variance that used to one-round the 4,300 HP Frost Spirit), legion −23 s (RNG order, monster interval exact).
+      `PlayerAttacks`/`PlayerCrits` now count hits. Discovery: captured `AverageAttackIntervalMs` includes pauses (any
+      gap 250 ms-30 s: no target, dead, cell change), median 5.8 s, so the minimum is the reliable value (fix in C3).
+    - ✅ **C1 collector 1.7.0 / schema v6 (2026-12-10, Calamitas, Collector test 17):** per class and per exact
+      level/rank/enhancements/**weapon ItemID** profile (`ClassProfileKeys.SkillKey`, `StatKeyOfSkillKey` joins
+      `StatsByProfile`), one bucket per `actRef`: uses, results, hits, crits, misses, dodges, no-effect, damage sum/max,
+      damage to players, heal sums/max, time between uses (gaps > 120 s ignored) and per-hit `HitSamples`/`CritSamples`/
+      `HealSamples` (first 64 each; the class aggregate keeps no samples); DoT/HoT ticks in their own buckets; sAct
+      `ref`/`dsrc`/`tgt`/`fx`/`forceResult` kept; the profile's `Weapon` context (ItemID, sType, iRng, iDPS, iLvl, iRty)
+      and item `iRng`/`iDPS`/`iLvl`/`iRty` in the item catalog; `equipItem` accepted only for the own player.
+      `aura-`/`auSnap`/`clearAuras` sampled in full with private masking (aura fields and `p:/m:<n>` refs kept, other
+      strings `<str>`), 48 samples for the aura timeline categories. v5 → v6 migration adds only. Findings: since v5
+      `Combat.Hits` counts the player's DoT ticks (crit rate slightly low, not separable in old data); `iRng` seen 0, 1, 5,
+      10, 20, 101, 103 and on non-weapons, `iDPS` only 0/100, so the `iRng` = ±% hypothesis is open; sAct also carries
+      `auras`, `DmgFct`, `xDmg`, `addCrit`, `pRule`; no real sample yet of a player miss/dodge or a weapon `equipItem`.
+    - **User decisions (2026-12-10, after the stage reports):** version 1.7.0 and the limits (64 samples, 48 aura samples,
+      120 s gap) confirmed. **Inventory may be read** (what is in it is game data, not tracking): the stats of owned
+      weapons come from the inventory, not only from item packets (C1b). Contrib files with class data only must be
+      accepted. **Data merger (to plan):** add other testers' `gamedata.json` files as they arrive, see the item below.
+    - **Data merger (proposal, to agree with the user):** today `import-data` keeps one export per contributor in
+      `data\contrib\` and every load merges them in memory. To add: accept raw `gamedata.json` files (not only
+      Export-for-Sharing zips; an ID-less file gets a contributor ID from its content hash) and class-only files; a
+      `skuasim data merge` report per file (what is new, what conflicts, what is refused and why); newer exports of the
+      same contributor replace the older; the merged view frozen by `snapshot create` as today. Open: the same kill seen
+      by two testers on different PCs is counted twice (the shared kill journal works per PC only).
     - **User decisions:** one more scenario rebaseline when B1 changes the roll order (yes); a skill with unknown damage
       keeps its share of today's model, reported per skill with `Trace.Synthesize`, never averaged (yes); Description
       vs Notes conflicts (37) without a Design Notes post: Notes win, each conflict listed (yes); party auras and stat
