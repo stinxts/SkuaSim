@@ -62,6 +62,7 @@ internal static class CoreTests
             TestFarmTargetsWithCarriedOverQuests(runner, tempDir);
             TestAutoAttackAndSkillRotations(installation, tempDir);
             TestClassSampleScript(runner, tempDir);
+            TestClassUnknownsAndPerClassRank(installation, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -822,12 +823,17 @@ internal static class CoreTests
     /// Auto attack: a class whose slot 0 is not automatic (auto: false, like Chrono ShadowHunter's "Fire!") deals only
     /// its other skills' share when the rotation never uses skill 0, the full DPS when it does, and nothing with the
     /// executor stopped until the script fires skill 0. An automatic slot 0 keeps hitting with the executor stopped
-    /// until Combat.CancelAutoAttack, which keeps the target. Rotations come from UserAdvancedSkills.json first.
+    /// until Combat.CancelAutoAttack, which keeps the target. Skua.Core 2.1.6 rules (PLAN.md): the executor is off until
+    /// Start, Start with nothing loaded and a class missing from the file run the generic rotation 0|1|2|3|4, Stop cancels
+    /// the auto attack and target, a missing mode takes the first mode, LoadAdvanced sets SkillUseMode/SkillTimeout, only
+    /// UserAdvancedSkills.json is read, and only the first digit of a skill id is parsed.
     /// </summary>
     private static void TestAutoAttackAndSkillRotations(SkuaInstallation installation, string tempDir)
     {
         Console.WriteLine("28. Testing auto attack: non-automatic slot 0, skill rotations, executor stop and CancelAutoAttack...");
         var dataPath = Path.Combine(tempDir, "autoattack_gamedata.json");
+        // Every skill has a damage value here, so the split between slot 0 and the skills is known; skills captured
+        // with damage 0 (unknown weight) are covered by test 30.
         File.WriteAllText(dataPath, """
         {
           "SchemaVersion": 5,
@@ -836,8 +842,8 @@ internal static class CoreTests
               "Name": "Test Gunslinger",
               "Skills": [
                 { "Slot": 0, "SkillID": 1, "Name": "Fire!", "Type": "aa", "Damage": 1.05, "CooldownMs": 150, "MpCost": 15, "Auto": false },
-                { "Slot": 1, "SkillID": 2, "Name": "Reload", "Type": "i", "Damage": 0, "CooldownMs": 6000 },
-                { "Slot": 2, "SkillID": 3, "Name": "Tracer Rounds", "Type": "i", "Damage": 0, "CooldownMs": 3000, "MpCost": 5 },
+                { "Slot": 1, "SkillID": 2, "Name": "Reload", "Type": "p", "Damage": 0.3, "CooldownMs": 6000 },
+                { "Slot": 2, "SkillID": 3, "Name": "Tracer Rounds", "Type": "p", "Damage": 0.3, "CooldownMs": 3000, "MpCost": 5 },
                 { "Slot": 3, "SkillID": 4, "Name": "FMJ Rounds", "Type": "p", "Damage": 1.47, "CooldownMs": 1500, "MpCost": 5 },
                 { "Slot": 4, "SkillID": 5, "Name": "Silver Bullet", "Type": "p", "Damage": 0.3, "CooldownMs": 6000, "MpCost": 5 }
               ]
@@ -845,12 +851,13 @@ internal static class CoreTests
           }
         }
         """);
-        // The user's file has the class (Farm without skill 0); the downloaded file's Base would be shadowed by it.
+        // The user's file has the class (Farm without skill 0, then Base); the downloaded AdvancedSkills.json is only the seed
+        // copy of the User file in Skua.Core 2.1.6, so it is never read while the User file exists.
         var userSkills = Path.Combine(tempDir, "UserAdvancedSkills.json");
         File.WriteAllText(userSkills, """
         { "": {}, "Test Gunslinger": {
-            "Farm": { "skillUseMode": "UseIfAvailable", "skills": [ { "skillId": 1, "rules": [ { "type": "Aura", "auraName": "Rounds Empty" } ] }, { "skillId": 2 }, { "skillId": 3 }, { "skillId": 4 } ] },
-            "Base": { "skillUseMode": "WaitForCooldown", "skills": [ { "skillId": 0 }, { "skillId": 3 }, { "skillId": 0 }, { "skillId": 1 }, { "skillId": 4 } ] } } }
+            "Farm": { "skillUseMode": "UseIfAvailable", "skillTimeout": 250, "skills": [ { "skillId": 1, "rules": [ { "type": "Aura", "auraName": "Rounds Empty" } ] }, { "skillId": 2 }, { "skillId": 3 }, { "skillId": 4 } ] },
+            "Base": { "skillUseMode": "WaitForCooldown", "skillTimeout": 150, "skills": [ { "skillId": 0 }, { "skillId": 3 }, { "skillId": 0 }, { "skillId": 1 }, { "skillId": 4 } ] } } }
         """);
         var defaultSkills = Path.Combine(tempDir, "AdvancedSkills.json");
         File.WriteAllText(defaultSkills, """{ "Test Gunslinger": { "Base": { "skills": [ { "skillId": 4 } ] } } }""");
@@ -885,28 +892,51 @@ internal static class CoreTests
                     bot.Skills.StartAdvanced(cls, false, ClassUseMode.Base);
                     bot.Sleep(10000);
                     var withSlot0 = Delta(bot);
+                    var baseMode = $"{bot.Skills.SkillUseMode}/{bot.Skills.SkillTimeout}";
                     bot.Skills.Stop();
+                    var stopTarget = bot.Player.HasTarget;
+                    bot.Combat.Attack("Training Dummy");
+                    Delta(bot);
                     bot.Sleep(10000);
                     var stopped = Delta(bot);
                     for (int i = 0; i < 20; i++) { bot.Skills.UseSkill(0); bot.Sleep(500); }
                     var manual0 = Delta(bot);
-                    bot.Log($"FARM={first} BASE={withSlot0} STOPPED={stopped} MANUAL0={manual0}");
+                    // No "Solo" mode: Skua takes the class's first mode in file order (Farm), not Base.
+                    bot.Skills.LoadAdvanced(cls, false, ClassUseMode.Solo);
+                    var soloMode = $"{bot.Skills.SkillUseMode}/{bot.Skills.SkillTimeout}";
+                    bot.Skills.LoadAdvanced("12 | 3", 333, SkillUseMode.WaitForCooldown);
+                    var stringMode = $"{bot.Skills.SkillUseMode}/{bot.Skills.SkillTimeout}";
+                    bot.Log($"FARM={first} BASE={withSlot0} STOPPED={stopped} MANUAL0={manual0} STOPTARGET={stopTarget} " +
+                            $"BASEMODE={baseMode} SOLOMODE={soloMode} STRINGMODE={stringMode}");
                 }
                 else
                 {
+                    var notStarted = first;
+                    // Skills.Start() with nothing loaded runs the generic rotation 0 | 1 | 2 | 3 | 4.
+                    bot.Skills.Start();
+                    Delta(bot);
+                    bot.Sleep(10000);
+                    var generic = Delta(bot);
+                    // Skills.Stop() also cancels the auto attack and the target.
                     bot.Skills.Stop();
+                    var stopTarget = bot.Player.HasTarget;
+                    bot.Combat.Attack("Training Dummy");
+                    Delta(bot);
                     bot.Sleep(10000);
                     var autoOnly = Delta(bot);
                     bot.Combat.CancelAutoAttack();
                     bot.Sleep(10000);
                     var cancelled = Delta(bot);
                     var target = bot.Player.HasTarget;
-                    // A class in no rotations file: Skua loads no skills, only the auto attack hits.
+                    // A class missing from UserAdvancedSkills.json gets the generic rotation too.
                     bot.Skills.StartAdvanced(cls, false, ClassUseMode.Base);
+                    var missingMode = bot.Skills.SkillUseMode;
                     bot.Combat.Attack("Training Dummy");
+                    Delta(bot);
                     bot.Sleep(10000);
                     var missing = Delta(bot);
-                    bot.Log($"FULL={first} AUTOONLY={autoOnly} CANCELLED={cancelled} MISSING={missing} TARGET={target}");
+                    bot.Log($"NOTSTARTED={notStarted} FULL={generic} AUTOONLY={autoOnly} CANCELLED={cancelled} MISSING={missing} " +
+                            $"TARGET={target} STOPTARGET={stopTarget} MISSINGMODE={missingMode}");
                 }
             }
         }
@@ -945,22 +975,210 @@ internal static class CoreTests
         Assert(farm > 0 && full > farm * 1.6, $"A rotation with skill 0 must deal about twice the damage of one without it (Fire! is half the class damage): {g}");
         Assert(stopped == 0, $"Executor stopped + non-automatic slot 0: no damage expected: {g}");
         Assert(manual0 > 0 && manual0 < full, $"Skills.UseSkill(0) alone must deal the slot-0 share only: {g}");
+        Assert(g.Contains("STOPTARGET=False"), $"Skills.Stop() must cancel the target: {g}");
+        Assert(g.Contains("BASEMODE=WaitForCooldown/150"), $"LoadAdvanced must set SkillUseMode/SkillTimeout from the class set: {g}");
+        Assert(g.Contains("SOLOMODE=UseIfAvailable/250"), $"A missing mode must fall back to the first mode in file order (Farm): {g}");
+        Assert(g.Contains("STRINGMODE=WaitForCooldown/333"), $"LoadAdvanced(skills, timeout, mode) must set SkillUseMode/SkillTimeout: {g}");
         Assert(gun.Warnings.Any(w => w.Text.Contains("'Fire!' is not automatic") && w.Text.Contains("UserAdvancedSkills.json: Test Gunslinger/Farm")),
             "Expected the non-automatic slot 0 warning naming the user's Farm rotation");
         Assert(gun.Warnings.Any(w => w.Text.Contains("deals no damage")), "Expected the no-damage warning while nothing fires");
 
         var war = Run("Warrior");
         Assert(war.Outcome == SimulationOutcome.Completed, $"Warrior run failed: {war.ExceptionText ?? war.StopReason}");
-        var w = war.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("FULL=")) ?? "";
-        int wFull = Value(w, "FULL"), autoOnly = Value(w, "AUTOONLY"), cancelled = Value(w, "CANCELLED");
+        var w = war.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("NOTSTARTED=")) ?? "";
+        Assert(w.Length > 0, "Warrior result log missing");
+        int wFull = Value(w, "FULL"), notStarted = Value(w, "NOTSTARTED"), autoOnly = Value(w, "AUTOONLY"), cancelled = Value(w, "CANCELLED");
+        Assert(notStarted > 0 && notStarted < wFull, $"Executor never started: only the automatic slot 0 hits, with its share only: {w}");
         Assert(autoOnly > 0 && autoOnly < wFull, $"Executor stopped: an automatic slot 0 keeps hitting, with its share only: {w}");
-        Assert(cancelled == 0 && w.Contains("TARGET=True"), $"CancelAutoAttack stops the hits and keeps the target: {w}");
+        Assert(w.Contains("STOPTARGET=False"), $"Skills.Stop() must cancel the target: {w}");
+        Assert(cancelled == 0 && w.Contains(" TARGET=True"), $"CancelAutoAttack stops the hits and keeps the target: {w}");
         Assert(!war.Warnings.Any(x => x.Text.Contains("is not automatic")), "An automatic slot 0 must not warn");
         var missing = Value(w, "MISSING");
-        Assert(missing > 0 && missing < wFull * 0.6, $"A class in no rotations file must deal the auto attack share only: {w}");
-        Assert(war.Warnings.Any(x => x.Text.Contains("No skill rotation for class 'Warrior'")), "Expected the missing-rotation warning");
+        Assert(missing > wFull * 0.9 && missing < wFull * 1.1 && w.Contains("MISSINGMODE=UseIfAvailable"),
+            $"A class missing from UserAdvancedSkills.json must run the generic rotation (full damage, UseIfAvailable): {w}");
+
+        // Parser and loader details (Skua.Core 2.1.6): first-digit skill ids, User file only, parse error = all generic.
+        var parsed = SkillRotation.Parse("12 | 3H>50 | 9 | x | 0");
+        Assert(parsed != null && string.Join(",", parsed.SkillIds) == "1,3,0" && string.Join(",", parsed.RuleFlags) == "True,True,False",
+            $"Only the first digit is the skill id: got [{string.Join(",", parsed?.SkillIds ?? [])}]");
+        var onlyUser = AdvancedSkillSets.Load([userSkills, defaultSkills]);
+        Assert(onlyUser.Files.Count == 1 && onlyUser.Files[0] == "UserAdvancedSkills.json", "Only the User file must be read");
+        var seedOnly = AdvancedSkillSets.Load([Path.Combine(tempDir, "NoSuchUserAdvancedSkills.json"), defaultSkills]);
+        Assert(seedOnly.Find("Test Gunslinger", "Farm")?.SkillIds.SequenceEqual([4]) == true, "Without a User file the seed copy is read (first mode used)");
+        var broken = Path.Combine(tempDir, "BrokenUserAdvancedSkills.json");
+        File.WriteAllText(broken, "{ \"Test Gunslinger\": { ");
+        var warned = new List<string>();
+        var brokenSets = AdvancedSkillSets.Load([broken, defaultSkills], warned.Add);
+        Assert(brokenSets.Files.Count == 0 && brokenSets.Find("Test Gunslinger", "Base") == null && warned.Count == 1,
+            "A User file that does not parse leaves no rotation (every class generic) and is reported once");
 
         Console.WriteLine($"   OK: gunslinger {g}; warrior {w}");
+    }
+
+    private static void TestClassUnknownsAndPerClassRank(SkuaInstallation installation, string tempDir)
+    {
+        Console.WriteLine("30. Testing class unknowns (damage-0 skills, slot 0 under rules, invented archetype) and per-class rank...");
+        var dir = Path.Combine(tempDir, "class_unknowns");
+        Directory.CreateDirectory(dir);
+        var dataPath = Path.Combine(dir, "gamedata.json");
+        // "Test Gunslinger": skills 1-2 captured with damage 0 (as real DoT/buff skills are, e.g. Rogue "Footwork").
+        // "Test Archivist": every damage known; its Solo rotation uses skill 0 only under an Aura rule, like the real
+        // AdvancedSkills.json "Archivist of Time/Solo" (skill 0 while "Lore Inscribed" has fewer than 1 stack).
+        File.WriteAllText(dataPath, """
+        {
+          "SchemaVersion": 5,
+          "Classes": {
+            "Test Gunslinger": {
+              "Name": "Test Gunslinger",
+              "Skills": [
+                { "Slot": 0, "SkillID": 1, "Name": "Fire!", "Type": "aa", "Damage": 1.05, "CooldownMs": 150, "Auto": false },
+                { "Slot": 1, "SkillID": 2, "Name": "Reload", "Type": "p", "Damage": 0, "CooldownMs": 6000 },
+                { "Slot": 2, "SkillID": 3, "Name": "Tracer Rounds", "Type": "m", "Damage": 0, "CooldownMs": 3000 },
+                { "Slot": 3, "SkillID": 4, "Name": "FMJ Rounds", "Type": "p", "Damage": 1.47, "CooldownMs": 1500 },
+                { "Slot": 4, "SkillID": 5, "Name": "Silver Bullet", "Type": "p", "Damage": 0.3, "CooldownMs": 6000 }
+              ]
+            },
+            "Test Archivist": {
+              "Name": "Test Archivist",
+              "Skills": [
+                { "Slot": 0, "SkillID": 11, "Name": "Inscribe", "Type": "aa", "Damage": 1.0, "CooldownMs": 1000, "Auto": false },
+                { "Slot": 1, "SkillID": 12, "Name": "Page", "Type": "m", "Damage": 0.5, "CooldownMs": 3000 },
+                { "Slot": 2, "SkillID": 13, "Name": "Margin", "Type": "m", "Damage": 0.5, "CooldownMs": 3000 },
+                { "Slot": 3, "SkillID": 14, "Name": "Index", "Type": "m", "Damage": 0.5, "CooldownMs": 3000 },
+                { "Slot": 4, "SkillID": 15, "Name": "Folio", "Type": "m", "Damage": 1.5, "CooldownMs": 3000 }
+              ]
+            }
+          }
+        }
+        """);
+        var userSkills = Path.Combine(dir, "UserAdvancedSkills.json");
+        File.WriteAllText(userSkills, """
+        { "Test Gunslinger": {
+            "Farm": { "skills": [ { "skillId": 1 }, { "skillId": 2 }, { "skillId": 3 }, { "skillId": 4 } ] },
+            "Base": { "skills": [ { "skillId": 0 }, { "skillId": 1 }, { "skillId": 2 }, { "skillId": 3 }, { "skillId": 4 } ] } },
+          "Test Archivist": {
+            "Farm": { "skills": [ { "skillId": 1 }, { "skillId": 2 }, { "skillId": 3 }, { "skillId": 4 } ] },
+            "Base": { "skills": [ { "skillId": 0, "rules": [ { "type": "None" } ] }, { "skillId": 1 }, { "skillId": 4 } ] },
+            "Solo": { "skills": [ { "skillId": 0, "rules": [ { "type": "Aura", "value": 1, "comparison": "less", "auraName": "Lore Inscribed", "auraTarget": "self" } ] }, { "skillId": 1 }, { "skillId": 4 } ] } } }
+        """);
+        var script = Path.Combine(dir, "ClassUnknownsBot.cs");
+        File.WriteAllText(script, """
+        using Skua.Core.Interfaces;
+        using Skua.Core.Models.Skills;
+
+        public class ClassUnknownsBot
+        {
+            int last = -1;
+            int Delta(IScriptInterface bot)
+            {
+                var hp = bot.Player.Target?.HP ?? -1;
+                var d = last < 0 ? 0 : last - hp;
+                last = hp;
+                return d;
+            }
+            int Phase(IScriptInterface bot, string cls, ClassUseMode mode)
+            {
+                bot.Skills.StartAdvanced(cls, false, mode);
+                Delta(bot);
+                bot.Sleep(10000);
+                return Delta(bot);
+            }
+
+            public void ScriptMain(IScriptInterface bot)
+            {
+                var cls = bot.Player.CurrentClass?.Name;
+                if (cls == "Mage")
+                {
+                    string Ranks() => $"{bot.Player.CurrentClass?.Name}={bot.Player.CurrentClassRank}/{bot.Inventory.GetItem(bot.Player.CurrentClass?.Name ?? "")?.Quantity}";
+                    var log = Ranks();
+                    bot.Inventory.EquipItem("Rogue"); log += " " + Ranks();
+                    bot.Inventory.EquipItem("Warrior"); log += " " + Ranks();
+                    bot.Inventory.EquipItem("Mage"); log += " " + Ranks();
+                    bot.Log("RANKS " + log);
+                    return;
+                }
+                bot.Combat.Attack("Training Dummy");
+                var farm = Phase(bot, cls, ClassUseMode.Farm);
+                var full = Phase(bot, cls, ClassUseMode.Base);
+                var solo = Phase(bot, cls, ClassUseMode.Solo);
+                bot.Log($"FARM={farm} BASE={full} SOLO={solo}");
+            }
+        }
+        """);
+
+        SimulationReport Run(PlayerSetup player, List<ItemSetup>? inventory = null) => new SimulationRunner(installation).Run(new SimulationRunOptions
+        {
+            ScriptPath = script,
+            GameDataPath = dataPath,
+            AdvancedSkillsPaths = [userSkills],
+            Scenario = new Scenario
+            {
+                Name = "Class unknowns",
+                Seed = 7,
+                Player = player,
+                Inventory = inventory ?? new(),
+                Location = new LocationSetup { Map = "dummyarena", Cell = "r1", Pad = "Left" },
+                Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["dummyarena"] = new MapSetup
+                    {
+                        Cells = new List<string> { "Enter", "r1" },
+                        Monsters = new List<MonsterSetup> { new() { Name = "Training Dummy", Cell = "r1", MaxHP = 5_000_000, Level = 1 } }
+                    }
+                },
+                Limits = new LimitsSetup { MaxVirtualMinutes = 10, MaxRealSeconds = 60 }
+            }
+        });
+        int Value(string log, string key) => int.Parse(System.Text.RegularExpressions.Regex.Match(log, key + @"=(-?\d+)").Groups[1].Value);
+        string ResultLog(SimulationReport r) => r.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("FARM=")) ?? "";
+
+        // 1. Damage-0 skills fire in the Farm rotation (no skill 0): the split is unknown, so the damage is not reduced.
+        var gun = Run(new PlayerSetup { Level = 100, Class = "Test Gunslinger", ClassRank = 10, Invulnerable = true, DamagePerSecond = 1000 });
+        Assert(gun.Outcome == SimulationOutcome.Completed, $"Gunslinger run failed: {gun.ExceptionText ?? gun.StopReason}");
+        var g = ResultLog(gun);
+        int gFarm = Value(g, "FARM"), gFull = Value(g, "BASE");
+        Assert(gFarm > 0 && gFarm > gFull * 0.8, $"An unknown skill weight must not lower the damage when slot 0 does not fire: {g}");
+        Assert(gun.Warnings.Any(w => w.Text.Contains("'Reload'") && w.Text.Contains("'Tracer Rounds'") && w.Text.Contains("no damage value")),
+            "Expected the unknown-weight warning naming the damage-0 skills");
+        Assert(gun.Warnings.Any(w => w.Text.Contains("'Fire!' is not automatic") && w.Text.Contains("does not reduce the damage")),
+            "The non-automatic slot-0 warning must say the damage is not reduced when the split is unknown");
+        // 3. The archetype table is invented data: reported per class, here through the collector's stat model.
+        Assert(gun.SynthesizedData.Any(s => s.Key == "class-archetype:test gunslinger" && s.Description.Contains("collector stat model")),
+            $"Expected the invented archetype to be reported: [{string.Join(", ", gun.SynthesizedData.Select(s => s.Key))}]");
+        Assert(gun.SynthesizedData.Single(s => s.Key == "class-archetype:test gunslinger").Description.Contains("damagePerSecond replaces the DPS"),
+            "With a scenario damagePerSecond the archetype report must say only the DPS is replaced");
+
+        // 2. Known weights: no skill 0 loses its share; skill 0 with a "None" rule always fires; skill 0 under an Aura rule
+        // is counted as firing (upper bound) and warned about once.
+        var arc = Run(new PlayerSetup { Level = 100, Class = "Test Archivist", ClassRank = 10, Invulnerable = true, DamagePerSecond = 1000 });
+        Assert(arc.Outcome == SimulationOutcome.Completed, $"Archivist run failed: {arc.ExceptionText ?? arc.StopReason}");
+        var a = ResultLog(arc);
+        int aFarm = Value(a, "FARM"), aFull = Value(a, "BASE"), aSolo = Value(a, "SOLO");
+        Assert(aFarm > 0 && aFull > aFarm * 1.2, $"Known weights: a rotation without skill 0 must lose slot 0's share: {a}");
+        Assert(aSolo > aFarm * 1.2, $"Skill 0 under a rule is counted as firing (upper bound): {a}");
+        Assert(arc.Warnings.Count(w => w.Text.Contains("uses skill 0 'Inscribe' only under rules")) == 1 &&
+               arc.Warnings.Any(w => w.Text.Contains("Test Archivist/Solo")),
+            "Expected one warning for the Solo rotation's conditional skill 0 (and none for the 'None' rule of Base)");
+        Assert(!arc.Warnings.Any(w => w.Text.Contains("no damage value")), "Known weights must not warn about unknown weights");
+        var warArc = Run(new PlayerSetup { Level = 100, Class = "Warrior", ClassRank = 10, Invulnerable = true });
+        Assert(warArc.SynthesizedData.Any(s => s.Key == "class-archetype:warrior" && s.Description.Contains("table row \"warrior\"")),
+            "A table class must report the matched row");
+
+        // 5. Rank follows each class item's CP (AQW iQty). Rogue at 3,600 CP is rank 3; a legacy Warrior item
+        // (quantity 1) takes the scenario's classRank 4 (10,000 CP); back on the Mage, rank 10 again.
+        var ranks = Run(new PlayerSetup { Level = 100, Class = "Mage", ClassRank = 4, Invulnerable = true },
+            new List<ItemSetup>
+            {
+                new() { Name = "Mage", Category = "Class", Quantity = 302_500, Equipped = true },
+                new() { Name = "Rogue", Category = "Class", Quantity = 3_600 },
+                new() { Name = "Warrior", Category = "Class" }
+            });
+        Assert(ranks.Outcome == SimulationOutcome.Completed, $"Rank run failed: {ranks.ExceptionText ?? ranks.StopReason}");
+        var r = ranks.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("RANKS ")) ?? "";
+        Assert(r == "RANKS Mage=10/302500 Rogue=3/3600 Warrior=4/10000 Mage=10/302500", $"Rank must follow the worn class item's CP: {r}");
+        Assert(ranks.FinalState.ClassRank == 10, $"Final class rank must be the Mage's, got {ranks.FinalState.ClassRank}");
+
+        Console.WriteLine($"   OK: gunslinger {g}; archivist {a}; {r}");
     }
 
     private static void TestCatalogClassCalibration(SkuaInstallation installation, string tempDir)
@@ -1644,8 +1862,9 @@ internal static class CoreTests
         Assert(resumed.Outcome == SimulationOutcome.Completed, $"The resumed run must complete ({resumed.Outcome}: {resumed.StopReason} {resumed.ExceptionText})");
         var resumedLogs = Logs(resumed);
         // The script checks "class|rank" from the item's CP before joining a room, and again with the worn rank after
-        // equipping. SkuaSim keeps class items at quantity 1 (MaxStack clamp), so here the second check is the one that skips.
+        // equipping. A class item's quantity is its CP (test 30), so the first check already skips: no room is joined.
         Assert(!resumedLogs.Contains("sampling"), $"A resumed run must not sample a class already done:\n{resumedLogs}");
+        Assert(!resumedLogs.Contains("Joined classhall-"), $"The CP check must skip a done class before joining a room:\n{resumedLogs}");
         Assert(System.Text.RegularExpressions.Regex.Matches(resumedLogs, @"\(rank 10\) already done, skipped\.").Count == 3,
             "Every class must be reported as already done");
         Assert(File.ReadAllText(progress) == firstJson, "A resumed run with nothing to do must not rewrite the progress");
