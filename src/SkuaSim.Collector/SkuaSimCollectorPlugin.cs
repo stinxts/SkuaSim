@@ -636,6 +636,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
     }
 
     private volatile string? _lastFlushProblem;
+    private volatile string? _lastStoreWarning;
 
     private void OnMenuButtonClicked()
     {
@@ -754,7 +755,14 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         {
             // Skua's QuestData.json improves the one-time v1 -> v2 migration (quest rewards vs. quest-required drops).
             QuestHintsProvider = () => QuestCatalogHints.FromQuestDataFile(FindQuestDataFile()),
-            ReportProblem = problem => Log($"[SkuaSim Collector] WARNING: {problem}")
+            ReportProblem = problem =>
+            {
+                // Once per distinct problem: a mirror that stays broken would otherwise log every flush.
+                if (problem == _lastStoreWarning)
+                    return;
+                _lastStoreWarning = problem;
+                Log($"[SkuaSim Collector] WARNING: {problem}");
+            }
         };
     }
 
