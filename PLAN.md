@@ -386,6 +386,15 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       depends on damage relative to their own HP total" applies only to the classes whose text says so — research how
       it works (wiki/community) but set no numbers until the 1.8.0 mana data arrives. Testers' older export zips: no
       action needed (none received).
+      **Mana research (2026-12-10, Skeletron, read-only):** three wiki families — HPREL ("gain mana from all hits…
+      relative to their own HP total", 128 pages; Harbinger/Soul Cleaver add "the lower your health the more"), STRUCK
+      (strike / are struck, 113) and DODGE (strike / dodge, restores HP, 55); the HP rule applies to HPREL only (user).
+      Community page "AQW Advanced Mechanics — mana regeneration" (credits Hardcastle; medium confidence, unmeasured):
+      passive 3 mana / 10 s in combat; Warrior aa 6 / crit 9, +3 per hit taken; Rogue aa 3 / crit 5, +9 per dodge;
+      Mage = ratio skill damage / own max HP, formula unknown; cost deducted after the gain; a missed attack costs no
+      mana. "Mana Consumption" = client `$cmc` (cost check `round(mp × $cmc)`); how it scales gains is unknown. None of
+      these numbers enter the simulator until the 1.8.0 buckets confirm them. Gap: mana buckets keep no own damage,
+      HP/HPMax or active cost aura, so the HPREL formula cannot be fitted yet.
     - ✅ **FFDec check + auto attack after a skill + B3 (2026-12-10, MoonLord, Core test 37):** FFDec (user-approved)
       decompiled the newest local AQW client `Downloads\Game4000r9.swf` and VibeSkua's `skua.swf` into a scratch folder
       (read-only). Confirmed in `World.as`: `GCDO = 1500`, `GCD = round(haste × GCDO)` on each `$tha` change (`Game.as`);
