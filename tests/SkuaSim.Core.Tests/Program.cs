@@ -1663,7 +1663,7 @@ internal static class CoreTests
         var first = Run(Make(progress, reset: true, weapons: "Iron Spear, Not An Owned Blade, Battle Baton, Default Sword"));
         Assert(first.Outcome == SimulationOutcome.Completed, $"The weapon pass run must complete ({first.Outcome}: {first.StopReason} {first.ExceptionText})");
         var logs = Logs(first);
-        Assert(logs.Contains("Weapon \"Not An Owned Blade\" is not a usable weapon in the inventory; left out.") &&
+        Assert(logs.Contains("Weapon \"Not An Owned Blade\" is not a usable weapon in the inventory or the bank; left out.") &&
                logs.Contains("Weapon pass: 2 weapon(s): Iron Spear (range unknown), Battle Baton (range unknown)."),
             $"The named weapons in the inventory are used in the given order, the worn one is the baseline:\n{logs}");
         var entries = System.Text.Json.JsonDocument.Parse(File.ReadAllText(progress)).RootElement.GetProperty("entries");

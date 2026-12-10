@@ -20,7 +20,8 @@ using Skua.Core.Options;
 /// <list type="bullet">
 /// <item>a mana phase for the Collector's mana study (1.8.0): the auto attack alone (skills stopped), the rotation again
 /// until the mana is below 60 % (at most 20 s), then idle out of combat (in the map's Enter cell, away from the dummy) so the regeneration shows;</item>
-/// <item>a weapon pass: the class fought again with owned inventory weapons, one per distinct <c>iRng</c> value of the
+/// <item>a weapon pass: the class fought again with owned weapons (inventory, then bank weapons taken out to read their
+/// range when <c>WeaponPassFromBank</c> is on), one per distinct <c>iRng</c> value of the
 /// client's item object (the weapon's damage range, per the AQW Wiki ranges; the weapon worn for the main sample is the
 /// baseline), or the weapons named in <c>WeaponPassWeapons</c>.</item>
 /// </list>
@@ -57,6 +58,8 @@ public class SkuaSimClassSample
         new Option<int>("WeaponPassMinutes", "Weapon pass minutes", "Active fighting time per class and weapon.", 2),
         new Option<int>("WeaponPassMaxWeapons", "Weapons per class", "At most this many extra weapons per class (one per damage range).", 5),
         new Option<string>("WeaponPassWeapons", "Weapons to use", "Optional: inventory weapon names separated by commas (empty = one weapon per damage range found).", ""),
+        new Option<bool>("WeaponPassFromBank", "Weapons from the bank", "Also look at bank weapons: each is taken out to read its damage range, kept for the pass when its range is new, and banked again at the end.", true),
+        new Option<int>("WeaponPassBankScan", "Bank weapons to check", "At most this many bank weapons are taken out to read their damage range (needs 2 free inventory slots).", 20),
         new Option<string>("ProgressPath", "Progress file",
             "Where progress is saved; %VARIABLES% are expanded (empty = VibeSkua\\SkuaSim\\class_sample_progress.json).", ""),
         new Option<bool>("ResetProgress", "Start over", "Forget saved progress and sample every class again.", false),
@@ -66,6 +69,8 @@ public class SkuaSimClassSample
     private string _progressPath = "";
     private JObject _progress = new();
     private readonly List<int> _fromBank = new();
+    /// <summary>Bank weapons taken out for the weapon pass; banked again when the run ends.</summary>
+    private readonly List<int> _weaponsFromBank = new();
     private readonly Random _rng = new();
     private bool _manaPhase;
     private int _manaSeconds;
@@ -104,6 +109,7 @@ public class SkuaSimClassSample
             Core.Equip(originalClass);
         EquipBaseWeapon();
         ReturnToBank();
+        ReturnWeaponsToBank();
         Core.SetOptions(false);
     }
 
@@ -120,7 +126,8 @@ public class SkuaSimClassSample
             _progressPath = Path.Combine(ClientFileSources.SkuaDIR, "SkuaSim", "class_sample_progress.json");
         LoadProgress(Bot.Config.Get<bool>("ResetProgress"));
         if (_weaponPass)
-            _weapons = ChooseWeapons(Math.Max(1, Bot.Config.Get<int>("WeaponPassMaxWeapons")), Bot.Config.Get<string>("WeaponPassWeapons") ?? "");
+            _weapons = ChooseWeapons(Math.Max(1, Bot.Config.Get<int>("WeaponPassMaxWeapons")), Bot.Config.Get<string>("WeaponPassWeapons") ?? "",
+                Bot.Config.Get<bool>("WeaponPassFromBank") ? Math.Max(0, Bot.Config.Get<int>("WeaponPassBankScan")) : 0);
 
         Core.SoloGearOn = false;   // the class only: no gear set from CBO
         Core.SoloUseMode = ClassUseMode.Base;
@@ -420,16 +427,18 @@ public class SkuaSimClassSample
         string.Equals(item.ItemGroup, "Weapon", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The weapons of the pass: the ones named in <paramref name="names"/> (inventory only), else one inventory weapon per
-    /// distinct <c>iRng</c> of the client's item object (<c>world.myAvatar.items</c>, read only; the lowest ItemID of each
-    /// value), skipping the value of the weapon worn now (the main sample already used it). Weapons the character cannot
-    /// use (temporary, member-only without membership) are left out.
+    /// The weapons of the pass: the ones named in <paramref name="names"/> (inventory, else taken out of the bank when
+    /// <paramref name="bankScan"/> &gt; 0), else one weapon per distinct <c>iRng</c> of the client's item object
+    /// (<c>world.myAvatar.items</c>, read only; the lowest ItemID of each value), skipping the value of the weapon worn now
+    /// (the main sample already used it). With <paramref name="bankScan"/> &gt; 0, up to that many bank weapons are then
+    /// taken out one at a time (the client only knows the range of inventory items): one with a new range is kept for the
+    /// pass, the others go straight back. Weapons the character cannot use (temporary, member-only without membership)
+    /// are left out.
     /// </summary>
-    private List<WeaponChoice> ChooseWeapons(int max, string names)
+    private List<WeaponChoice> ChooseWeapons(int max, string names, int bankScan)
     {
-        var owned = Bot.Inventory.Items
-            .Where(i => IsWeapon(i) && !i.Temp && (!i.Upgrade || Bot.Player.IsMember))
-            .ToList();
+        bool Usable(InventoryItem i) => IsWeapon(i) && !i.Temp && (!i.Upgrade || Bot.Player.IsMember);
+        var owned = Bot.Inventory.Items.Where(Usable).ToList();
         var ranges = ReadWeaponRanges();
         var baseId = _baseWeapon?.ID ?? 0;
         List<WeaponChoice> chosen;
@@ -440,8 +449,17 @@ public class SkuaSimClassSample
             foreach (var n in wanted)
             {
                 var item = owned.FirstOrDefault(i => string.Equals(i.Name, n, StringComparison.OrdinalIgnoreCase));
+                if (item == null && bankScan > 0)
+                {
+                    var banked = Bot.Bank.Items.FirstOrDefault(i => Usable(i) && string.Equals(i.Name, n, StringComparison.OrdinalIgnoreCase));
+                    if (banked != null && TakeWeaponFromBank(banked))
+                    {
+                        item = banked;
+                        ranges = ReadWeaponRanges();
+                    }
+                }
                 if (item == null)
-                    Bot.Log($"[ClassSample] Weapon \"{n}\" is not a usable weapon in the inventory; left out.");
+                    Bot.Log($"[ClassSample] Weapon \"{n}\" is not a usable weapon in the inventory{(bankScan > 0 ? " or the bank" : "")}; left out.");
                 else if (item.ID != baseId && chosen.All(c => c.Id != item.ID))
                     chosen.Add(new WeaponChoice(item.ID, item.Name, ranges.TryGetValue(item.ID, out var r) ? r : null));
             }
@@ -458,6 +476,32 @@ public class SkuaSimClassSample
                 .ToList();
             if (owned.Count > 0 && ranges.Count == 0)
                 Bot.Log("[ClassSample] The client's items carry no weapon range (iRng): name weapons in \"Weapons to use\" for the weapon pass.");
+            else if (bankScan > 0 && chosen.Count < max)
+            {
+                // Bank weapons: the range is only known once the item is in the inventory.
+                var seen = new HashSet<int>(chosen.Select(c => c.Range!.Value));
+                if (baseRange != null)
+                    seen.Add(baseRange.Value);
+                var checkedCount = 0;
+                foreach (var banked in Bot.Bank.Items.Where(Usable).OrderBy(i => i.ID).ToList())
+                {
+                    if (Bot.ShouldExit || chosen.Count >= max || checkedCount >= bankScan)
+                        break;
+                    if (Bot.Inventory.FreeSlots < 2)
+                    {
+                        Bot.Log("[ClassSample] Fewer than 2 free inventory slots: no more bank weapons checked.");
+                        break;
+                    }
+                    checkedCount++;
+                    if (!TakeWeaponFromBank(banked))
+                        continue;
+                    if (ReadWeaponRanges().TryGetValue(banked.ID, out var range) && seen.Add(range))
+                        chosen.Add(new WeaponChoice(banked.ID, banked.Name, range));
+                    else
+                        BankWeapon(banked.ID);
+                }
+                Bot.Log($"[ClassSample] Checked {checkedCount} bank weapon(s) for new damage ranges.");
+            }
         }
         chosen = chosen.Take(max).ToList();
         Bot.Log($"[ClassSample] Weapon pass: {chosen.Count} weapon(s){(chosen.Count == 0 ? "" : ": " + string.Join(", ", chosen.Select(c => $"{c.Name} (range {c.Range?.ToString() ?? "unknown"})")))}.");
@@ -486,6 +530,38 @@ public class SkuaSimClassSample
             Bot.Log($"[ClassSample] Could not read the weapon ranges ({ex.Message}).");
         }
         return ranges;
+    }
+
+    /// <summary>Takes a weapon out of the bank and remembers it so it is banked again at the end.</summary>
+    private bool TakeWeaponFromBank(InventoryItem item)
+    {
+        if (Bot.Inventory.FreeSlots < 1)
+            return false;
+        Core.Unbank(item.ID);
+        if (!Bot.Inventory.Contains(item.ID))
+        {
+            Bot.Log($"[ClassSample] Could not take weapon \"{item.Name}\" out of the bank.");
+            return false;
+        }
+        _weaponsFromBank.Add(item.ID);
+        return true;
+    }
+
+    private void BankWeapon(int id)
+    {
+        if (Bot.Inventory.Items.Any(i => i.ID == id && i.Equipped))
+            return;
+        Core.ToBank(id);
+        if (!Bot.Inventory.Contains(id))
+            _weaponsFromBank.Remove(id);
+        else
+            Bot.Log($"[ClassSample] Weapon #{id} was taken from the bank and stays in the inventory.");
+    }
+
+    private void ReturnWeaponsToBank()
+    {
+        foreach (var id in _weaponsFromBank.ToList())
+            BankWeapon(id);
     }
 
     private void EquipBaseWeapon()

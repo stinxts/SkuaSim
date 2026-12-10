@@ -45,10 +45,12 @@ After the 5 minutes, each class gets two short extras (both can be turned off in
 - **Mana phase** (about 1.5 minutes): 30 seconds of auto attack only, the skill rotation until the mana is below 60 %,
   then 30 seconds of waiting in the room's entrance, away from the dummy. The collector (1.8.0 or newer) uses it to
   measure how the class gets its mana back.
-- **Weapon pass**: the class fights again for 2 minutes with each of up to 5 weapons from your inventory that have a
+- **Weapon pass**: the class fights again for 2 minutes with each of up to 5 weapons from your inventory or bank that have a
   different damage range than the one you wear, to measure how weapon ranges spread the damage. Your own weapon is put
   back on afterwards. If the script reports that your items carry no damage range, you can list weapon names in the
-  option "Weapons to use" (for example `Iron Spear, Battle Baton`). Only weapons already in your inventory are used.
+  option "Weapons to use" (for example `Iron Spear, Battle Baton`). With "Weapons from the bank" on (default), bank
+  weapons are taken out one at a time (up to "Bank weapons to check", 20; needs 2 free inventory slots) to read their
+  range; one with a new range is kept for the pass, the others go straight back, and all are banked again at the end.
 
 What it does and does not do:
 

@@ -381,6 +381,11 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       offensive skill ("that is how it works") — model it; mana regen is class-specific, so it must be measured in game
       (collector: own `intMP` series with what caused each change; class sampler: an idle / auto-only / skills phase per
       class) rather than given one default value; contrib files keep accepting any collected data (classes, shops…).
+      **User decisions on A2/B3/C1c (2026-12-10):** collector 1.8.0 deployed; DoT/HoT ticks from specs are subtracted
+      from the class's measured DPS share (the measured hits already include them), never added on top; "the amount
+      depends on damage relative to their own HP total" applies only to the classes whose text says so — research how
+      it works (wiki/community) but set no numbers until the 1.8.0 mana data arrives. Testers' older export zips: no
+      action needed (none received).
     - ✅ **FFDec check + auto attack after a skill + B3 (2026-12-10, MoonLord, Core test 37):** FFDec (user-approved)
       decompiled the newest local AQW client `Downloads\Game4000r9.swf` and VibeSkua's `skua.swf` into a scratch folder
       (read-only). Confirmed in `World.as`: `GCDO = 1500`, `GCD = round(haste × GCDO)` on each `$tha` change (`Game.as`);
@@ -514,7 +519,7 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       - *User decisions (2026-12-10, after the A1 report):* weapon ranges are measured, not imported: wait for collector
         1.7.0 and read the weapons available on the accounts. The class sample script (`SkuaSim_ClassSample.cs`) gets a
         weapon pass: the same classes fought again with owned weapons of different range tags (fixed / default /
-        other / medium / high) to measure the roll distribution and `iRng` (done: class sampler v2, C1c). "Same skills as" groups that differ on the
+        other / medium / high) to measure the roll distribution and `iRng` (done: class sampler v2, C1c; bank weapons too since 2026-12-10, user request: taken out one at a time to read `iRng`, options `WeaponPassFromBank` / `WeaponPassBankScan`, banked again at the end; the bank path is untested in the simulator because its items carry no `iRng`). "Same skills as" groups that differ on the
         page keep one skill set per variant; only captured classes are hand-reviewed in A4.
       - *Future (user, 2026-12-10): group class sampler.* A second sampler that fights with several clients in one
         room in different party compositions, to measure how class effects combine during a fight (party auras,
