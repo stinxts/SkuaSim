@@ -6,7 +6,7 @@ Thanks for helping. The SkuaSim Collector is a Skua/VibeSkua plugin that writes 
 
 - It only **reads** what your client already receives. It never sends anything to the AQW server, never clicks, moves or plays for you, and does not change your scripts.
 - It never collects your account or character name, other players' names, your bank or house, chat, friends, or IP addresses. Since 1.7.0 it reads the items in your inventory as game data (item IDs, names and weapon stats such as the damage range), never the per-character item IDs or how many of an item you own; since 1.7.1 it reads them from the game client itself (like Skua's own inventory list) at login and when you equip a new weapon. A few trimmed inventory samples (the first 3 items plus the equipped weapon) go into `packet_schemas.json` so the format can be checked.
-- What it writes is game data, for example "Frost Spirit, level 255, respawns in about 2.4 s, dropped Item X in 12 of 400 kills", plus counts of your class's hits, crits and dodges grouped by level band and enhancements.
+- What it writes is game data, for example "Frost Spirit, level 255, respawns in about 2.4 s, dropped Item X in 12 of 400 kills", plus counts of your class's hits, crits and dodges grouped by level band and enhancements. Since 1.8.0 it also records how your class's mana changes (what a skill costs, what an auto attack, a hit taken or waiting gives back), because mana regeneration differs per class.
 
 ## Install
 
@@ -16,7 +16,7 @@ Thanks for helping. The SkuaSim Collector is a Skua/VibeSkua plugin that writes 
    - Skua: `%APPDATA%\Skua\plugins\`
 
    Paste the path into the File Explorer address bar to open it.
-3. Start the client. The **SkuaSim Collector** button in the plugins menu shows the status and the collector version, which should be 1.7.1 or newer (1.7.1 reads the weapon stats of your items; 1.7.0 records damage per skill, DoT/HoT ticks and the equipped weapon, and moves the file to schema v6; 1.6.2 never replaces a database file that does not load, e.g. after a PC crash; it keeps a dated copy and tells you). If you run several clients, update all of them at the same time: an older collector refuses to write the file once a newer one has moved it to a newer schema, e.g. v6 by 1.7.0 (it asks you to update), and only 1.5.0 or newer counts a kill that several of your clients saw once.
+3. Start the client. The **SkuaSim Collector** button in the plugins menu shows the status and the collector version, which should be 1.8.0 or newer (1.8.0 records your class's mana changes and no longer keeps other players' names that a monster's target list carried in `packet_schemas.json`; 1.7.1 reads the weapon stats of your items; 1.7.0 records damage per skill, DoT/HoT ticks and the equipped weapon, and moves the file to schema v6; 1.6.2 never replaces a database file that does not load, e.g. after a PC crash; it keeps a dated copy and tells you). If you run several clients, update all of them at the same time: an older collector refuses to write the file once a newer one has moved it to a newer schema, e.g. v6 by 1.7.0 (it asks you to update), and only 1.5.0 or newer counts a kill that several of your clients saw once.
 
 The collector was built and tested on VibeSkua. It should also work on official Skua, but that has not been fully verified yet. If you use Skua, please report any errors you see.
 
@@ -37,13 +37,24 @@ for 5 minutes each, so the collector records how each class really fights. Class
 1. Copy `SkuaSim_ClassSample.cs` into `%APPDATA%\VibeSkua\Scripts\SkuaSim\` (create the `SkuaSim` folder; on Skua use
    `%APPDATA%\Skua\Scripts\SkuaSim\`). It needs the normal Skua scripts (`CoreBots.cs`) in that `Scripts` folder.
 2. Make sure the collector is installed and active, then load and start the script in the client.
-3. Leave it running. It takes about 6-7 minutes per class. You can stop it at any time: it saves after every class and
-   continues where it stopped the next time you start it.
+3. Leave it running. It takes about 8 minutes per class, plus 2 minutes per extra weapon (see below). You can stop it
+   at any time: it saves after every step and continues where it stopped the next time you start it.
+
+After the 5 minutes, each class gets two short extras (both can be turned off in the script options):
+
+- **Mana phase** (about 1.5 minutes): 30 seconds of auto attack only, the skill rotation until the mana is below 60 %,
+  then 30 seconds of waiting in the room's entrance, away from the dummy. The collector (1.8.0 or newer) uses it to
+  measure how the class gets its mana back.
+- **Weapon pass**: the class fights again for 2 minutes with each of up to 5 weapons from your inventory that have a
+  different damage range than the one you wear, to measure how weapon ranges spread the damage. Your own weapon is put
+  back on afterwards. If the script reports that your items carry no damage range, you can list weapon names in the
+  option "Weapons to use" (for example `Iron Spear, Battle Baton`). Only weapons already in your inventory are used.
 
 What it does and does not do:
 
 - It equips each class through CoreBots with the class's normal skill rotation (Skua's AdvancedSkills.json, mode Base).
-  It never changes your gear and never uses potions or other consumables.
+  It never changes your gear (other than the weapons of the weapon pass, put back afterwards) and never uses potions
+  or other consumables.
 - Each class fights in a new private room, alone. If someone else joins, it moves to another room.
 - Only active fighting time counts: time dead or changing rooms does not.
 - Its progress file (`VibeSkua\SkuaSim\class_sample_progress.json`) holds only class names, ranks and times. It never

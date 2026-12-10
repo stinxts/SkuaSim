@@ -77,7 +77,10 @@ public sealed partial class PacketCollectorEngine
             {
                 var trimmed = className.Trim();
                 if (!string.Equals(_currentClassName, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
                     _lastSelfHp = -1;
+                    ResetManaSeriesLocked();
+                }
                 _currentClassName = trimmed;
                 _classSyncPending = false;
             }
@@ -276,6 +279,9 @@ public sealed partial class PacketCollectorEngine
         _currentClassCp = -1;
         _classRankHint = 0;
         _lastSelfHp = -1;
+        ResetManaSeriesLocked();
+        _selfIntState = -1;
+        _selfMaxMana = 0;
         _sta.Clear();
         _tempSta = null;
         _wDps = null;
@@ -550,7 +556,10 @@ public sealed partial class PacketCollectorEngine
             if (IsClassSyncPending() ||
                 (_selfPlayerEntityId <= 0 && string.IsNullOrWhiteSpace(_selfUsername)) ||
                 string.IsNullOrWhiteSpace(_currentClassName))
+            {
+                ResetManaSeriesLocked();
                 return;
+            }
 
             var cls = GetOrCreateClassDelta(_currentClassName);
             var level = Math.Max(1, _currentLevel);
@@ -598,6 +607,7 @@ public sealed partial class PacketCollectorEngine
             }
 
             RecordSkillCombat(dataObj, cls);
+            RecordManaFromCombatTick(dataObj, cls);
 
             // Fallback / complement using ct.p player HP deltas ONLY when explicit actions did not already cover the tick
             ProcessPlayerHpDeltasFromP(dataObj, cls, level, now, sawExplicitHeal, sawExplicitMonsterDmgToSelf, sawSelfInflictedDmg, hasSelfSarsaCast, hasSaraInTick);

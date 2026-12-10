@@ -111,6 +111,27 @@ public sealed class PacketSchemaSampler
             CountCommand($"keys:{cmd}:{KeySignature(dataObj)}");
     }
 
+    /// <summary>Player update packet: <c>{cmd, unm, o:{...}}</c> (skeleton sample: o carries intHP/intHPMax/intMP/intMPMax).</summary>
+    public const string UserUpdateCommand = "uotls";
+
+    /// <summary>1.8.0: category of the own player's <c>uotls</c> samples (full values, <c>unm</c> redacted).</summary>
+    public const string OwnUserUpdateCategory = "proto_uotls_self";
+
+    private static bool IsOwnUserUpdate(JObject dataObj, string? selfUsername) =>
+        !string.IsNullOrWhiteSpace(selfUsername) &&
+        string.Equals(dataObj["unm"]?.ToString()?.Trim(), selfUsername.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 1.8.0: counts the key names of a <c>uotls</c> packet split by own/other player
+    /// ("keys:uotls:self:cmd,o{intHP,intMP},unm"), to learn which updates the server sends for the own player. Key names
+    /// and counts only.
+    /// </summary>
+    public void CountUserUpdateKeySet(JObject dataObj, string? selfUsername)
+    {
+        if (Enabled && dataObj != null)
+            CountCommand($"keys:{UserUpdateCommand}:{(IsOwnUserUpdate(dataObj, selfUsername) ? "self" : "other")}:{KeySignature(dataObj)}");
+    }
+
     /// <summary>Non-sampled commands whose key names are counted too (class points / selling / factions).</summary>
     private static readonly HashSet<string> KeyCensusExtraCommands = new(StringComparer.Ordinal)
     {
@@ -369,6 +390,14 @@ public sealed class PacketSchemaSampler
             // items of each list) so the item parser can be built from the real packet; house items are never sampled.
             CaptureCore("proto_" + cmd, cmd, TrimInventoryPayload(dataObj), selfEntityId, selfUsername, mapContext,
                 MaxInventorySamples, skeletonOnly: false);
+            return;
+        }
+
+        if (cmd == UserUpdateCommand && IsOwnUserUpdate(dataObj, selfUsername))
+        {
+            // 1.8.0: the own player's updates are sampled in full ("unm" redacted) to confirm whether the server sends the
+            // own mana there (mana study); other players' updates stay value-free skeletons below.
+            CaptureCore(OwnUserUpdateCategory, cmd, dataObj, selfEntityId, selfUsername, mapContext, MaxSamplesPerCategory, skeletonOnly: false);
             return;
         }
 
@@ -861,8 +890,16 @@ public sealed class PacketSchemaSampler
                 var dst = new JArray();
                 // Keep arrays compact (max 8 items per sample)
                 var limit = Math.Min(arr.Count, 8);
+                // A monster's "targets" (ct.m.<id>.targets) lists player names: each becomes <SELF> or an <ALLY_n> alias
+                // (1.8.0 fix: older builds kept other players' names there; legacy samples are cleaned on the next flush).
+                var playerNames = string.Equals(parentKey, "targets", StringComparison.OrdinalIgnoreCase);
                 for (var i = 0; i < limit; i++)
-                    dst.Add(SanitizeToken(arr[i], selfEntityId, selfUsername, playerAliasMap, parentKey));
+                {
+                    if (playerNames && arr[i].Type == JTokenType.String)
+                        dst.Add(new JValue(AnonymizePlayerName(arr[i].Value<string>() ?? string.Empty, selfUsername, playerAliasMap)));
+                    else
+                        dst.Add(SanitizeToken(arr[i], selfEntityId, selfUsername, playerAliasMap, parentKey));
+                }
                 return dst;
             }
             case JTokenType.String:

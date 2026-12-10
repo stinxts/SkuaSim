@@ -48,6 +48,15 @@ public sealed class CapturedClassProfile
     /// </summary>
     public Dictionary<string, CapturedSkillCombat> SkillCombatByProfile { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// 1.8.0 (additive, schema 6): the own mana series of the class split by cause, every level and gear mixed
+    /// (<see cref="CapturedManaStats"/>). Empty in files written before 1.8.0.
+    /// </summary>
+    public CapturedManaStats Mana { get; set; } = new();
+
+    /// <summary>1.8.0: the same mana buckets per <see cref="ClassProfileKeys.CombatKey"/> (level band, rank, enhancements).</summary>
+    public Dictionary<string, CapturedManaStats> ManaByProfile { get; set; } = new(StringComparer.Ordinal);
+
     public DateTime FirstSeenUtc { get; set; } = DateTime.UtcNow;
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
 }
