@@ -22,4 +22,11 @@ public static class StableHash
             return (int)(hash & 0x7FFFFFFF);
         }
     }
+
+    /// <summary>
+    /// Seed of one random stream of a run: the run seed and a domain name ("combat", "drops", ...) hashed together, so each
+    /// domain has its own sequence and a change in how often one domain rolls never shifts another one.
+    /// </summary>
+    public static int Of(int seed, string domain) =>
+        Of(seed.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + domain);
 }

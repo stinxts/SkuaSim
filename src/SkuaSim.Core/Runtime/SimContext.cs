@@ -22,7 +22,11 @@ public sealed class SimContext
         Clock = clock;
         Trace = trace;
         Seed = seed;
-        Rng = new Random(seed);
+        CombatRng = new Random(StableHash.Of(seed, RngDomains.Combat));
+        MonsterRng = new Random(StableHash.Of(seed, RngDomains.Monsters));
+        DropRng = new Random(StableHash.Of(seed, RngDomains.Drops));
+        QuestRng = new Random(StableHash.Of(seed, RngDomains.Quests));
+        RoomRng = new Random(StableHash.Of(seed, RngDomains.Rooms));
         SkuaFlavor = skuaFlavor;
         clock.Context = this;
         Proxies = new ProxyHub(this);
@@ -34,7 +38,19 @@ public sealed class SimContext
     public SimClock Clock { get; }
     public SimulationTrace Trace { get; }
     public int Seed { get; }
-    public Random Rng { get; }
+
+    // One random stream per domain (StableHash.Of(seed, domain)): a change in how many rolls one domain makes (e.g. a new
+    // combat roll) never shifts the luck of another (the drops). All sim randomness goes through these; never new Random().
+    /// <summary>The player's own rolls: damage tick crit and variance, combat heal (sustain).</summary>
+    public Random CombatRng { get; }
+    /// <summary>Monster attacks on the player: evasion and damage variance.</summary>
+    public Random MonsterRng { get; }
+    /// <summary>Monster drops (scenario, captured and synthesized), in kill order.</summary>
+    public Random DropRng { get; }
+    /// <summary>Quest reward rates rolled at turn-in.</summary>
+    public Random QuestRng { get; }
+    /// <summary>Room number of a join without one.</summary>
+    public Random RoomRng { get; }
     public string SkuaFlavor { get; }
     public ProxyHub Proxies { get; }
     public SimWorld World { get; }
@@ -280,4 +296,19 @@ public static class ValueConverter
     }
 
     public static T Convert<T>(object? value) => (T)Convert(value, typeof(T))!;
+}
+
+/// <summary>
+/// Domain names of a run's random streams (hashed with the seed by <see cref="StableHash.Of(int, string)"/>). Renaming
+/// one changes that domain's luck for every seed, so treat them as data.
+/// </summary>
+public static class RngDomains
+{
+    public const string Combat = "combat";
+    public const string Monsters = "monsters";
+    public const string Drops = "drops";
+    public const string Quests = "quests";
+    public const string Rooms = "rooms";
+    /// <summary>The script's own randomness: <c>Bot.Random</c> and each <c>new Random()</c> (suffixed with its creation number).</summary>
+    public const string Script = "script";
 }

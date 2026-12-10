@@ -5,7 +5,7 @@ namespace SkuaSim.Core.World;
 
 /// <summary>
 /// Scenario fault injection (<see cref="Scenario.Faults"/>): deterministic server faults by occurrence of an action and/or
-/// virtual time, so a script's recovery paths run in the simulator. Faults never touch <c>ctx.Rng</c>, so the rest of
+/// virtual time, so a script's recovery paths run in the simulator. Faults roll no random stream, so the rest of
 /// the run's luck is unchanged.
 /// </summary>
 public sealed partial class SimWorld
