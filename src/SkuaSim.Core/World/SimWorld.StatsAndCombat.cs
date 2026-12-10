@@ -96,6 +96,7 @@ public sealed partial class SimWorld
         var className = CurrentClass?.Name ?? _ctx.Scenario.Player.Class ?? "Warrior";
         CombatProfile = StatEngine.ComputeProfile(Level, className, Math.Max(1, ClassRank), equipped, _ctx.Catalog);
         Skills = CombatProfile.Skills.ToArray();
+        RefreshClassPassives();
         ReportInventedArchetype(className, CombatProfile);
 
         if (!_ctx.Scenario.Player.MaxHealth.HasValue)
@@ -244,12 +245,12 @@ public sealed partial class SimWorld
         if (_ctx.Scenario.Player.DamagePerSecond.HasValue)
         {
             var overrideDps = Math.Max(1, _ctx.Scenario.Player.DamagePerSecond.Value);
-            isCrit = _ctx.CombatRng.NextDouble() < profile.Stats.CriticalChance;
+            isCrit = _ctx.CombatRng.NextDouble() < profile.Stats.CriticalChance + AuraStatPercent(Data.SpecStat.Crit) / 100.0;
             var dmgAllMult = profile.GearBoosts.DamageAllMultiplier;
             return Math.Max(1, (int)Math.Round(overrideDps * dmgAllMult * raceMult * (0.85 + _ctx.CombatRng.NextDouble() * 0.3)));
         }
 
-        var critChance = profile.Stats.CriticalChance;
+        var critChance = Math.Clamp(profile.Stats.CriticalChance + AuraStatPercent(Data.SpecStat.Crit) / 100.0, 0, 1);
         var critMult = Math.Max(1.0, profile.Stats.CriticalMultiplier);
         isCrit = _ctx.CombatRng.NextDouble() < critChance;
 
@@ -480,6 +481,10 @@ public sealed partial class SimWorld
             dealt = rawDealt;
         }
 
+        // Self auras that change the damage taken (B3); 0 when none.
+        var takenPct = AuraStatPercent(Data.SpecStat.DamageIn);
+        if (takenPct != 0)
+            dealt = Math.Max(0, (int)Math.Round(dealt * Math.Max(0, 1 + takenPct / 100.0)));
         Health -= dealt;
     }
 

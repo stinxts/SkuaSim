@@ -365,6 +365,34 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       offensive skill ("that is how it works") — model it; mana regen is class-specific, so it must be measured in game
       (collector: own `intMP` series with what caused each change; class sampler: an idle / auto-only / skills phase per
       class) rather than given one default value; contrib files keep accepting any collected data (classes, shops…).
+    - ✅ **FFDec check + auto attack after a skill + B3 (2026-12-10, MoonLord, Core test 37):** FFDec (user-approved)
+      decompiled the newest local AQW client `Downloads\Game4000r9.swf` and VibeSkua's `skua.swf` into a scratch folder
+      (read-only). Confirmed in `World.as`: `GCDO = 1500`, `GCD = round(haste × GCDO)` on each `$tha` change (`Game.as`);
+      `actionTimeCheck`: an auto action only checks `autoActionTimer.running`, other actions the GCD (unless asked to
+      skip it) and `round(cd × haste)` (or `OldCD`); `testAction` refuses client-side with "Not enough mana!" when
+      `round(mp × $cmc) > intMP` (no packet sent), also on Spirit Power, stun/stone/paralyze/disable auras, race filter;
+      skua.swf's own `actionTimeCheck` applies the GCD to every slot, slot 0 included. **Auto attack:** after a non-auto
+      action is sent, `if (!autoActionTimer.running && tgt == "h") testAction(getAutoAttack())`; the auto timer is then
+      re-armed from the server's answer (`cd × haste` minus the round trip, clamped to [cd − 100, cd]) and runs until the
+      target or the player dies. `tgt` is "h" hostile / "f" friendly / "s" self. Modelled in `TryFireSkill` (a skill with
+      captured `tgt` "h", else with a known damage, reported per skill as `skilltarget:`). **B3:** `World/AuraState.cs`
+      (auras in application order, stacks capped at the spec's max, 1 when unknown, duration restarts on re-application);
+      `SimWorld.Auras.cs` runs a fired skill's spec effects (ApplyAura, OverTime DoT/HoT ticks, ConsumeStacks,
+      RemoveAura, ManaChange per cast, CooldownChange reset/reduce, DelayedEffect, Conditional with HasAura/HpPercent/
+      ManaAmount/ProcChance/All/Any/Not; anything else or any unknown number is `Trace.Synthesize`d); passives are
+      permanent self auras; stats applied: haste, crit, damage dealt (all/physical/magical), damage taken (self, and on the
+      target for the player's hits), mana cost. A DoT tick = its % of one "100 % weapon damage" hit, which until B4 is the
+      class DPS divided by the firing skills' damage per second (`weapon-unit`). `Bot.Self`/`Bot.Target` read these auras.
+      Specs come from the snapshot's `aqw_class_specs.json`, else `data\` (`SimulationRunOptions.ClassSpecsPath`); new RNG
+      domain `procs`. **Rules:** `World/SkillUseRules.cs` ports Skua.Core 2.1.6's JSON → text conversion
+      (`AdvancedSkillContainer.ConvertSkillsToString`) and `ParseUseRule`; `SimWorld.Rules.cs` ports `_Poll` +
+      `ShouldUse` (inclusive comparisons, truncated percent, skip entries, Wait pauses the poll, a skip answer uses the
+      next entry unchecked); rules on auras no spec gives, on unmodelled mana or on party health are reported. Test 28's
+      parse check changed: "12" is skill 1 with rule text "2", which Skua parses to no rule. Suite 3/3 unchanged
+      (legion 1:09:44, sandsea 42:10, shaman 28:43): its scripts attack first and run rule-free rotations, and no class
+      spec has effects yet (all 7,331 sentences are still `unparsed`). **Open:** do DoTs crit (C1 buckets), how stacks
+      scale a tick, whether the calibrated class DPS already contains DoT damage (risk of counting it twice once A2 fills
+      specs), WaitForCooldown mode and `ResetComboOnTargetChange` not modelled.
     - ✅ **C1 collector 1.7.0 / schema v6 (2026-12-10, Calamitas, Collector test 17):** per class and per exact
       level/rank/enhancements/**weapon ItemID** profile (`ClassProfileKeys.SkillKey`, `StatKeyOfSkillKey` joins
       `StatsByProfile`), one bucket per `actRef`: uses, results, hits, crits, misses, dodges, no-effect, damage sum/max,

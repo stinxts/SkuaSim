@@ -27,6 +27,7 @@ public sealed class SimContext
         DropRng = new Random(StableHash.Of(seed, RngDomains.Drops));
         QuestRng = new Random(StableHash.Of(seed, RngDomains.Quests));
         RoomRng = new Random(StableHash.Of(seed, RngDomains.Rooms));
+        ProcRng = new Random(StableHash.Of(seed, RngDomains.Procs));
         SkuaFlavor = skuaFlavor;
         clock.Context = this;
         Proxies = new ProxyHub(this);
@@ -51,6 +52,10 @@ public sealed class SimContext
     public Random QuestRng { get; }
     /// <summary>Room number of a join without one.</summary>
     public Random RoomRng { get; }
+    /// <summary>Class effect proc chances (spec <c>ProcChance</c> predicates), so procs never shift the combat rolls.</summary>
+    public Random ProcRng { get; }
+    /// <summary>Class mechanics specs (data\aqw_class_specs.json or the snapshot copy); null when none is available.</summary>
+    public SkuaSim.Core.Data.ClassSpecsFile? ClassSpecs { get; set; }
     public string SkuaFlavor { get; }
     public ProxyHub Proxies { get; }
     public SimWorld World { get; }
@@ -309,6 +314,8 @@ public static class RngDomains
     public const string Drops = "drops";
     public const string Quests = "quests";
     public const string Rooms = "rooms";
+    /// <summary>Class effect procs (spec <c>ProcChance</c>), Phase 1 stage B3.</summary>
+    public const string Procs = "procs";
     /// <summary>The script's own randomness: <c>Bot.Random</c> and each <c>new Random()</c> (suffixed with its creation number).</summary>
     public const string Script = "script";
 }

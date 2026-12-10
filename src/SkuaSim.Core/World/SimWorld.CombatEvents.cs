@@ -11,7 +11,8 @@ namespace SkuaSim.Core.World;
 /// </list>
 /// Since B2 each source fires at its real cadence (SimWorld.Cooldowns.cs: the auto attack timer, Skua's executor
 /// polls, cooldown × haste, the global cooldown, mana) and one use deals its part of the class DPS times the time
-/// between its uses; only the class-level block keeps the 1 s round. Auras and rules are stage B3.
+/// between its uses; only the class-level block keeps the 1 s round. Auras, DoT/HoT ticks and the evaluated rotation
+/// rules (B3) live in SimWorld.Auras.cs and SimWorld.Rules.cs.
 /// Determinism: events at the same virtual millisecond run in (time, <see cref="CombatEventOrder"/> key, creation
 /// order); all rolls use the per-domain streams (<c>CombatRng</c> for the player, <c>MonsterRng</c> for monsters) and
 /// every handler runs under <see cref="Sync"/>.
@@ -32,6 +33,10 @@ public sealed partial class SimWorld
         // Skua's skill executor poll: before the auto attack of the same millisecond, so a rotation entry for slot 0 can
         // pass when the auto attack becomes ready (SimWorld.Cooldowns.cs, ExecutorPollEvent).
         public const long PlayerExecutor = 2_999_000;
+        // Aura ticks (DoT/HoT, OnTick effects; B3) after the player's sources of the same millisecond, + the aura's order.
+        public const long AuraTick = 4_000_000;
+        // Delayed class effects (B3).
+        public const long DelayedEffect = 5_000_000;
     }
 
     private SimMonster? _lastInvulnerableNote;
@@ -123,7 +128,7 @@ public sealed partial class SimWorld
                 return true; // this source has no damage of its own: no roll, no hit
 
             var perUse = fraction * SourceIntervalMs(slot) / 1000.0;
-            var damage = (int)Math.Round(RollCombatDamageTick(target, out var isCrit) * perUse);
+            var damage = (int)Math.Round(RollCombatDamageTick(target, out var isCrit) * perUse * AuraDamageMultiplier(target));
             isCrit &= damage > 0;
             target.Engaged = true;
             if (BossMechanics.ProtectorFor(MapName, target, Map?.Monsters) is { } protector)

@@ -28,6 +28,8 @@ public sealed class SimulationRunOptions
     /// AdvancedSkills.json, then Scripts\Skills\AdvancedSkills.json).
     /// </summary>
     public IReadOnlyList<string>? AdvancedSkillsPaths { get; init; }
+    /// <summary>Class mechanics specs file (default: data\aqw_class_specs.json next to the AE calendar).</summary>
+    public string? ClassSpecsPath { get; init; }
     /// <summary>
     /// Frozen data snapshot (name under data\snapshots\ or folder path); overrides the scenario's <c>dataSnapshot</c>
     /// and every data path above.
@@ -302,6 +304,12 @@ public sealed class SimulationRunner
         var advancedSkillsPaths = snapshot?.AdvancedSkillsPaths ?? options.AdvancedSkillsPaths ?? DefaultAdvancedSkillsPaths(_installation);
         ctx.AdvancedSkills = World.AdvancedSkillSets.Load(advancedSkillsPaths, trace.Warn);
 
+        // Class mechanics specs (B3): the snapshot's copy (never the live file), else the given path, else data\.
+        var classSpecsPath = snapshot?.ClassSpecsPath ?? options.ClassSpecsPath ??
+                             Path.Combine(Path.GetDirectoryName(FindDefaultCalendarPath())!, Data.ClassSpecsFile.DefaultFileName);
+        ctx.ClassSpecs = Data.ClassSpecsFile.TryLoad(classSpecsPath);
+        ctx.World.ReloadClassMechanics();
+
         // Server list: the scenario's, else the snapshot's copy (never the live file), else data\servers.json.
         if (scenario.Servers is { Count: > 0 } scenarioServers)
         {
@@ -566,14 +574,14 @@ public sealed class SimulationRunner
         var hub = ctx.Proxies;
         var botHandler = new BotApi(ctx);
         var killHandler = new KillApi(ctx);
-        var aurasHandler = new AurasApi(ctx);
+
         var configHandler = new ConfigApi(ctx);
 
         botHandler.Flash = hub.Create<IFlashUtil>(new FlashApi(ctx), "Bot.Flash");
         botHandler.Manager = hub.Create<IScriptStatus>(new ManagerApi(ctx), "Bot.Manager");
         botHandler.Stats = hub.Create<IScriptBotStats>(new StatsApi(ctx), "Bot.Stats");
-        botHandler.Self = hub.Create<IScriptSelfAuras>(aurasHandler, "Bot.Self");
-        botHandler.Target = hub.Create<IScriptTargetAuras>(aurasHandler, "Bot.Target");
+        botHandler.Self = hub.Create<IScriptSelfAuras>(new AurasApi(ctx, self: true), "Bot.Self");
+        botHandler.Target = hub.Create<IScriptTargetAuras>(new AurasApi(ctx, self: false), "Bot.Target");
         botHandler.UltraBossHelper = hub.Create<IUltraBossHelper>(new UltraBossHelperApi(ctx), "Bot.UltraBossHelper");
         botHandler.Combat = hub.Create<IScriptCombat>(new CombatApi(ctx), "Bot.Combat");
         botHandler.Kill = hub.Create<IScriptKill>(killHandler, "Bot.Kill");

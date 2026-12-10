@@ -94,6 +94,11 @@ public sealed class ComputedCombatProfile
     public required AqwStatModel StatModel { get; init; }
     public required ClassDamageKind DamageKind { get; init; }
     public required IReadOnlyList<SkillInfo> Skills { get; init; }
+    /// <summary>
+    /// Per slot 0-5, the captured sAct <c>tgt</c>: "h" hostile, "f" friendly, "s" self (the cases of the game client's
+    /// <c>World.testAction</c> target switch, Game4000r9.swf); empty when not captured.
+    /// </summary>
+    public IReadOnlyList<string> SkillTargetKinds { get; init; } = [];
     public string EnhancementSummary { get; init; } = string.Empty;
     public GearBoostProfile GearBoosts { get; init; } = new();
     public bool UsesCapturedClassData { get; init; }
@@ -451,6 +456,9 @@ public static class StatEngine
             StatModel = archetype.StatModel,
             DamageKind = archetype.DamageKind,
             Skills = skills,
+            SkillTargetKinds = Enumerable.Range(0, 6)
+                .Select(i => capturedClass?.Skills.FirstOrDefault(s => s.Slot == i)?.TargetType ?? "")
+                .ToArray(),
             EnhancementSummary = enhSig,
             GearBoosts = gearBoosts,
             UsesCapturedClassData = capturedClass != null,

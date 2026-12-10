@@ -696,23 +696,76 @@ public sealed class StatsApi : ApiBase
     public void GetSpace() { }
 }
 
+/// <summary>
+/// Bot.Self / Bot.Target (Skua's ScriptSelfAuras / ScriptTargetAuras) over the simulator's auras (B3): the player's own
+/// auras, or the current target's. Only auras a class mechanics spec applies exist. Names compare case-insensitively
+/// like Skua's; <c>GetAuraStacks</c> is the snapshot's stack count (0 when absent), as in Skua.Core.
+/// </summary>
 public sealed class AurasApi : ApiBase
 {
-    public AurasApi(SimContext ctx) : base(ctx) { }
+    private readonly bool _self;
 
-    public List<Aura> Auras { get; } = new();
-    public List<AuraSnapshot> Snapshots { get; } = new();
+    public AurasApi(SimContext ctx, bool self) : base(ctx) => _self = self;
 
-    public AuraSnapshot? GetAuraSnapshot(string auraName) => null;
-    public int GetAuraStacks(string auraName) => 0;
-    public bool HasActiveAura(string auraName) => false;
-    public Aura? GetAura(string auraName) => null;
-    public float GetAuraValue(string auraName) => 0f;
-    public bool HasAnyActiveAura(string[] auraNames) => false;
-    public bool TryGetAura(string auraName, out Aura? aura) { aura = null; return false; }
+    private IReadOnlyList<SkuaSim.Core.World.AuraInstance> Active()
+    {
+        lock (World.Sync)
+        {
+            var now = Ctx.Clock.NowMs;
+            return _self ? World.SelfAuras.Active(now) : World.Target?.Auras.Active(now) ?? [];
+        }
+    }
+
+    private Aura ToAura(SkuaSim.Core.World.AuraInstance a) => new()
+    {
+        Name = a.Name,
+        Value = a.Stacks,
+        Duration = a.ExpiresMs is { } end ? (int)Math.Max(0, (end - a.AppliedMs) / 1000) : 0,
+        UnixTimeStamp = new DateTimeOffset(DateTime.SpecifyKind(Ctx.Clock.Epoch.AddMilliseconds(a.AppliedMs), DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
+        Passive = a.Permanent,
+        IsNew = false
+    };
+
+    private AuraSnapshot ToSnapshot(SkuaSim.Core.World.AuraInstance a) => new()
+    {
+        Name = a.Name,
+        Stacks = a.Stacks,
+        Duration = a.ExpiresMs is { } end ? (end - a.AppliedMs) / 1000.0 : 0,
+        RemainingTime = a.ExpiresMs is { } e ? Math.Max(0, (e - Ctx.Clock.NowMs) / 1000.0) : 0,
+        Persistent = a.Permanent
+    };
+
+    public List<Aura> Auras => Active().Select(ToAura).ToList();
+    public List<AuraSnapshot> Snapshots => Active().Select(ToSnapshot).ToList();
+
+    private SkuaSim.Core.World.AuraInstance? Find(string auraName) =>
+        Active().FirstOrDefault(a => a.Name.Equals(auraName?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    public AuraSnapshot? GetAuraSnapshot(string auraName) => Find(auraName) is { } a ? ToSnapshot(a) : null;
+    public int GetAuraStacks(string auraName) => Find(auraName)?.Stacks ?? 0;
+    public bool HasActiveAura(string auraName) => Find(auraName) != null;
+    public Aura? GetAura(string auraName) => Find(auraName) is { } a ? ToAura(a) : null;
+    /// <summary>The aura's <c>val</c>; the simulator holds only stacks, so it returns them (reported).</summary>
+    public float GetAuraValue(string auraName)
+    {
+        if (Find(auraName) is not { } a)
+            return 0f;
+        Ctx.Trace.Synthesize("aura-value", "Bot.Self/Target.GetAuraValue: the simulator keeps no aura 'val', so it returns the aura's stacks.");
+        return a.Stacks;
+    }
+    public bool HasAnyActiveAura(string[] auraNames) => auraNames.Any(HasActiveAura);
+    public bool TryGetAura(string auraName, out Aura? aura) { aura = GetAura(auraName); return aura != null; }
     public string? GetPlayerAura(string playerName) => null;
-    public string GetMonsterAura(string monsterName) => "";
-    public string GetMonsterAura(int monID) => "";
+    public string GetMonsterAura(string monsterName)
+    {
+        lock (World.Sync)
+            return JsonConvert.SerializeObject(World.FindMonster(monsterName, currentCellOnly: false)?.Auras.Active(Ctx.Clock.NowMs).Select(ToAura).ToList() ?? []);
+    }
+    public string GetMonsterAura(int monID)
+    {
+        lock (World.Sync)
+            return JsonConvert.SerializeObject(World.FindMonster(null, monID, currentCellOnly: false)?.Auras.Active(Ctx.Clock.NowMs).Select(ToAura).ToList() ?? []);
+    }
 }
 
 public sealed class UltraBossHelperApi : ApiBase

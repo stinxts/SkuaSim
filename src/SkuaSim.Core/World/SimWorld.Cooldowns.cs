@@ -53,8 +53,11 @@ public sealed partial class SimWorld
     /// <summary>Mana the skills would have spent while mana is not modelled (no regen source).</summary>
     public long ManaSpentUnmodelled { get; private set; }
 
-    /// <summary>The cooldown multiplier from haste: <c>1 − clamp(haste, −1, 0.5)</c>.</summary>
-    internal double HasteMultiplier => 1.0 - Math.Clamp(CombatProfile?.Stats.Haste ?? 0, -1.0, 0.5);
+    /// <summary>
+    /// The cooldown multiplier from haste: <c>1 − clamp(haste, −1, 0.5)</c>, haste including the self auras' haste
+    /// (<c>$tha</c> is the summed stat the server sends; the client recomputes the GCD on every change).
+    /// </summary>
+    internal double HasteMultiplier => 1.0 - Math.Clamp((CombatProfile?.Stats.Haste ?? 0) + AuraStatPercent(Data.SpecStat.Haste) / 100.0, -1.0, 0.5);
 
     internal int GlobalCooldownMs => (int)Math.Round(BaseGlobalCooldownMs * HasteMultiplier);
 
@@ -149,7 +152,9 @@ public sealed partial class SimWorld
     /// <summary>The game's mana check (<c>round(mp × $cmc) &gt; intMP</c>; every captured <c>$cmc</c> is 1): spends the cost or refuses.</summary>
     private bool TrySpendMana(int slot)
     {
-        var cost = slot < Skills.Length ? Math.Max(0, Skills[slot].MP) : 0;
+        // $cmc (captured 1) times the self auras' mana cost change, rounded like the client.
+        var cmc = Math.Max(0, 1 + AuraStatPercent(Data.SpecStat.ManaCost) / 100.0);
+        var cost = slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].MP) * cmc) : 0;
         if (cost == 0)
             return true;
         if (!ManaModelled)
@@ -195,11 +200,56 @@ public sealed partial class SimWorld
             _gcdStartMs = Now;
         if (auto)
         {
+            // A stale chain left by CancelAutoAttack is the client's reset timer: this use re-arms it from now.
+            if (_autoAttackChainActive && !AutoAttacking)
+            {
+                _autoAttackChain++;
+                _autoAttackChainActive = false;
+            }
             AutoAttacking = true;
             EnsureAutoAttackChain(firstHitNow: false);
         }
-        DealSourceDamage(slot, target);
+        var alive = DealSourceDamage(slot, target);
+        OnSkillFired(slot, target);
+        if (!auto && alive && target.Alive && Target == target && IsOffensiveSkill(slot))
+            StartAutoAttackAfterSkill(target);
         return true;
+    }
+
+    /// <summary>
+    /// The game client turns the auto attack on after any offensive skill: in <c>World.testAction</c>, once a non-auto
+    /// action is sent, <c>if (!autoActionTimer.running &amp;&amp; actionObj.tgt == "h") testAction(getAutoAttack())</c>
+    /// (Game4000r9.swf, decompiled with FFDec 2026-12-10; user: "that is how it works"). The auto attack fires at once and
+    /// re-arms its timer (<c>cd × haste</c>, from the server's answer in <c>showActionResult</c>). A non-automatic slot 0
+    /// is what <c>getAutoAttack</c> returns when no slot is automatic, but its time check then fails on the global
+    /// cooldown the skill has just started, so nothing fires.
+    /// </summary>
+    private void StartAutoAttackAfterSkill(SimMonster target)
+    {
+        if (!IsAutoSlot(0) || !SlotUnlocked(0) || (AutoAttacking && _autoAttackChainActive))
+            return;
+        if (!AutoAttacking)
+            Trace.Info("Auto attack turned on by an offensive skill (the game client starts it after any skill on a hostile target).");
+        TryFireSkill(0, target);
+    }
+
+    /// <summary>
+    /// True when the skill targets a hostile (captured sAct <c>tgt</c> "h"). Without a captured <c>tgt</c>, a skill with a
+    /// known damage counts as offensive and any other as not, reported per skill.
+    /// </summary>
+    private bool IsOffensiveSkill(int slot)
+    {
+        var kinds = CombatProfile?.SkillTargetKinds;
+        var kind = kinds != null && slot < kinds.Count ? kinds[slot] : "";
+        if (kind.Length > 0)
+            return string.Equals(kind, "h", StringComparison.OrdinalIgnoreCase);
+        var offensive = slot < Skills.Length && Skills[slot].Damage > 0;
+        var className = CurrentClass?.Name ?? "?";
+        Trace.Synthesize($"skilltarget:{className.ToLowerInvariant()}:{slot}",
+            $"Class '{className}': skill {slot} has no captured target kind (sAct tgt), so it counts as " +
+            (offensive ? "offensive (it has a damage value): the auto attack turns on after it"
+                       : "not offensive (no damage value): it does not turn the auto attack on") + ".");
+        return offensive;
     }
 
     /// <summary>Starts the auto attack timer unless it runs: the first hit now (the client attacks on approach), then every <c>cd × haste</c>.</summary>
@@ -236,6 +286,7 @@ public sealed partial class SimWorld
                     _autoAttackChainActive = false;
                 return;
             }
+            OnSkillFired(0, target); // the auto attack's own spec effects (B3)
             _ctx.Clock.Scheduler.Schedule(Now + SourceIntervalMs(0), "combat:autoattack", () => AutoAttackEvent(generation, chain),
                 CombatEventOrder.PlayerSource);
         }
@@ -261,61 +312,4 @@ public sealed partial class SimWorld
             CombatEventOrder.PlayerExecutor);
     }
 
-    /// <summary>
-    /// One poll of Skua's skill timer (<c>ScriptSkill._Poll</c>, UseIfAvailable): the current rotation entry is waited on
-    /// while its unlocked skill cannot be used; otherwise the rotation advances and the skill is tried. Rules are not
-    /// evaluated yet (B3): an entry with rules is used like one without.
-    /// </summary>
-    private void ExecutorPollEvent(long generation, long chain)
-    {
-        lock (Sync)
-        {
-            if (chain != _executorChain)
-                return;
-            var rotation = Rotation;
-            if (!SkillExecutorRunning || rotation == null || rotation.SkillIds.Count == 0 || !TryCombatTarget(generation, out var target))
-            {
-                _executorChainActive = false;
-                return;
-            }
-            var interval = Math.Max(1, SkillIntervalMs);
-            if (_rotationIndex >= rotation.SkillIds.Count)
-                _rotationIndex = 0;
-            var slot = rotation.SkillIds[_rotationIndex];
-            long next;
-            if (SlotUnlocked(slot) && Now < SkillReadyAtMs(slot))
-            {
-                // GetNextSkill stays on this entry; the next poll that finds it ready is on the SkillInterval grid.
-                var wait = SkillReadyAtMs(slot) - Now;
-                next = Now + Math.Max(1, (wait + interval - 1) / interval) * interval;
-                if (IsAutoSlot(slot) && _autoAttackChainActive && AutoAttacking)
-                {
-                    // The running auto attack re-sets slot 0's time stamp at the very moment it becomes ready, so with no
-                    // latency a poll would never see it ready. In the client the timer is re-armed from the server's
-                    // answer (showActionResult: cd − elapsed, clamped to [cd − 100, cd]), which leaves a short window
-                    // after ts + cd. Without a latency source the entry passes at the auto attack's own time.
-                    next = SkillReadyAtMs(slot);
-                    Trace.Synthesize("executor-slot0-window",
-                        "No network latency is simulated: a rotation entry for the automatic slot 0 passes at the moment the " +
-                        "auto attack is ready again (in the client a short window opens there because the auto attack timer is " +
-                        "re-armed from the server's answer).");
-                }
-            }
-            else
-            {
-                _rotationIndex = (_rotationIndex + 1) % rotation.SkillIds.Count;
-                if (SlotUnlocked(slot))
-                    TryFireSkill(slot, target);
-                next = Now + interval;
-            }
-            if (chain != _executorChain || Target != target || !target.Alive || !_combatTickerActive)
-            {
-                if (chain == _executorChain)
-                _executorChainActive = false;
-                return;
-            }
-            _ctx.Clock.Scheduler.Schedule(next, "combat:executor", () => ExecutorPollEvent(generation, chain),
-                CombatEventOrder.PlayerExecutor);
-        }
-    }
 }
