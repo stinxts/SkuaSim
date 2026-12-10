@@ -94,7 +94,9 @@ public sealed partial class GameDatabaseStore
         GameDatabase? db;
         try { db = JsonConvert.DeserializeObject<GameDatabase>(json, JsonSettings); }
         catch (JsonException ex) { throw new InvalidDataException($"not a gamedata.json ({ex.Message})"); }
-        if (db == null || (db.Maps.Count == 0 && db.Monsters.Count == 0 && db.Items.Count == 0 && db.Quests.Count == 0))
+        // Class-only data (a tester who only benched classes: no maps or monsters) is real collected data too (user, 2026-12-10).
+        if (db == null || (db.Maps.Count == 0 && db.Monsters.Count == 0 && db.Items.Count == 0 && db.Quests.Count == 0 &&
+                           db.Shops.Count == 0 && db.Classes.Count == 0 && db.Enhancements.Count == 0 && db.Procs.Count == 0))
             throw new InvalidDataException("no collected data in the file");
         if (db.SchemaVersion > GameDatabase.CurrentSchemaVersion)
             throw new InvalidDataException(

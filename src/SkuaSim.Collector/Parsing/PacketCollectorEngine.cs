@@ -302,7 +302,8 @@ public sealed partial class PacketCollectorEngine
                     HandleLevelUpPacket(dataObj);
                     break;
                 case "loadInventoryBig":
-                    // Sent once per login. Its content (the inventory) is never read; only the event matters: a
+                    // Sent once per login. Its content is not parsed here (1.7.1 reads owned items from the client object,
+                    // PacketCollectorEngine.OwnedItems.cs); the event matters: a
                     // character just logged in, so the previous character's level/class/rank must not be reused.
                     ResetCharacterContextLocked();
                     break;

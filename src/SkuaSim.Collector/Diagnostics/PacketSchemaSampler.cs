@@ -279,13 +279,77 @@ public sealed class PacketSchemaSampler
             }
             if (prop.Value is JArray list)
             {
-                dst[prop.Name] = new JArray(list.Take(InventoryItemsPerList).Select(t => t.DeepClone()));
+                dst[prop.Name] = new JArray(list.Take(InventoryItemsPerList).Select(RedactOwnedItemState));
                 dst[prop.Name + "#count"] = list.Count;
             }
             else
                 dst[prop.Name] = prop.Value.DeepClone();
         }
         return dst;
+    }
+
+    /// <summary>
+    /// Copy of an owned item with its per-character amounts redacted: every key containing "Qty" (iQty is the owned
+    /// stack in the inventory, unlike a drop's iQty) and the purchase date. CharItemID and bBank are redacted later by
+    /// the normal sanitizer (<see cref="RedactedKeys"/>).
+    /// </summary>
+    public static JToken RedactOwnedItemState(JToken item)
+    {
+        if (item is not JObject obj)
+            return item.DeepClone();
+        var dst = new JObject();
+        foreach (var prop in obj.Properties())
+        {
+            dst[prop.Name] = prop.Name.Contains("Qty", StringComparison.OrdinalIgnoreCase) ||
+                             prop.Name.Equals("dPurchase", StringComparison.OrdinalIgnoreCase)
+                ? "<REDACTED>"
+                : prop.Value.DeepClone();
+        }
+        return dst;
+    }
+
+    /// <summary>Category of the owned-items sample (client object, not a packet).</summary>
+    public const string OwnedItemsCategory = "client_myAvatarItems";
+    public const int MaxOwnedItemsSamples = 3;
+
+    /// <summary>
+    /// 1.7.1: samples the client's owned items (<c>world.myAvatar.items</c>, read like Skua's Inventory.Items) so the
+    /// next session confirms its keys: the first <see cref="InventoryItemsPerList"/> non-house items plus the equipped
+    /// weapon, the full count in "items#count", per-character amounts and CharItemID redacted. One sample per equipped
+    /// weapon type (kept as the sample's map context), at most <see cref="MaxOwnedItemsSamples"/>.
+    /// </summary>
+    public void TryCaptureOwnedItems(JArray items, int equippedWeaponId, int selfEntityId, string? selfUsername)
+    {
+        if (!Enabled || items == null)
+            return;
+
+        var owned = items.OfType<JObject>().Where(o => !IsHouseItemObject(o)).ToList();
+        var picked = owned.Take(InventoryItemsPerList).ToList();
+        var weapon = equippedWeaponId > 0
+            ? owned.FirstOrDefault(o => int.TryParse(o["ItemID"]?.ToString(), out var id) && id == equippedWeaponId)
+            : null;
+        if (weapon != null && !picked.Contains(weapon))
+            picked.Add(weapon);
+
+        var payload = new JObject
+        {
+            ["source"] = "world.myAvatar.items",
+            ["items"] = new JArray(picked.Select(RedactOwnedItemState)),
+            ["items#count"] = owned.Count,
+            ["equippedWeaponIndex"] = weapon == null ? -1 : picked.IndexOf(weapon)
+        };
+        var context = "equipped:" + (weapon?["sType"]?.ToString() ?? "none");
+        CaptureCore(OwnedItemsCategory, "world.myAvatar.items", payload, selfEntityId, selfUsername, context,
+            MaxOwnedItemsSamples, skeletonOnly: false);
+    }
+
+    /// <summary>True when a client item object is a house item (never sampled or read).</summary>
+    public static bool IsHouseItemObject(JObject item)
+    {
+        var h = item["bHouse"];
+        if (h == null || h.Type == JTokenType.Null)
+            return false;
+        return h.Type == JTokenType.Boolean ? (bool)h : h.ToString() is "1" or "true" or "True";
     }
 
     /// <summary>
