@@ -61,6 +61,7 @@ internal static class CoreTests
             TestDiagnosticGeneratorAndBugReport(runner, tempDir);
             TestFarmTargetsWithCarriedOverQuests(runner, tempDir);
             TestAutoAttackAndSkillRotations(installation, tempDir);
+            TestClassSampleScript(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -1537,6 +1538,181 @@ internal static class CoreTests
             $"AC items must not use bank slots: {bankLogs}");
         Console.WriteLine($"   OK: diagnostic round trip ({first.Inventory.Count} inv / {first.Bank.Count} bank, {first.Quests.SlotProgress.Count} slots, " +
                           $"{first.Quests.DailiesCompleted.Count} dailies, {first.Options.Count} options, 3 private values left out), bug report filled");
+    }
+
+    private static void TestClassSampleScript(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("29. Testing the class sample tool script (tools/skua/SkuaSim_ClassSample.cs)...");
+        var script = RepoFile("tools", "skua", "SkuaSim_ClassSample.cs");
+        var dir = Path.Combine(tempDir, "class_sample");
+        Directory.CreateDirectory(dir);
+        const string username = "SecretSampler";
+        const int rank10Cp = 302_500; // CP of rank 10: the script keys progress by "class|rank" from the item's CP
+
+        // Every run reads one copy of the live gamedata.json, so a Collector flush during the test cannot change the
+        // combat data between the runs that are compared.
+        var liveData = runner.FindDefaultGameDataPath();
+        string? pinnedData = null;
+        if (liveData != null && File.Exists(liveData))
+        {
+            pinnedData = Path.Combine(dir, "gamedata.json");
+            File.Copy(liveData, pinnedData);
+        }
+        SimulationReport Run(Scenario s) => runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = s, GameDataPath = pinnedData });
+
+        // Based on scenarios/class_sample.json. /classhall and its Testing Dummy come from the Collector's gamedata v4
+        // backup (gamedata.v4-backup-20261129-185012.json, Maps/classhall: file Classhall/town-classhallhub-5Apr24.swf,
+        // Monsters["1"] MonsterID 4494, level 75, MaxHP 100,000,000, cell r4, pads Left/Right).
+        Scenario Make(string progressPath, bool reset, int minutes, double maxVirtualMinutes) => new()
+        {
+            Name = "Class sample test",
+            Player = new PlayerSetup
+            {
+                Username = username, Level = 100, Gold = 0, IsMember = true, Class = "Mage", ClassRank = 10,
+                InventorySlots = 40, BankSlots = 30
+            },
+            Location = new LocationSetup { Map = "battleon", Cell = "Enter", Pad = "Spawn" },
+            Inventory = new()
+            {
+                new() { Name = "Mage", Category = "Class", Quantity = rank10Cp, Equipped = true },
+                new() { Name = "Rogue", Category = "Class", Quantity = rank10Cp }
+            },
+            Bank = new() { new() { Name = "Warrior", Category = "Class", Quantity = rank10Cp } },
+            Maps = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["classhall"] = new MapSetup
+                {
+                    Cells = new() { "Enter", "Wait", "r2", "r3", "r4", "r4c", "r4d", "r4e", "r4f", "r4g", "r4h", "Cut1", "Blank" },
+                    Monsters = new() { new() { Name = "Testing Dummy", Cell = "r4", Id = 4494, Count = 1, MaxHP = 100_000_000, Level = 75 } }
+                }
+            },
+            Options = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["MinutesPerClass"] = System.Text.Json.JsonSerializer.SerializeToElement(minutes),
+                ["WallCapMinutes"] = System.Text.Json.JsonSerializer.SerializeToElement(Math.Max(10, minutes * 3)),
+                ["ProgressPath"] = System.Text.Json.JsonSerializer.SerializeToElement(progressPath),
+                ["ResetProgress"] = System.Text.Json.JsonSerializer.SerializeToElement(reset)
+            },
+            Limits = new LimitsSetup { MaxVirtualMinutes = maxVirtualMinutes, StallRealSeconds = 30 }
+        };
+
+        string Logs(SimulationReport r) => string.Join("\n", r.ScriptLogs.Select(l => l.Text));
+        System.Text.Json.JsonElement Entries(string path) =>
+            System.Text.Json.JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("entries");
+        void AssertPrivate(string path)
+        {
+            var text = File.ReadAllText(path);
+            Assert(!text.Contains(username, StringComparison.OrdinalIgnoreCase),
+                "The progress file must never contain the account/character name");
+        }
+
+        // 1-2. Three classes (worn, inventory, bank) are all sampled, each in its own private room.
+        var progress = Path.Combine(dir, "progress_a.json");
+        var first = Run(Make(progress, reset: true, minutes: 2, maxVirtualMinutes: 60));
+        Assert(first.Outcome == SimulationOutcome.Completed, $"The class sample must complete ({first.Outcome}: {first.StopReason} {first.ExceptionText})");
+        var logs = Logs(first);
+        Assert(logs.Contains("[ClassSample] 3 classes, 2 min each"), $"The script must find the 3 classes (inventory + bank):\n{logs}");
+        Assert(logs.Contains("[ClassSample] All classes sampled."), "The script must reach its end");
+        var entries = Entries(progress);
+        Assert(entries.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(new[] { "Mage|10", "Rogue|10", "Warrior|10" }),
+            $"Expected one entry per class|rank, got [{string.Join(", ", entries.EnumerateObject().Select(p => p.Name))}]");
+        foreach (var e in entries.EnumerateObject())
+        {
+            var v = e.Value;
+            Assert(v.GetProperty("status").GetString() == "done", $"{e.Name} must be done, got {v.GetProperty("status")}");
+            Assert(v.GetProperty("activeSeconds").GetInt32() == 2 * 60, $"{e.Name} must be sampled for exactly MinutesPerClass*60 active seconds, got {v.GetProperty("activeSeconds")}");
+            Assert(v.GetProperty("reason").ValueKind == System.Text.Json.JsonValueKind.Null, $"A done class has no reason ({e.Name})");
+            Assert(v.GetProperty("mode").GetString() == "Base" && v.GetProperty("rank").GetInt32() == 10 &&
+                   v.GetProperty("class").GetString() == e.Name.Split('|')[0], $"{e.Name}: class/rank/mode fields");
+            Assert(v.GetProperty("rotationSource").GetString() is "UserAdvancedSkills" or "AdvancedSkills" or "none",
+                $"{e.Name}: rotationSource must be one of the three documented values");
+            Assert(v.GetProperty("deaths").GetInt32() >= 0, $"{e.Name}: deaths must be recorded");
+            Assert(DateTime.Parse(v.GetProperty("startUtc").GetString()!).Year == 2026 &&
+                   string.CompareOrdinal(v.GetProperty("startUtc").GetString(), v.GetProperty("endUtc").GetString()) < 0,
+                $"{e.Name}: start/end must be the virtual scenario time, start before end");
+        }
+        var rooms = System.Text.RegularExpressions.Regex.Matches(logs, @"\[ClassSample\] Joined classhall-(\d+)\.")
+            .Select(m => m.Groups[1].Value).ToList();
+        Assert(rooms.Count == 3 && rooms.Distinct().Count() == 3 && rooms.All(r => int.Parse(r) is >= 100000 and < 1000000),
+            $"Each class must get its own new private /classhall room, got [{string.Join(", ", rooms)}]");
+        Assert(System.Text.RegularExpressions.Regex.Matches(logs, @"sampling 2 min\.").Count == 3, "Each class must be sampled once");
+        AssertPrivate(progress);
+        var firstJson = File.ReadAllText(progress);
+
+        // 3. Resume: a second run without ResetProgress samples nothing again and leaves the file as it was.
+        var resumed = Run(Make(progress, reset: false, minutes: 2, maxVirtualMinutes: 60));
+        Assert(resumed.Outcome == SimulationOutcome.Completed, $"The resumed run must complete ({resumed.Outcome}: {resumed.StopReason} {resumed.ExceptionText})");
+        var resumedLogs = Logs(resumed);
+        // The script checks "class|rank" from the item's CP before joining a room, and again with the worn rank after
+        // equipping. SkuaSim keeps class items at quantity 1 (MaxStack clamp), so here the second check is the one that skips.
+        Assert(!resumedLogs.Contains("sampling"), $"A resumed run must not sample a class already done:\n{resumedLogs}");
+        Assert(System.Text.RegularExpressions.Regex.Matches(resumedLogs, @"\(rank 10\) already done, skipped\.").Count == 3,
+            "Every class must be reported as already done");
+        Assert(File.ReadAllText(progress) == firstJson, "A resumed run with nothing to do must not rewrite the progress");
+
+        // 7. Determinism: the same scenario and seed write the same progress JSON (start/end are virtual time).
+        var progressB = Path.Combine(dir, "progress_b.json");
+        var again = Run(Make(progressB, reset: true, minutes: 2, maxVirtualMinutes: 60));
+        Assert(again.Outcome == SimulationOutcome.Completed, $"The repeated run must complete ({again.Outcome})");
+        Assert(File.ReadAllText(progressB) == firstJson, "Two runs with the same seed must write the same progress JSON");
+        // The room numbers are not compared: the script's "private readonly Random _rng = new()" field is created before
+        // SimHooks.Source is set (SimulationRunner.CreateScriptInstance runs before the script thread binds the clock),
+        // so it is unseeded. Reported to the director; compare them here once that is fixed.
+
+        // 4. Edge cases: a member-only class on a free account, and a banked class with a full inventory.
+        var edges = Make(Path.Combine(dir, "progress_edges.json"), reset: true, minutes: 1, maxVirtualMinutes: 60);
+        edges.Player.IsMember = false;
+        edges.Player.CompleteEquipment = false;
+        edges.Player.InventorySlots = 3; // exactly the three items below: no free slot for the banked Warrior
+        edges.Inventory = new()
+        {
+            new() { Name = "Mage", Category = "Class", Quantity = rank10Cp, Equipped = true },
+            // Test-only names: the script only reads the member flag (bUpg) before skipping; the blade keeps SkuaSim
+            // from adding its own weapon, so the slot count is exact.
+            new() { Name = "Zz Member Class", Category = "Class", Quantity = rank10Cp, Member = true },
+            new() { Name = "Zz Sample Blade", Category = "Sword", Equipped = true }
+        };
+        var edgeRun = Run(edges);
+        Assert(edgeRun.Outcome == SimulationOutcome.Completed, $"The edge-case run must complete ({edgeRun.Outcome}: {edgeRun.StopReason} {edgeRun.ExceptionText})");
+        var edgeLogs = Logs(edgeRun);
+        var edgeEntries = Entries(edges.Options["ProgressPath"].GetString()!);
+        Assert(edgeEntries.EnumerateObject().Count() == 3, $"One entry per class:\n{edgeLogs}");
+        // Skipped classes are keyed by the rank read from the item's CP (never equipped), so match on the class name.
+        string Field(string cls, string name) => edgeEntries.EnumerateObject()
+            .Where(e => e.Name.StartsWith(cls + "|", StringComparison.Ordinal)).Select(e => e.Value.GetProperty(name).ToString()).SingleOrDefault() ?? "(missing)";
+        Assert(Field("Zz Member Class", "status") == "skipped" && Field("Zz Member Class", "reason") == "member-only class, not a member" &&
+               Field("Zz Member Class", "activeSeconds") == "0",
+            $"A member-only class on a free account must be skipped:\n{edgeLogs}");
+        Assert(Field("Warrior", "status") == "skipped" && Field("Warrior", "reason").StartsWith("inventory full", StringComparison.Ordinal) &&
+               Field("Warrior", "activeSeconds") == "0",
+            $"A banked class with a full inventory must be skipped with 'inventory full...':\n{edgeLogs}");
+        Assert(Field("Mage", "status") == "done", $"The worn class still runs on a free account with a full inventory:\n{edgeLogs}");
+        Assert(edgeRun.EndScenario?.Bank.Any(i => i.Name == "Warrior") ?? true, "A skipped banked class must stay in the bank");
+        Assert(System.Text.RegularExpressions.Regex.Matches(edgeLogs, @"Joined classhall-").Count == 1, "Skipped classes must not join a room");
+        AssertPrivate(edges.Options["ProgressPath"].GetString()!);
+
+        // 5. Stop in the middle (virtual-minute limit inside the first class): saved as partial "script stopped", never done.
+        var stopPath = Path.Combine(dir, "progress_stop.json");
+        var stopped = Run(Make(stopPath, reset: true, minutes: 5, maxVirtualMinutes: 3));
+        Assert(stopped.Outcome == SimulationOutcome.LimitReached, $"The stopped run must end at the virtual limit, got {stopped.Outcome}: {stopped.StopReason}");
+        Assert(File.Exists(stopPath), $"A stop in the middle of a class must still save it:\n{Logs(stopped)}");
+        var stopEntries = Entries(stopPath).EnumerateObject().ToList();
+        Assert(stopEntries.Count == 1 && stopEntries[0].Name == "Mage|10", $"Only the class being sampled is saved, got [{string.Join(", ", stopEntries.Select(e => e.Name))}]");
+        var stopEntry = stopEntries[0].Value;
+        Assert(stopEntry.GetProperty("status").GetString() == "partial" && stopEntry.GetProperty("reason").GetString() == "script stopped",
+            $"A stopped class must be partial with reason 'script stopped', got {stopEntry}");
+        var partialSeconds = stopEntry.GetProperty("activeSeconds").GetInt32();
+        Assert(partialSeconds is >= 0 and < 5 * 60, $"A partial class has less than MinutesPerClass*60 active seconds, got {partialSeconds}");
+        AssertPrivate(stopPath);
+
+        // A later run resumes the partial class (only "done" is skipped).
+        var afterStop = Run(Make(stopPath, reset: false, minutes: 1, maxVirtualMinutes: 60));
+        Assert(afterStop.Outcome == SimulationOutcome.Completed, $"The run after a stop must complete ({afterStop.Outcome})");
+        Assert(Entries(stopPath).EnumerateObject().All(e => e.Value.GetProperty("status").GetString() == "done") && Entries(stopPath).EnumerateObject().Count() == 3,
+            "A partial class must be sampled again on the next run");
+
+        Console.WriteLine($"   OK: 3 classes done in rooms {string.Join("/", rooms)}, resume skipped all, member-only and full-inventory skipped, " +
+                          $"stop saved partial ({partialSeconds} s), progress deterministic and free of the name");
     }
 
     private static void TestQuestGateNamesResolved(SimulationRunner runner, string tempDir)
