@@ -32,7 +32,9 @@ public sealed class PacketSchemaSampler
     {
         "respawnMon", "resTimed",
         // Move-to-cell-by-number reply (CoreBots.PvPMove), to confirm what the server sends back
-        "mtcid"
+        "mtcid",
+        // 1.9: monster slot swap (client: the slot gets another monster that starts dead; census str:spcs 3,543, never sampled)
+        "spcs"
     };
 
     private static readonly HashSet<string> EntityIdKeys = new(StringComparer.OrdinalIgnoreCase)
@@ -61,7 +63,10 @@ public sealed class PacketSchemaSampler
         "PVPE", "PVPS",
         // Aura removal, aura snapshot and aura reset (1.7.0, for the aura timeline): aura names, entity refs (anonymized),
         // "unm" redacted; auSnap's "au" strings are kept only when they are numbers or aura names seen in aura packets.
-        "aura-", "auSnap", "clearAuras"
+        "aura-", "auSnap", "clearAuras",
+        // 1.9: the server answer to a drop pickup (ItemID, bSuccess, iQty; CharItemID / iQtyNow / bBank redacted), to learn
+        // whether a refused pickup ("Already have a full stack…", "Item already in your Bank.") names its item
+        "getDrop"
     };
 
     /// <summary>Aura names seen in aura packets this session (RAM only, bounded): the only words auSnap samples keep.</summary>

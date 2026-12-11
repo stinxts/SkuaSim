@@ -146,6 +146,19 @@ public sealed partial class PacketCollectorEngine
         // profile they would multiply the file size for little gain).
         if (c.HasContext)
             RecordManaContext(bucket.GetOrAddContext(), self, delta, c);
+        // v7 (aggregate only): the own auras of the interval, and raw HP-relative tuples of single-result casts.
+        bucket.RecordOwnAuras(OwnAuraSignatureLocked(now), delta);
+        if (c.Cause.StartsWith(ManaCauses.CastPrefix, StringComparison.Ordinal) && c.Events == 1)
+        {
+            var hpMax = ParseInt(self["intHPMax"], 0);
+            if (hpMax <= 0)
+                hpMax = _currentMaxHealth;
+            var cmc = _sta.TryGetValue("$cmc", out var cmcValue) && double.IsFinite(cmcValue) ? (int)Math.Round(cmcValue * 1000) : -1;
+            bucket.RecordHpRelTuple(new[]
+            {
+                (int)Math.Min(c.Damage, int.MaxValue), Math.Max(0, hpMax), c.Crits > 0 ? 1 : 0, delta, cmc, (int)Math.Max(0, c.TargetHpMax)
+            });
+        }
         SessionManaIntervals++;
     }
 
@@ -201,14 +214,14 @@ public sealed partial class PacketCollectorEngine
     /// whether every result was avoided, and Σ damage / target HP max in ‰ (casts; null when a damaged target's max is unknown).
     /// </summary>
     private readonly record struct ManaClassification(string Cause, long Events, long Avoided, long Crits,
-        bool HasContext = false, long Damage = 0, bool AllAvoided = false, long? TargetRatioPermille = null)
+        bool HasContext = false, long Damage = 0, bool AllAvoided = false, long? TargetRatioPermille = null, long TargetHpMax = 0)
     {
         public static ManaClassification Single(string cause) => new(cause, 0, 0, 0);
     }
 
     private struct CastTally
     {
-        public long Results, Avoided, Crits, Damage, TargetRatio;
+        public long Results, Avoided, Crits, Damage, TargetRatio, TargetHpMax;
         public bool TargetRatioUnknown;
     }
 
@@ -303,6 +316,9 @@ public sealed partial class PacketCollectorEngine
                         if (!avoided && hp > 0 && target.Length > 0 && !IsSelfEntityRef(target))
                         {
                             n.Damage += hp;
+                            if (target.StartsWith("m:", StringComparison.OrdinalIgnoreCase) && int.TryParse(target.AsSpan(2), out var tm) &&
+                                _mapMonsters.TryGetValue(tm, out var tst))
+                                n.TargetHpMax = tst.MaxHP;
                             if (TargetRatioPermille(target, hp) is { } ratio)
                                 n.TargetRatio += ratio;
                             else
@@ -344,7 +360,7 @@ public sealed partial class PacketCollectorEngine
             var (actRef, n) = casts.First();
             return new ManaClassification(ManaCauses.CastPrefix + actRef, n.Results, n.Avoided, n.Crits,
                 HasContext: true, Damage: n.Damage, AllAvoided: n.Results > 0 && n.Avoided == n.Results,
-                TargetRatioPermille: n.TargetRatioUnknown ? null : n.TargetRatio);
+                TargetRatioPermille: n.TargetRatioUnknown ? null : n.TargetRatio, TargetHpMax: n.TargetHpMax);
         }
         if (takenLanded + takenAvoided > 0)
             return new ManaClassification(ManaCauses.Taken, takenLanded, takenAvoided, 0,

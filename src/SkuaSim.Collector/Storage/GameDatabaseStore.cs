@@ -339,6 +339,7 @@ public sealed partial class GameDatabaseStore
             dstMon.CreditedKillsByActiveQuestSet ??= new(StringComparer.Ordinal);
             foreach (var (setKey, kills) in srcMon.CreditedKillsByActiveQuestSet ?? new())
                 dstMon.CreditedKillsByActiveQuestSet[setKey] = dstMon.CreditedKillsByActiveQuestSet.GetValueOrDefault(setKey) + kills;
+            dstMon.CreditedKillsByClients = GroupDropSplit.Merge(dstMon.CreditedKillsByClients, srcMon.CreditedKillsByClients, GroupDropSplit.MaxClients + 1);
             (dstMon.KillRewards ??= new()).Merge(srcMon.KillRewards);
             (dstMon.Respawn ??= new()).Merge(srcMon.Respawn);
             if (srcMon.OfficialDropsObservedUtc > (dstMon.OfficialDropsObservedUtc ?? DateTime.MinValue))
@@ -447,6 +448,9 @@ public sealed partial class GameDatabaseStore
                 dstDrop.TrackedDropEvents += srcDrop.TrackedDropEvents;
                 dstDrop.CreditedDropEvents += srcDrop.CreditedDropEvents;
                 dstDrop.CreditedTrackedDropEvents += srcDrop.CreditedTrackedDropEvents;
+                dstDrop.CreditedDropsByClients = GroupDropSplit.Merge(dstDrop.CreditedDropsByClients, srcDrop.CreditedDropsByClients, GroupDropSplit.MaxClients + 1);
+                dstDrop.GroupReceipt = GroupDropSplit.Merge(dstDrop.GroupReceipt, srcDrop.GroupReceipt);
+                dstDrop.CreditedDropsQuestInactive += srcDrop.CreditedDropsQuestInactive;
                 dstDrop.IsOfficialDrop |= srcDrop.IsOfficialDrop;
                 dstDrop.QuestGated |= srcDrop.QuestGated;
                 dstDrop.RequiredQuestIds.UnionWith(srcDrop.RequiredQuestIds);

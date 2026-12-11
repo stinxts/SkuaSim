@@ -950,7 +950,7 @@ try
     var v2Store = new GameDatabaseStore(v2Path) { QuestHintsProvider = () => hints };
     var migrated = v2Store.FlushDelta(new GameDatabase());
     var mv = migrated.Monsters["id:700"];
-    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 5, "Database must be migrated v1->v2->v3->v4->v5->v6 with one log entry per step");
+    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 6, "Database must be migrated v1->v2->v3->v4->v5->v6->v7 with one log entry per step");
     Assert(mv.Drops[4].RateSource == DropRates.SourceLegacy && mv.Drops[3].RateSource == DropRates.SourceNone,
         "Migrated rates are legacy (an unverified one has no source)");
     Assert(v2Store.LastMigrationBackupPath != null && File.Exists(v2Store.LastMigrationBackupPath) &&
@@ -1085,7 +1085,7 @@ try
     var v3Store = new GameDatabaseStore(v3Path);
     var mergedV3 = v3Store.FlushDelta(v3Delta);
     var mm = mergedV3.Monsters["id:901"].Drops[77002];
-    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 4 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
+    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 5 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
         "A v2 file must be backed up and migrated to v3, then v4 and v5");
     Assert(mm.EligibleKills == 20 && mm.EstimatedDropChance is { } mmRate && Math.Abs(mmRate - 0.5) < 0.001,
         $"Legacy per-quest counts must not be summed (eligible={mm.EligibleKills}, chance={mm.EstimatedDropChance})");
@@ -1546,7 +1546,7 @@ try
         ap.StatsByProfile["L99|R10|ok"] = new CapturedLevelStatSnapshot { Level = 99, Strength = 400, Intellect = 120, Endurance = 300, Dexterity = 200, Wisdom = 100, Luck = 50 };
         v4.Classes["ArchPaladin"] = ap;
         var log = GameDatabaseMigrations.MigrateToCurrent(v4, null);
-        Assert(v4.SchemaVersion == GameDatabase.CurrentSchemaVersion && log.Count == 2 && log[0].Contains("removed 2 stat snapshot") &&
+        Assert(v4.SchemaVersion == GameDatabase.CurrentSchemaVersion && log.Count == 3 && log[0].Contains("removed 2 stat snapshot") &&
                ap.StatsByLevel.Keys.SequenceEqual(new[] { 99 }) && ap.StatsByProfile.Keys.SequenceEqual(new[] { "L99|R10|ok" }),
             $"v4->v5 removes only the partial-packet snapshots (a single 0 stays); log: {string.Join(" | ", log)}");
         Console.WriteLine("   OK: partial stu packets merge into the full state, every stu key kept, 2 bad v4 snapshots removed");
@@ -1882,8 +1882,8 @@ try
             "Merging adds counters and appends samples; the aggregate stays sample-free");
         var fileText = File.ReadAllText(v6Path);
         Assert(fileText.Contains("\"CritSamples\": [854,1195,1195,854,1195,1195]") && fileText.Contains("\"Ref\": \"aa\"") &&
-               fileText.Contains("\"SchemaVersion\": 6") && !fileText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(fileText, @"(?<![0-9.])4242(?![0-9])"),
-            "gamedata.json: compact sample lists, sAct keys, schema v6, no player name or entity ID");
+               fileText.Contains("\"SchemaVersion\": 7") && !fileText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(fileText, @"(?<![0-9.])4242(?![0-9])"),
+            "gamedata.json: compact sample lists, sAct keys, schema v7, no player name or entity ID");
         var reread = new GameDatabaseStore(v6Path).LoadCurrent().Classes["Sample Caster"].SkillCombatByProfile.Values.Single();
         Assert(reread.ByActRef["aa"].CritSamples!.Count == 6 && reread.HotTicks.Samples!.SequenceEqual(new[] { 954, 954 }),
             "Compact sample lists read back");
@@ -1912,7 +1912,7 @@ try
         oldCls.StatsByLevel[60] = new CapturedLevelStatSnapshot { Level = 60, Strength = 100, Intellect = 100, Endurance = 100, Dexterity = 100, Wisdom = 100, Luck = 100 };
         v5.Classes["Old"] = oldCls;
         var v6Log = GameDatabaseMigrations.MigrateToCurrent(v5, null);
-        Assert(v5.SchemaVersion == 6 && v6Log.Count == 1 && v6Log[0].Contains("v5->v6: no records removed") &&
+        Assert(v5.SchemaVersion == 7 && v6Log.Count == 2 && v6Log[0].Contains("v5->v6: no records removed") &&
                oldCls.SkillCombat != null && oldCls.SkillCombatByProfile != null && oldCls.Combat.Hits == 7 && oldCls.StatsByLevel.Count == 1,
             $"v5->v6 only adds empty buckets; log: {string.Join(" | ", v6Log)}");
 
@@ -2205,7 +2205,7 @@ try
         File.WriteAllText(oldClassPath, oldJson.ToString());
         var oldRead = GameDatabaseStore.ReadSharedFile(oldClassPath);
         Assert(oldRead.Classes["Mana Sample"].Mana is { Observations: 0 } && oldRead.Classes["Mana Sample"].ManaByProfile.Count == 0 &&
-               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 6,
+               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 7,
             "Additive: a schema 6 file without mana data loads with empty mana buckets (no schema bump)");
 
         // uotls: the own player's update is read for mana and sampled in full with "unm" redacted; another player's is not.
@@ -2354,6 +2354,14 @@ try
                !byCause.ContainsKey(ManaCauses.CastPrefix + "p3") &&
                cls.ManaByProfile.Values.SelectMany(m => m.ByCause.Values).All(b => b.Context == null),
             "Only cast/taken buckets of the class aggregate carry a context (not quiet buckets, not profiles, not intervals at the maximum)");
+        // v7: the raw tuple of a single-result cast [damage, own HP max, crit, delta, $cmc x1000 (-1 unknown), target HP max]
+        // and the own-aura split (no own aura on self in these packets: "-"; Symbiogenesis' aura- names one never applied).
+        var a1Bucket = byCause[ManaCauses.CastPrefix + "a1"];
+        Assert(a1Bucket.HpRelTuples is { Count: 1 } && a1Bucket.HpRelTuples[0].SequenceEqual(new[] { 89, 4500, 0, -8, -1, 1430 }) &&
+               a1Bucket.ByOwnAuras != null && a1Bucket.ByOwnAuras.Keys.SequenceEqual(new[] { OwnAuraSignatures.None }) &&
+               a1Bucket.ByOwnAuras[OwnAuraSignatures.None] is { Samples: 1, DeltaSum: -8 } &&
+               byCause[ManaCauses.CastPrefix + "a2"].HpRelTuples == null && byCause[ManaCauses.Taken].HpRelTuples == null,
+            $"v7 a1 tuple [89,4500,0,-8,-1,1430] and aura split '-'; a2 (two results) and hits taken keep no tuple; got {Newtonsoft.Json.JsonConvert.SerializeObject(a1Bucket.HpRelTuples)}");
 
         // Census of own cast result types (confirms the miss vocabulary of own casts when one comes) and no names in it.
         var ctxSchemaPath = Path.Combine(tempDir, "mana_context_schemas.json");
@@ -2392,7 +2400,7 @@ try
         File.WriteAllText(oldPath, oldJson.ToString());
         var oldRead = GameDatabaseStore.ReadSharedFile(oldPath);
         Assert(oldRead.Classes["Mana Context"].Mana.ByCause[ManaCauses.Taken] is { Samples: 4, Context: null } &&
-               oldRead.SchemaVersion == 6 && GameDatabase.CurrentSchemaVersion == 6,
+               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 7,
             "Additive: a 1.8.0 file without contexts loads unchanged (schema stays 6)");
 
         // Bounds: cost states, cell histograms, and hand-edited keys mapped back onto the grid.
@@ -2412,6 +2420,281 @@ try
                CapturedManaContext.HpPercentCell(9000, 4500) == 100 && CapturedManaContext.RatioCell(0) == 0 && CapturedManaContext.RatioCell(4) == 1,
             "HP cells floor to 10 % (only a full pool is 100); ratio cells take the last edge not above the ratio");
         Console.WriteLine("   OK: cast/taken mana context (damage, own/target HP ratios, HP %, $cmc, all-avoided), census of own result types, merge, bounds, privacy");
+    }
+
+    Console.WriteLine("21. Testing collector 1.9 / schema v7 (class category, stat gate, own auras, crit/interval context, fights, DoT by aura, respawn, group drops, v6->v7)...");
+    {
+        // Real anonymized packets from packet_schemas.json (2026-11-19 .. 12-10): "<SELF>"/"<SELF_ID>" become this test's
+        // player (entity 4242, name "selfname"), "<ALLY_1_ID>" another player (777).
+        static string Me(string dataObj) =>
+            "{\"params\":{\"type\":\"json\",\"dataObj\":" + dataObj.Replace("p:<SELF>", "p:4242").Replace("\"<SELF_ID>\"", "4242")
+                .Replace("\"<ALLY_1_ID>\"", "777").Replace("\"<SELF>\"", "\"selfname\"") + "}}";
+
+        // ---- A. sClassCat and the class-sync guard ----
+        // The innate stats ("_" keys) of four real full stu packets fit exactly one category at one level: the model holds.
+        Dictionary<string, int> Innate(int str, int end, int dex, int intl, int wis, int lck) =>
+            new() { ["STR"] = str, ["END"] = end, ["DEX"] = dex, ["INT"] = intl, ["WIS"] = wis, ["LCK"] = lck };
+        var bMageInnate = Innate(35, 118, 65, 194, 88, 88);       // oaklore, with the Mage updateClass (C1)
+        var bRogueInnate = Innate(36, 40, 60, 9, 18, 18);         // 11-19 03:57, after the Rogue updateClass (M2)
+        var bChuninInnate = Innate(161, 179, 131, 30, 60, 36);    // 11-19 04:10, Imperial Chunin (M1)
+        var bApInnate = Innate(143, 119, 119, 143, 42, 30);       // 11-19 04:15, ArchPaladin (M3)
+        Assert(ClassCategories.Pool(77) == 588 && ClassCategories.Matching(bMageInnate, 77).SequenceEqual(new[] { "C1" }) &&
+               ClassCategories.Matching(bRogueInnate, 23).SequenceEqual(new[] { "M2" }) &&
+               ClassCategories.Matching(bChuninInnate, 78).SequenceEqual(new[] { "M1" }) &&
+               ClassCategories.Matching(bApInnate, 78).SequenceEqual(new[] { "M3" }) &&
+               ClassCategories.Matching(bMageInnate, 76).Count == 0 && !ClassCategories.Contradicts("", bMageInnate, 77) &&
+               !ClassCategories.Contradicts("M1", new Dictionary<string, int> { ["STR"] = 35 }, 77),
+            "Innate stats = round(ratio x pool(level)) for C1/M2/M1/M3 real samples; unknown category or partial stats prove nothing");
+
+        const string bUpdMage = """{"sDesc":"Mages are the quintessential magic user. They attack from a distance, able to cause great harm or restrict a target's actions.","uid":"<SELF_ID>","iCP":25961,"cmd":"updateClass","sClassCat":"C1","aMRM":["Mages gain mana from all hits landed in combat, and especially on critical hits.  The amount depends on damage relative to *their own* HP total."],"sClassName":"Mage"}""";
+        const string bUpdVhl = """{"sDesc":"Nulgath ranks you a Void Highlord and bestows a portion of his power to you.","uid":"<SELF_ID>","sClassName":"Void Highlord","cmd":"updateClass","sClassCat":"M1","iCP":302500,"aMRM":["Void Highlords gain mana from all hits landed in combat, and especially on crits.  The amount depends on damage relative to *their own* HP total"]}""";
+        const string bUpdAllyAp = """{"iCP":302500,"cmd":"updateClass","sClassName":"ArchPaladin","sClassCat":"M3","uid":"<ALLY_1_ID>"}""";
+        const string bStuMage = """
+        {"tempSta":{"ba":{"INT":47,"LCK":19,"WIS":19,"END":9},"he":{"INT":58,"LCK":23,"WIS":23,"END":12},"Weapon":{"INT":71,"LCK":28,"WIS":28,"END":15},"ar":{"INT":58,"LCK":23,"WIS":23,"END":12}},"sta":{"$cdi":1,"$WIS":181,"$cpi":1,"_INT":194,"$ap":70,"$cpo":1,"$cao":1.1,"$tcr":0.2882,"_END":118,"$scm":2.8232,"$cdo":1.2,"$smb":0,"$cai":1,"$LCK":181,"_WIS":88,"$cho":1,"_DEX":65,"$STR":35,"$tha":0.2142,"$chi":1,"$dsh":50,"$cmo":1.6258,"$INT":428,"$sp":983,"$shb":0,"_LCK":88,"$DEX":65,"$cmc":1,"$cmi":0.3742,"_STR":35,"$thi":0.0794,"$END":166,"$tdo":0.1744},"cmd":"stu","wDPS":77}
+        """;
+        var bCat = new PacketCollectorEngine();
+        bCat.SetPlayerCombatContext(selfEntityId: 4242, className: "Mage", level: 77, maxHealth: 3000, selfUsername: "selfname");
+        bCat.ProcessExtensionPacketJson(Me(bUpdAllyAp)); // another player's updateClass: ignored
+        bCat.ProcessExtensionPacketJson(Me(bUpdMage));
+        bCat.ProcessExtensionPacketJson(Me(bStuMage));   // C1 stats under C1: kept
+        bCat.ProcessExtensionPacketJson(Me(bUpdVhl));    // class swap; the Mage's stu arrives after it (class-sync race)
+        bCat.ProcessExtensionPacketJson(Me(bStuMage));   // C1 innate stats under an M1 class: rejected
+        var bCatDb = bCat.TakeDeltaSnapshot();
+        Assert(bCatDb.Classes["Mage"] is { ClassCategory: "C1", SamplesObserved: 1, StatSnapshotsRejectedClassSync: 0 } &&
+               bCatDb.Classes["Mage"].StatsByLevel.ContainsKey(77) &&
+               bCatDb.Classes["Void Highlord"] is { ClassCategory: "M1", StatSnapshotsRejectedClassSync: 1, SamplesObserved: 0 } &&
+               bCatDb.Classes["Void Highlord"].StatsByLevel.Count == 0 && bCatDb.Classes["Void Highlord"].StatsByProfile.Count == 0 &&
+               !bCatDb.Classes.ContainsKey("ArchPaladin") && bCat.SessionStatSnapshotsGated == 1,
+            $"sClassCat kept per own class (ally's ignored); a stu whose innate stats fit another category is not filed under the new class; got VHL rejected {bCatDb.Classes["Void Highlord"].StatSnapshotsRejectedClassSync}, gated {bCat.SessionStatSnapshotsGated}");
+
+        // ---- B. gear-change gate ----
+        const string bUpdRogue = """{"sDesc":"Rogues are quick-moving, deadly fighters. They prey on any weakness in their opponent, while using poisons and evasive footwork to their advantage.","uid":"<SELF_ID>","iCP":195441,"cmd":"updateClass","sClassCat":"M2","aMRM":["Rogues gain mana when they:\r"],"sClassName":"Rogue"}""";
+        const string bStuRogue = """{"wDPS":56,"cmd":"stu","sta":{"$tcr":0.296,"$cai":1,"$shb":0,"$END":54,"$INT":22,"$smb":0,"$cdi":1,"_STR":36,"_INT":9,"$WIS":31,"$cmi":0.9423,"_WIS":18,"$chi":1,"$dsh":50,"$cmo":1,"$cho":1,"$cmc":1,"$sp":44,"_END":40,"$tha":0.1181,"$thi":0.1606,"_DEX":60,"$cdo":1,"$DEX":73,"$tdo":0.3325,"$cpo":1,"$STR":49,"$LCK":85,"$cpi":1,"_LCK":18,"$ap":157,"$scm":2.615,"$cao":1},"tempSta":{"he":{"END":3,"INT":3,"DEX":3,"LCK":15,"STR":3,"WIS":3},"Weapon":{"END":4,"INT":4,"DEX":4,"LCK":21,"STR":4,"WIS":4},"ar":{"END":4,"INT":3,"DEX":3,"LCK":17,"STR":3,"WIS":3},"ba":{"END":3,"INT":3,"DEX":3,"LCK":14,"STR":3,"WIS":3}}}""";
+        const string bEquipClass = """{"strES":"ar","sType":"Class","sFile":"BaseRogue2xx.swf","uid":"<SELF_ID>","ItemID":15652,"cmd":"equipItem","sMeta":"27","sLink":"Rogue2"}""";
+        // ultrawarden: LCK/AP/SP only (not every core stat); 11-19 03:56:40, 3 s after a class equip: every core stat, no wDPS.
+        const string bStuSomeCore = """{"cmd":"stu","sta":{"$thi":0.2224,"$tha":0.414,"$LCK":630,"$ap":1073,"$scm":5.5,"$sp":1073,"$tcr":0.3705,"$tdo":0.2519}}""";
+        const string bStuAllCore = """{"sta":{"$INT":222,"$tha":0.143,"$tdo":0.2279,"$cmi":0.7181,"$DEX":238,"$LCK":412,"$ap":1170,"$scm":4.1159,"$sp":444,"$tcr":0.5786,"$STR":441,"$thi":0.3128,"$END":476,"$WIS":118},"cmd":"stu"}""";
+        void RogueContext(PacketCollectorEngine e, int classEnhLevel) =>
+            e.SetPlayerCombatContext(selfEntityId: 4242, className: "Rogue", level: 23, maxHealth: 900, classEnhPattern: 2, classEnhLevel: classEnhLevel, selfUsername: "selfname");
+        var bGate = new PacketCollectorEngine();
+        bGate.SchemaSampler.Enabled = true;
+        RogueContext(bGate, 20);
+        bGate.ProcessExtensionPacketJson(Me(bUpdRogue));
+        bGate.ProcessExtensionPacketJson(Me(bStuRogue));     // login: the gate is open
+        bGate.ProcessExtensionPacketJson(Me(bEquipClass));   // own equip of a stat slot: the gate closes
+        bGate.ProcessExtensionPacketJson(Me(bUpdRogue));
+        bGate.ProcessExtensionPacketJson(Me(bStuSomeCore));  // still partly the old gear's values: skipped and counted
+        bGate.ProcessExtensionPacketJson(Me(bStuAllCore));   // the server's answer, before Skua's gear refresh: held
+        var bHeldBefore = bGate.TakeDeltaSnapshot().Classes["Rogue"];
+        RogueContext(bGate, 30);                             // Skua's refresh (new class enhancement): the held stu is filed now
+        var bGateCls = bGate.TakeDeltaSnapshot().Classes["Rogue"];
+        var bOld = bHeldBefore.StatsByProfile.Values.Single();
+        var bNew = bGateCls.StatsByProfile.Single(p => p.Key.Contains("C2:30")).Value;
+        Assert(bHeldBefore is { SamplesObserved: 1, StatSnapshotsGatedAfterGearChange: 1, ClassCategory: "M2" } &&
+               bOld is { Strength: 49, WeaponDps: 56 } && bHeldBefore.StatsByProfile.Keys.Single().Contains("C2:20") &&
+               bGateCls is { SamplesObserved: 1, StatSnapshotsGatedAfterGearChange: 0 } && bNew is { Strength: 441, AttackPower: 1170, WeaponDps: null } &&
+               bGate.SessionStatSnapshotsGated == 1,
+            $"Gate: kept at login, skipped after the equip until a stu with every core stat, held until Skua's gear refresh and filed with it (wDPS unknown); got {bGateCls.StatsByProfile.Count} profile(s), gated {bGate.SessionStatSnapshotsGated}");
+        var bGatePath = Path.Combine(tempDir, "v7_gate_schemas.json");
+        bGate.SchemaSampler.FlushToFiles(bGatePath);
+        var bGateSchemas = JObject.Parse(File.ReadAllText(bGatePath));
+        var bAfterEquip = bGateSchemas["Categories"]?[PacketCollectorEngine.StuAfterEquipCategory] as JArray;
+        Assert(bAfterEquip is { Count: 1 } && bAfterEquip[0]["Payload"]?["sta"]?["$LCK"]?.Value<int>() == 630 &&
+               SkuaSim.Collector.Diagnostics.PacketSchemaSampler.ProtocolStringCommands.Contains("spcs") && SkuaSim.Collector.Diagnostics.PacketSchemaSampler.ProtocolCommands.Contains("getDrop") &&
+               !File.ReadAllText(bGatePath).Contains("selfname"),
+            "The first stu after an own equip is sampled (to verify what the server sends); spcs and getDrop are allowlisted");
+
+        // ---- C. skill ranges: Skua's infiniteRange (20000) never replaces the sAct value ----
+        var bOlder = new List<CapturedClassSkill> { new() { Slot = 1, Name = "Arcane Bolt", Range = 808 }, new() { Slot = 3, Name = "Old", Range = 505 } };
+        var bNewer = new List<CapturedClassSkill>
+        {
+            new() { Slot = 1, Name = "Arcane Bolt", Range = 20000 }, new() { Slot = 2, Name = "Fresh", Range = 20000 },
+            new() { Slot = 3, Name = "Renamed", Range = 20000 }, new() { Slot = 4, Name = "Melee", Range = 301 }
+        };
+        CapturedClassSkill.CarryPacketFields(bNewer, bOlder);
+        Assert(bNewer.Select(s => s.Range).SequenceEqual(new[] { 808, 0, 0, 301 }),
+            $"20000 takes the same slot+name's sAct range, else 0 = unknown; real ranges stay; got {string.Join(",", bNewer.Select(s => s.Range))}");
+
+        // ---- D. own auras, crit context, fights, damage windows, DoT ticks by aura (one Void Highlord fight) ----
+        // A room with MonMapIDs 9 and 10 (the Icewing Grunt of test 20: intHPMax 1430).
+        const string bRoom = """{ "params": { "type": "json", "dataObj": {"cmd":"moveToArea","strMapName":"icestormarena","mondef":[{"sRace":"Elemental","strMonName":"Icewing Grunt","intLevel":20,"MonID":3987}],"monmap":[{"MonID":3987,"strFrame":"r7","MonMapID":9},{"MonID":3987,"strFrame":"r7","MonMapID":10}],"monBranch":[{"intHP":1430,"intHPMax":1430,"iLvl":20,"wDPS":10,"MonMapID":9,"MonID":3987},{"intHP":1430,"intHPMax":1430,"iLvl":20,"wDPS":10,"MonMapID":10,"MonID":3987}]} } }""";
+        // Void Highlord packets, server ts 1795060600108 / 605902 / 608302 / 611112 / 613502 (the test clock follows them).
+        const string bV1 = """{"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"tInf":"m:9","actRef":"a1","type":"crit","hp":4395}],"actID":1}],"cmd":"ct","anims":[{"fx":"w","animStr":"Cast1","cInf":"p:<SELF>","strFrame":"r6","strl":"sp_voidha1","tInf":"m:9"}],"p":{"<SELF>":{"intHP":3384,"dLeaf":100}},"m":{"9":{"intHP":6055}},"a":[{"tInf":"p:<SELF>","auras":[{"nam":"Shackled","ts":1795060600108,"passive":false,"t":"s","dur":15,"icon":"i,i,i,i,i,Voidha1","casterId":"<SELF_ID>","isNew":true,"casterType":"p"}],"cInf":"p:<SELF>","cmd":"aura+"},{"tInf":"p:<SELF>","auras":[{"nam":"Soul Void","ts":1795060600108,"passive":false,"t":"s","dur":12,"icon":"i,i,i,i,i,Voidha1","casterId":"<SELF_ID>","isNew":true,"casterType":"p"}],"cInf":"p:<SELF>","cmd":"aura+"}]}""";
+        const string bV2 = """{"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"tInf":"m:9","actRef":"a3","type":"crit","hp":2988}],"actID":10}],"cmd":"ct","anims":[{"fx":"w","animStr":"Cast2","cInf":"p:<SELF>","strFrame":"r6","strl":"sp_voidha3","tInf":"m:9"}],"p":{"<SELF>":{"intHP":3504,"intMP":100,"dLeaf":100}},"m":{"9":{"intHP":6617}},"a":[{"tInf":"p:<SELF>","auras":[{"nam":"Soul Void","ts":1795060605902,"passive":false,"dur":12,"casterType":"p","icon":"i,i,i,i,i,Voidha3","casterId":"<SELF_ID>","t":"s"}],"cInf":"p:<SELF>","cmd":"aura+"},{"tInf":"p:<SELF>","aura":{"nam":"Shackled"},"cmd":"aura-"},{"tInf":"p:<SELF>","auras":[{"nam":"Unshackled","ts":1795060605909,"passive":false,"t":"s","dur":15,"icon":"i,i,i,i,i,Voidha3","casterId":"<SELF_ID>","isNew":true,"casterType":"p"}],"cInf":"p:<SELF>","cmd":"aura+"}]}""";
+        const string bV3 = """{"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"actRef":"a2","tInf":"m:10","type":"crit","hp":4570}],"actID":14}],"cmd":"ct","anims":[{"fx":"w","animStr":"Cast1","cInf":"p:<SELF>","strFrame":"r6","strl":"sp_voidha2","tInf":"m:10"}],"p":{"<SELF>":{"intHP":4969,"intMP":100,"intState":2,"dLeaf":100}},"m":{"10":{"intHP":9430,"intState":2}},"a":[{"tInf":"m:10","auras":[{"nam":"Congealed","ts":1795060608302,"passive":false,"t":"s","dur":6,"icon":"i,i,i,i,i,Voidha2","casterId":"<SELF_ID>","isNew":true,"casterType":"p"}],"cInf":"p:<SELF>","cmd":"aura+"},{"tInf":"p:<SELF>","auras":[{"nam":"Insolent Fools!","ts":1795060608302,"passive":false,"t":"s","dur":3,"icon":"i,i,i,i,i,Voidha2","casterId":"<SELF_ID>","isNew":true,"casterType":"p"}],"cInf":"p:<SELF>","cmd":"aura+"}]}""";
+        const string bV4 = """{"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"actRef":"aa","tInf":"m:9","type":"hit","hp":2136}],"actID":18}],"cmd":"ct","anims":[{"fx":"w","animStr":"Cast1","cInf":"p:<SELF>","strFrame":"r6","strl":"sp_voidhaa","tInf":"m:9"}],"p":{"<SELF>":{"intState":2}},"m":{"9":{"intHP":11864,"intState":2}},"a":[{"tInf":"m:9","auras":[{"nam":"Soul Breach","ts":1795060611112,"passive":false,"t":"s","dur":5,"icon":"i,i,i,i,i,Voidhaa","casterId":"<SELF_ID>","isNew":true,"casterType":"p","val":0.5}],"cInf":"p:<SELF>","cmd":"aura+"}]}""";
+        // ts 1795060613502 on m:19, moved to m:9: a second own aura there.
+        const string bV5 = """{"sarsa":[{"cInf":"p:<SELF>","actID":90,"iRes":1,"a":[{"hp":7463,"type":"crit","tInf":"m:9","actRef":"a2"}]}],"anims":[{"cInf":"p:<SELF>","strl":"sp_voidha2","tInf":"m:9","strFrame":"r10","fx":"w","animStr":"Cast1"}],"cmd":"ct","p":{"<SELF>":{"intHP":4725,"intMP":100}},"m":{"9":{"intHP":25056}},"a":[{"cInf":"p:<SELF>","auras":[{"nam":"Congealed","casterType":"p","dur":6,"casterId":"<SELF_ID>","icon":"i,i,i,i,i,Voidha2","ts":1795060613502,"t":"s","passive":false}],"tInf":"m:9","cmd":"aura+"},{"cInf":"p:<SELF>","auras":[{"nam":"Insolent Fools!","casterType":"p","dur":3,"casterId":"<SELF_ID>","icon":"i,i,i,i,i,Voidha2","ts":1795060613502,"t":"s","passive":false}],"tInf":"p:<SELF>","cmd":"aura+"}]}""";
+        // genesisgarden: the aura entry's cInf is the player but casterId another player's (8 of ~200 aura entries look so):
+        // casterId decides, so "Madness" is not an own aura on m:9.
+        const string bAllyMadness = """{"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"tInf":"m:9","type":"crit","hp":854,"actRef":"aa"},{"tInf":"m:8","type":"hit","hp":218,"actRef":"aa"}],"actID":0}],"cmd":"ct","anims":[{"fx":"w","animStr":"Cast1","cInf":"p:<SELF>","strFrame":"r5","strl":"sp_kaaa","tInf":"m:9,m:8"}],"p":{"<SELF>":{"intState":2}},"m":{"8":{"intHP":7082,"intState":2},"9":{"intHP":5346,"intState":2}},"a":[{"tInf":"m:9","auras":[{"nam":"Madness","ts":1795057726908,"passive":false,"t":"s","dur":10,"icon":"i,i,i,i,i,Kathaa","casterId":"<ALLY_1_ID>","isNew":true,"casterType":"p","val":0.2}],"cInf":"p:<SELF>","cmd":"aura+"},{"tInf":"m:8","auras":[{"nam":"Madness","ts":1795057726908,"passive":false,"t":"s","dur":10,"icon":"i,i,i,i,i,Kathaa","casterId":"<ALLY_1_ID>","isNew":true,"casterType":"p","val":0.2}],"cInf":"p:<SELF>","cmd":"aura+"}]}""";
+        // 12-10 own DoT tick (typ "d", no aura name) on m:8, moved to the monster under test.
+        static string Dot(int monMapId) => """{"p":{"<ALLY_1>":{"intHP":1437},"<ALLY_2>":{"intMP":89},"<SELF>":{"intMP":89}},"cmd":"ct","sara":[{"iRes":1,"actionResult":{"tInf":"m:MON","typ":"d","cInf":"p:<SELF>","hp":178}}],"anims":[{"tInf":"p:<ALLY_3>","strFrame":"r4","animStr":"Attack1,Attack2","cInf":"m:5","fx":"m"}]}""".Replace("MON", monMapId.ToString());
+        const string bQuiet = """{"p":{"<ALLY_1>":{"intHP":817,"intMP":84,"intSP":100},"<SELF>":{"intHP":672,"intMP":87,"intSP":100}},"cmd":"ct"}""";
+        const string bClearAuras = """{"cmd":"clearAuras"}""";
+
+        GameDatabase RunVoidFight()
+        {
+            var t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+            var now = t0;
+            var e = new PacketCollectorEngine();
+            e.SetPlayerCombatContext(selfEntityId: 4242, className: "Void Highlord", level: 80, maxHealth: 5000, selfUsername: "selfname");
+            e.CombatClockUtc = () => now;
+            void At(double seconds, string packet) { now = t0.AddTicks((long)Math.Round(seconds * TimeSpan.TicksPerSecond)); e.ProcessExtensionPacketJson(packet); }
+            At(0, bRoom);
+            At(0, Me(bStuMage));          // $tcr 0.2882: crit chance cell 25 %
+            At(0, Me(bV1));               // a1 crit on m:9 with no own aura; then Shackled (15 s) + Soul Void (12 s) on self
+            At(5.794, Me(bV2));           // a3 crit under Shackled + Soul Void; Soul Void again, Shackled off, Unshackled on
+            At(8.194, Me(bV3));           // a2 crit on m:10; Congealed (own, 6 s) on m:10, Insolent Fools! (3 s) on self
+            At(11.004, Me(bV4));          // aa hit; the 10-s window [0, 10) closes (3 results); Soul Breach (own, 5 s) on m:9
+            At(12, Me(Dot(9)));           // m:9 holds one own aura: Soul Breach
+            At(12.5, Me(bAllyMadness));   // Insolent Fools! ran out (purged after 1 s grace); Madness is an ally's
+            At(13, Me(Dot(9)));           // still only Soul Breach
+            At(13.394, Me(bV5));          // a2 crit on m:9; Congealed (own) on m:9 too; Insolent Fools! again
+            At(14, Me(Dot(9)));           // two own auras on m:9: ambiguous
+            At(15, Me(bClearAuras));      // own auras end
+            At(16, Me(Dot(10)));          // Congealed on m:10 ended at 14.194: no own aura
+            now = t0.AddSeconds(17);
+            e.RecordMonsterKilled(9);     // the fight on m:9 closes with the next ct
+            At(17, Me(bQuiet));
+            At(18, bRoom);                // map change: the fights on m:10 and m:8 are abandoned
+            return e.TakeDeltaSnapshot();
+        }
+        var bVoid = RunVoidFight().Classes["Void Highlord"];
+        var bCombat = bVoid.SkillCombat;
+        string CritCells(CapturedSkillUseStats s) =>
+            string.Join(";", s.CritByChance?.Select(p => $"{p.Key}={p.Value.Crits}/{p.Value.Results}") ?? Enumerable.Empty<string>()) + "|" +
+            string.Join(";", s.CritByOwnAuras?.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value.Crits}/{p.Value.Results}") ?? Enumerable.Empty<string>());
+        Assert(CritCells(bCombat.ByActRef["a1"]) == "25=1/1|-=1/1" &&
+               CritCells(bCombat.ByActRef["a3"]) == "25=1/1|Shackled@self + Soul Void@self=1/1" &&
+               CritCells(bCombat.ByActRef["a2"]) == "25=2/2|Soul Void@self + Unshackled@self=2/2" &&
+               CritCells(bCombat.ByActRef["aa"]) == "25=1/3|Insolent Fools!@self + Soul Void@self + Unshackled@self=0/1;Soul Void@self + Unshackled@self=1/2" &&
+               bCombat.ByActRef.Values.All(s => s.CritChanceUnknown == 0),
+            $"Crit per crit-chance cell and per own-aura signature (auras before the packet's own aura changes); got a1 {CritCells(bCombat.ByActRef["a1"])}, aa {CritCells(bCombat.ByActRef["aa"])}");
+        string Dots(CapturedSkillCombat c) => string.Join(";", c.DotTicksByAura!.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value.Ticks}/{p.Value.Sum}"));
+        Assert(Dots(bCombat) == $"Soul Breach=2/356;{DotAttribution.Ambiguous}=1/178;{DotAttribution.NoAura}=1/178" && bCombat.DotTicks.Ticks == 4,
+            $"DoT ticks: the single own aura on the monster, ambiguous with two, none without; an ally's aura is not counted; got {Dots(bCombat)}");
+        var bFights = bCombat.Fights!;
+        Assert(bFights is { Fights: 1, DurationMsSum: 17000, OwnDamageSum: 18370, HpMaxKnown: 1, HpMaxSum: 1430, OwnDamageOnKnownHpMax: 18370, Abandoned: 2 } &&
+               bFights.DurationHistogram.Keys.SequenceEqual(new[] { 17000 }) &&
+               bFights is { Windows: 1, WindowDamageSum: 11953, WindowResults: 3 } &&
+               bVoid.SkillCombatByProfile.Values.Sum(p => p.Fights?.Fights ?? 0) == 1,
+            $"Fight on m:9: 0 -> death at 17 s, own damage 18370 (hits, crits, DoT ticks); m:10 and m:8 abandoned at the map change; one full 10-s window; got {Newtonsoft.Json.JsonConvert.SerializeObject(bFights)}");
+        string Auras(CapturedClassProfile c) => string.Join(";", c.OwnAuras!.OrderBy(p => p.Key, StringComparer.Ordinal)
+            .Select(p => $"{p.Key}={p.Value.Applied}/{p.Value.Ended}/{p.Value.ActiveMsSum}/{p.Value.MaxDurationSent}"));
+        Assert(Auras(bVoid) == "Insolent Fools!@self=2/2/4606/3;Shackled@self=1/1/5794/15;Soul Void@self=1/1/15000/12;Unshackled@self=1/1/9206/15",
+            $"Own aura timeline (applied/ended/active ms/max dur): re-application keeps one span, aura- and clearAuras end it, an expired one ends at its end; got {Auras(bVoid)}");
+
+        // ---- E. auto attack / skill intervals split by target change and $tha updates ----
+        var bIvT0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var bIvNow = bIvT0;
+        var bIv = new PacketCollectorEngine();
+        bIv.SetPlayerCombatContext(selfEntityId: 4242, className: "Void Highlord", level: 80, maxHealth: 5000, selfUsername: "selfname");
+        bIv.CombatClockUtc = () => bIvNow;
+        void IvAt(double seconds, string packet) { bIvNow = bIvT0.AddSeconds(seconds); bIv.ProcessExtensionPacketJson(packet); }
+        var bV1On10 = bV1.Replace("m:9", "m:10").Replace("\"9\":", "\"10\":");
+        IvAt(0, bRoom);
+        IvAt(0, Me(bStuMage));
+        IvAt(1, Me(bV1));             // first use
+        IvAt(15, Me(bV1));            // same target, no $tha: same 14000
+        IvAt(16, Me(bStuSomeCore));   // carries $tha
+        IvAt(17, Me(bV1));            // haste 2000
+        IvAt(17.5, Me(bV1On10));      // target 500
+        IvAt(18.5, Me(bV1On10));      // same 1000
+        IvAt(19, Me(bStuSomeCore));
+        IvAt(19.5, Me(bV1));          // target+haste 1000
+        var bIvA1 = bIv.TakeDeltaSnapshot().Classes["Void Highlord"].SkillCombat.ByActRef["a1"];
+        string Splits(CapturedSkillUseStats s) => string.Join(";", s.IntervalHistograms!.OrderBy(p => p.Key, StringComparer.Ordinal)
+            .Select(p => p.Key + "=" + string.Join(",", p.Value.Select(b => $"{b.Key}x{b.Value}"))));
+        Assert(Splits(bIvA1) == "haste=2000x1;same=1000x1,14000x1;target=500x1;target+haste=1000x1" && bIvA1.IntervalHistogramOverflow == 0 &&
+               CapturedSkillUseStats.IntervalBin(2999) == 2990 && CapturedSkillUseStats.IntervalBin(14_999) == 14_950 && CapturedSkillUseStats.IntervalBin(15_400) == 15_000,
+            $"Intervals split by target change and $tha updates; got {Splits(bIvA1)}");
+
+        // ---- F. respawn: every sample in the unfloored histogram, the legacy counters keep the 500 ms floor ----
+        var bResp = new PacketCollectorEngine();
+        bResp.ProcessExtensionPacketJson(bRoom);
+        CreditKill(bResp, 9);
+        bResp.ProcessExtensionPacketJson("""{ "params": { "type": "str", "dataObj": [ "respawnMon", "-1", "9" ] } }""");
+        var bRespawn = bResp.TakeDeltaSnapshot().Monsters["id:3987"].Respawn;
+        Assert(bRespawn is { HistogramSamples: 1, Samples: 0, HistogramOverflow: 0 } && bRespawn.Histogram!.Single().Key < 500 &&
+               CapturedRespawnStats.HistogramBin(499) == 400 && CapturedRespawnStats.HistogramBin(12_345) == 12_000 && CapturedRespawnStats.HistogramBin(75_000) == 70_000,
+            $"A respawn under 500 ms is kept in the histogram only; got {Newtonsoft.Json.JsonConvert.SerializeObject(bRespawn)}");
+
+        // ---- G. group drops: kills/drops by number of clients and the per-kill receipt "clients:receivers:eligible" ----
+        var bJournal = new InMemoryKillJournal();
+        var bArmy = Enumerable.Range(0, 3).Select(_ => Client(bJournal, CryptRoom("chaoscrypt-77001"))).ToArray();
+        var bQuestOn = Client(bJournal, GroveRoom);
+        var bQuestOff = Client(bJournal, GroveRoom);
+        bQuestOn.SyncActiveQuests(new[] { 802 });
+        bQuestOff.SyncActiveQuests(Array.Empty<int>());
+        foreach (var e in bArmy) CreditKill(e, 1);
+        bArmy[0].ProcessExtensionPacketJson(ArmetDrop);   // two of three clients get the Armet (the third: full stack, bank... unknown)
+        bArmy[1].ProcessExtensionPacketJson(ArmetDrop);
+        CreditKill(bQuestOn, 1);
+        CreditKill(bQuestOff, 1);
+        bQuestOff.ProcessExtensionPacketJson(SlainAdd);   // the quest item reached the client without its quest active
+        Thread.Sleep(PendingKillWaitMs);
+        var bGroup = bArmy.Concat(new[] { bQuestOn, bQuestOff }).ToList();
+        foreach (var e in bGroup) e.CommitDueSharedKills(DateTime.UtcNow.AddSeconds(10));
+        var bGroupDeltas = bGroup.Select(e => e.TakeDeltaSnapshot()).ToList();
+        string SumKeys(Func<GameDatabase, Dictionary<string, long>?> f) => string.Join(";", bGroupDeltas.Select(f).Where(m => m != null)
+            .SelectMany(m => m!).GroupBy(p => p.Key).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Key}={g.Sum(p => p.Value)}"));
+        CapturedDropStat? DropOf(GameDatabase d, string mon, int item) => d.Monsters.TryGetValue(mon, out var m) && m.Drops.TryGetValue(item, out var s) ? s : null;
+        Assert(SumKeys(d => d.Monsters.GetValueOrDefault("id:170")?.CreditedKillsByClients) == "3=1" &&
+               SumKeys(d => DropOf(d, "id:170", 898)?.CreditedDropsByClients) == "3=1" &&
+               SumKeys(d => DropOf(d, "id:170", 898)?.GroupReceipt) == "3:2:3=1" &&
+               SumKeys(d => d.Monsters.GetValueOrDefault("id:250")?.CreditedKillsByClients) == "2=1" &&
+               SumKeys(d => DropOf(d, "id:250", 5574)?.GroupReceipt) == "2:1:1=1" &&
+               bGroupDeltas.Sum(d => DropOf(d, "id:250", 5574)?.CreditedDropsQuestInactive ?? 0) == 1 &&
+               bGroupDeltas.Sum(d => DropOf(d, "id:170", 898)?.CreditedDropsQuestInactive ?? 0) == 0 &&
+               bGroupDeltas.Sum(d => DropOf(d, "id:170", 898)?.CreditedDropEvents ?? 0) == 1,
+            $"One shared kill seen by 3 clients, Armet to 2 of 3 eligible: 3:2:3; Slain Gorillaphant to the client without quest 802: 2:1:1 and one quest-inactive drop; " +
+            $"got {SumKeys(d => DropOf(d, "id:170", 898)?.GroupReceipt)} / {SumKeys(d => DropOf(d, "id:250", 5574)?.GroupReceipt)}");
+
+        // ---- H. merge, JSON round trip and privacy ----
+        var bStorePath = Path.Combine(tempDir, "v7_gamedata.json");
+        var bStore = new GameDatabaseStore(bStorePath);
+        bStore.FlushDelta(RunVoidFight());
+        bStore.FlushDelta(bCatDb);
+        foreach (var d in bGroupDeltas) bStore.FlushDelta(d);
+        var bMerged = bStore.FlushDelta(RunVoidFight());
+        var bReread = GameDatabaseStore.ReadSharedFile(bStorePath);
+        foreach (var db in new[] { bMerged, bReread })
+        {
+            var bVhl = db.Classes["Void Highlord"];
+            Assert(bVhl.SkillCombat.Fights is { Fights: 2, Abandoned: 4, Windows: 2, WindowDamageSum: 23906 } &&
+                   bVhl.OwnAuras!["Insolent Fools!@self"] is { Applied: 4, ActiveMsSum: 9212 } &&
+                   bVhl.SkillCombat.ByActRef["aa"].CritByChance![25] is { Results: 6, Crits: 2 } &&
+                   bVhl.SkillCombat.DotTicksByAura!["Soul Breach"].Ticks == 4 && bVhl.ClassCategory == "M1" &&
+                   db.Classes["Mage"].ClassCategory == "C1" &&
+                   db.Monsters["id:170"].Drops[898].GroupReceipt!["3:2:3"] == 1 && db.SchemaVersion == 7,
+                $"Two runs add up; category, receipts and new counters survive the file; got fights {bVhl.SkillCombat.Fights?.Fights}");
+        }
+        var bText = File.ReadAllText(bStorePath);
+        Assert(!bText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(bText, @"(?<![0-9.])(4242|777)(?![0-9])") &&
+               bGroup.All(e => !bText.Contains(e.ClientToken)) && !bText.Contains("casterId"),
+            "No player name, entity ID, caster ID or client token is written");
+
+        // ---- I. v6 -> v7 migration ----
+        CapturedLevelStatSnapshot Row(int level, Dictionary<string, int>? innate) => new() { Level = level, Samples = 1, BaseStats = innate == null ? null : new(innate) };
+        var bOld6 = new GameDatabase { SchemaVersion = 6 };
+        var chunin = new CapturedClassProfile { Name = "Imperial Chunin" };
+        chunin.Skills = new() { new() { Slot = 1, Name = "s1", Range = 20000 }, new() { Slot = 2, Name = "s2", Range = 808 } };
+        for (var i = 0; i < 5; i++) chunin.StatsByProfile[$"78|R10|p{i}"] = Row(78, bChuninInnate);
+        chunin.StatsByProfile["77|R10|race"] = Row(77, bMageInnate);  // a Mage stu filed under the Chunin (class-sync race)
+        chunin.StatsByLevel[50] = Row(50, null);                       // no innate stats: proves nothing, kept
+        var fewRows = new CapturedClassProfile { Name = "Few Rows" };
+        for (var i = 0; i < 3; i++) fewRows.StatsByProfile[$"78|R10|p{i}"] = Row(78, bChuninInnate);
+        fewRows.StatsByProfile["77|R10|other"] = Row(77, bMageInnate); // 4 single-category rows: below the minimum, kept
+        bOld6.Classes[chunin.Name] = chunin;
+        bOld6.Classes[fewRows.Name] = fewRows;
+        var bLine = GameDatabaseMigrations.MigrateToV7(bOld6);
+        Assert(bOld6.SchemaVersion == 7 && chunin.Skills.Select(s => s.Range).SequenceEqual(new[] { 0, 808 }) &&
+               chunin.StatsByProfile.Count == 5 && !chunin.StatsByProfile.ContainsKey("77|R10|race") && chunin.StatsByLevel.ContainsKey(50) &&
+               fewRows.StatsByProfile.Count == 4 && bLine.Contains("cleared 1 skill range") && bLine.Contains("removed 1 stat snapshot") &&
+               GameDatabaseMigrations.MigrateToV7(bOld6) == "already v7",
+            $"v6->v7: Skua's 20000 ranges become 0; a row of another category than a clear majority goes; got '{bLine}'");
+        Console.WriteLine("   OK: sClassCat + class-sync guard, stat gate, sAct ranges, own auras, crit/interval context, fights + 10-s windows, DoT by aura, unfloored respawn, group receipts, merge, privacy, v6->v7");
     }
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");

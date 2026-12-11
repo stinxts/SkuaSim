@@ -77,6 +77,7 @@ public sealed class CapturedManaStats
         {
             bucket.Histogram = new SortedDictionary<int, long>(bucket.Histogram ?? new SortedDictionary<int, long>());
             bucket.Context?.Normalize();
+            bucket.NormalizeV7();
         }
     }
 
@@ -161,6 +162,41 @@ public sealed class CapturedManaBucket
 
     public CapturedManaContext GetOrAddContext() => Context ??= new CapturedManaContext();
 
+    /// <summary>
+    /// v7 (C2, class aggregate only): the intervals of this cause split by the own aura signature active during the interval
+    /// (<see cref="OwnAuraSignatures"/>), e.g. whether the "+2" step only appears with an ally's aura on the player.
+    /// </summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public Dictionary<string, CapturedManaCell>? ByOwnAuras { get; set; }
+
+    /// <summary>Raw HP-relative tuples kept per cause bucket (first come).</summary>
+    public const int MaxHpRelTuples = 512;
+
+    /// <summary>
+    /// v7 (class aggregate only, <c>cast:*</c> intervals with exactly one result): raw
+    /// <c>[damage, own HP max, crit (0/1), mana delta, $cmc × 1000 (−1 unknown), target HP max (0 unknown)]</c> tuples to fit
+    /// the HP-relative mana formula, which the context grids (cells, not values) cannot. Bounded by <see cref="MaxHpRelTuples"/>.
+    /// </summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    [JsonConverter(typeof(CompactTupleListConverter))]
+    public List<int[]>? HpRelTuples { get; set; }
+
+    public void RecordOwnAuras(string signature, int delta)
+    {
+        ByOwnAuras ??= new Dictionary<string, CapturedManaCell>(StringComparer.Ordinal);
+        var key = OwnAuraSignatures.KeyFor(ByOwnAuras, signature);
+        if (!ByOwnAuras.TryGetValue(key, out var cell))
+            ByOwnAuras[key] = cell = new CapturedManaCell();
+        cell.Record(delta, null);
+    }
+
+    public void RecordHpRelTuple(int[] tuple)
+    {
+        HpRelTuples ??= new List<int[]>();
+        if (HpRelTuples.Count < MaxHpRelTuples)
+            HpRelTuples.Add(tuple);
+    }
+
     public void Record(int delta, long elapsedMs, long events, long avoided, long crits)
     {
         Samples++;
@@ -207,6 +243,38 @@ public sealed class CapturedManaBucket
         }
         if (o.Context != null)
             GetOrAddContext().Add(o.Context);
+        if (o.ByOwnAuras != null)
+        {
+            ByOwnAuras ??= new Dictionary<string, CapturedManaCell>(StringComparer.Ordinal);
+            foreach (var (sig, cell) in o.ByOwnAuras)
+            {
+                if (cell == null)
+                    continue;
+                var key = OwnAuraSignatures.KeyFor(ByOwnAuras, sig);
+                if (!ByOwnAuras.TryGetValue(key, out var dst))
+                    ByOwnAuras[key] = dst = new CapturedManaCell();
+                dst.Add(cell);
+            }
+        }
+        if (o.HpRelTuples != null)
+        {
+            foreach (var t in o.HpRelTuples)
+            {
+                if (t != null)
+                    RecordHpRelTuple(t);
+            }
+        }
+    }
+
+    /// <summary>Re-bounds the v7 members of a loaded bucket.</summary>
+    internal void NormalizeV7()
+    {
+        if (ByOwnAuras == null && HpRelTuples == null)
+            return;
+        var copy = new CapturedManaBucket();
+        copy.Add(new CapturedManaBucket { ByOwnAuras = ByOwnAuras, HpRelTuples = HpRelTuples });
+        ByOwnAuras = copy.ByOwnAuras;
+        HpRelTuples = copy.HpRelTuples;
     }
 }
 

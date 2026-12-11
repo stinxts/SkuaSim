@@ -75,7 +75,88 @@ public static class GameDatabaseMigrations
             lines.Add(MigrateToV5(db));
         if (db.SchemaVersion < 6)
             lines.Add(MigrateToV6(db));
+        if (db.SchemaVersion < 7)
+            lines.Add(MigrateToV7(db));
         return lines;
+    }
+
+    /// <summary>Least single-category rows a class needs before its majority category may judge the other rows.</summary>
+    public const int MinRowsForCategoryMajority = 5;
+
+    /// <summary>Share of the single-category rows the majority category needs (the rest are the class-sync rows).</summary>
+    public const double CategoryMajorityShare = 0.8;
+
+    /// <summary>
+    /// v6 → v7 (collector 1.9). New fields start empty (class category, gate counters, own-aura timeline and splits, crit by
+    /// chance, interval histograms, fights and 10-s windows, DoT attribution, HP-relative tuples, unfloored respawn
+    /// histogram, drops by group size and per-kill receipt). Two kinds of provably wrong values go:
+    /// <list type="bullet">
+    /// <item>skill ranges of 20000: Skua's <c>infiniteRange()</c>, never a game value (no sAct sample has it); set to 0 =
+    /// unknown (a later sAct packet fills them).</item>
+    /// <item>stat snapshots written under the wrong class: innate stats depend only on class category and level, so
+    /// within one class every row must fit one category. When at least <see cref="MinRowsForCategoryMajority"/> rows fit
+    /// exactly one category and one category holds <see cref="CategoryMajorityShare"/> of them, the rows that fit exactly
+    /// one other category are removed (research 2026-12-11: 124 such rows in 27 classes). Rows fitting no or several
+    /// categories are kept.</item>
+    /// </list>
+    /// </summary>
+    public static string MigrateToV7(GameDatabase db)
+    {
+        if (db.SchemaVersion >= 7)
+            return "already v7";
+
+        int rangesCleared = 0, rowsRemoved = 0, classesChecked = 0;
+        foreach (var cls in db.Classes.Values)
+        {
+            foreach (var skill in cls.Skills ?? new List<CapturedClassSkill>())
+            {
+                if (skill != null && skill.Range == CapturedClassSkill.SkuaInfiniteRange)
+                {
+                    skill.Range = 0;
+                    rangesCleared++;
+                }
+            }
+
+            static string? Single(CapturedLevelStatSnapshot s)
+            {
+                var fits = ClassCategories.Matching(s.BaseStats, s.Level);
+                return fits.Count == 1 ? fits[0] : null;
+            }
+            var rows = (cls.StatsByProfile?.Values ?? Enumerable.Empty<CapturedLevelStatSnapshot>())
+                .Concat(cls.StatsByLevel?.Values ?? Enumerable.Empty<CapturedLevelStatSnapshot>())
+                .Where(s => s != null)
+                .Select(Single)
+                .Where(c => c != null)
+                .ToList();
+            if (rows.Count < MinRowsForCategoryMajority)
+                continue;
+            var top = rows.GroupBy(c => c!).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).First();
+            if (top.Count() < rows.Count * CategoryMajorityShare)
+                continue;
+            classesChecked++;
+            var majority = top.Key;
+            bool Wrong(CapturedLevelStatSnapshot s) => s != null && Single(s) is { } c && c != majority;
+            foreach (var key in cls.StatsByProfile?.Where(p => Wrong(p.Value)).Select(p => p.Key).ToList() ?? new())
+            {
+                cls.StatsByProfile!.Remove(key);
+                rowsRemoved++;
+            }
+            foreach (var level in cls.StatsByLevel?.Where(p => Wrong(p.Value)).Select(p => p.Key).ToList() ?? new())
+            {
+                cls.StatsByLevel!.Remove(level);
+                rowsRemoved++;
+            }
+        }
+
+        db.SchemaVersion = 7;
+        var summary = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z v6->v7: cleared {rangesCleared} skill range(s) of 20000 (Skua's infiniteRange, " +
+                      $"now 0 = unknown); removed {rowsRemoved} stat snapshot(s) whose innate stats fit another class category than " +
+                      $"the class's majority ({classesChecked} class(es) with a clear majority). New: class category (updateClass), " +
+                      "stat snapshot gate (full stu after a gear change) and class-sync guard, own-aura timeline and per-aura mana/crit splits, " +
+                      "crit by crit chance, interval histograms by target/haste change, fights and damage per 10 s, DoT ticks by aura, " +
+                      "raw HP-relative mana tuples, unfloored respawn histogram, credited kills/drops by group size and per-kill receipt.";
+        db.MigrationLog.Add(summary);
+        return summary;
     }
 
     /// <summary>

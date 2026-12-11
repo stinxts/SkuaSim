@@ -40,6 +40,7 @@ public sealed partial class PacketCollectorEngine
         public string MonsterKey { get; init; } = string.Empty;
         public bool QuestsKnown { get; init; }
         public string QuestSetKey { get; init; } = string.Empty;
+        public int[] Quests { get; init; } = Array.Empty<int>();
         public bool Ambiguous { get; set; }
         public bool Finalized { get; set; }
         public List<PendingDrop> Drops { get; } = new();
@@ -259,7 +260,21 @@ public sealed partial class PacketCollectorEngine
                     var procsRecordedThisTick = new HashSet<int>();
                     HandleCombatTick(dataObj, procsRecordedThisTick);
                     HandlePlayerCombatTick(dataObj, procsRecordedThisTick);
+                    // v7: the packet's own results were filed with the auras before it; now its aura changes and deaths.
+                    TrackAurasFromCombatTickLocked(dataObj);
+                    CloseEndedFightsLocked();
                     SampleCombatPacketSchema(dataObj);
+                    break;
+                case "aura+":
+                case "aura++":
+                case "aura+p":
+                case "aura-":
+                case "aura=":
+                    TrackAuraCommandLocked(dataObj, CombatClockUtc());
+                    break;
+                case "clearAuras":
+                    // Real samples carry only "cmd" (sent with aura+p on login and class change): the own auras reset.
+                    ClearOwnAurasLocked(CombatClockUtc());
                     break;
                 case "event":
                     HandleZoneEventPacket(dataObj);
@@ -708,6 +723,7 @@ public sealed partial class PacketCollectorEngine
         _mapMonsters.Clear();
         _lastSelfHp = -1;
         ResetManaSeriesLocked();
+        ResetBenchRoomStateLocked();
 
         var map = GetOrCreateMap(normMap);
         map.Visits++;
@@ -1511,6 +1527,8 @@ public sealed partial class PacketCollectorEngine
             active.LastDeathCountedUtc = now;
             active.PendingRespawnSinceUtc = now;
             active.CurrentHP = 0;
+            // v7: the fight on it ends; closed after the packet's own results (next ct end).
+            NoteMonsterDeathForFightLocked(monMapId, CombatClockUtc());
         }
     }
 
@@ -1533,7 +1551,8 @@ public sealed partial class PacketCollectorEngine
             Name = active.Name,
             MonsterKey = active.Key,
             QuestsKnown = _activeQuestsKnown,
-            QuestSetKey = _activeQuestsKnown ? DropRates.QuestSetKey(_activeQuestIds) : string.Empty
+            QuestSetKey = _activeQuestsKnown ? DropRates.QuestSetKey(_activeQuestIds) : string.Empty,
+            Quests = _activeQuestsKnown ? _activeQuestIds.ToArray() : Array.Empty<int>()
         };
         var nowAmbiguous = new List<CreditedKill>();
         foreach (var other in _pendingCreditedKills)
@@ -1637,8 +1656,26 @@ public sealed partial class PacketCollectorEngine
             mon.CreditedKillsByActiveQuestSet[key] = mon.CreditedKillsByActiveQuestSet.GetValueOrDefault(key) + 1;
         }
         CountDropAttribution("kills:credited");
+        var clients = shared.Clients.Distinct(StringComparer.Ordinal).ToList();
+        var clientsKey = GroupDropSplit.ClientsKey(clients.Count);
+        mon.CreditedKillsByClients = GroupDropSplit.Count(mon.CreditedKillsByClients, clientsKey, cap: GroupDropSplit.MaxClients + 1);
         foreach (var d in shared.Drops)
-            RecordCreditedDropLocked(mon, new PendingDrop(d.ItemId, d.ItemName, d.IsTemp, d.MeasuredQuantity, d.RequiredQuestIds), shared.QuestsKnown);
+        {
+            var dropStat = RecordCreditedDropLocked(mon, new PendingDrop(d.ItemId, d.ItemName, d.IsTemp, d.MeasuredQuantity, d.RequiredQuestIds), shared.QuestsKnown);
+            // 1.9 per-kill concordance: receivers vs clients that could take the item (quest-gated: a known quest list
+            // holding one of its required quests). A journal written by an older collector has no receivers: not split.
+            var receivers = (d.Receivers ?? new List<string>()).Where(clients.Contains).Distinct(StringComparer.Ordinal).ToList();
+            dropStat.CreditedDropsByClients = GroupDropSplit.Count(dropStat.CreditedDropsByClients, clientsKey, cap: GroupDropSplit.MaxClients + 1);
+            if (receivers.Count == 0)
+                continue;
+            bool? QuestEligible(string client) =>
+                d.RequiredQuestIds.Length == 0 ? true
+                : shared.ClientQuests != null && shared.ClientQuests.TryGetValue(client, out var q) ? q.Any(d.RequiredQuestIds.Contains)
+                : null;
+            var eligible = clients.Count(c => QuestEligible(c) != false);
+            dropStat.GroupReceipt = GroupDropSplit.Count(dropStat.GroupReceipt, GroupDropSplit.ReceiptKey(clients.Count, receivers.Count, eligible));
+            dropStat.CreditedDropsQuestInactive += receivers.Count(r => QuestEligible(r) == false);
+        }
         DropRates.Recompute(mon);
     }
 
@@ -1681,8 +1718,18 @@ public sealed partial class PacketCollectorEngine
         if (kill.QuestsKnown)
             mon.CreditedKillsByActiveQuestSet[kill.QuestSetKey] = mon.CreditedKillsByActiveQuestSet.GetValueOrDefault(kill.QuestSetKey) + 1;
         CountDropAttribution("kills:credited");
+        // 1.9: a kill counted by this client alone is a group of one.
+        var clientsKey = GroupDropSplit.ClientsKey(1);
+        mon.CreditedKillsByClients = GroupDropSplit.Count(mon.CreditedKillsByClients, clientsKey, cap: GroupDropSplit.MaxClients + 1);
         foreach (var drop in kill.Drops)
-            RecordCreditedDropLocked(mon, drop, kill.QuestsKnown);
+        {
+            var dropStat = RecordCreditedDropLocked(mon, drop, kill.QuestsKnown);
+            dropStat.CreditedDropsByClients = GroupDropSplit.Count(dropStat.CreditedDropsByClients, clientsKey, cap: GroupDropSplit.MaxClients + 1);
+            var questInactive = drop.RequiredQuestIds.Length > 0 && kill.QuestsKnown && !kill.Quests.Any(drop.RequiredQuestIds.Contains);
+            dropStat.GroupReceipt = GroupDropSplit.Count(dropStat.GroupReceipt, GroupDropSplit.ReceiptKey(1, 1, questInactive ? 0 : 1));
+            if (questInactive)
+                dropStat.CreditedDropsQuestInactive++;
+        }
         DropRates.Recompute(mon);
     }
 
@@ -1789,7 +1836,7 @@ public sealed partial class PacketCollectorEngine
             return;
 
         var ms = (long)(nowUtc - since).TotalMilliseconds;
-        if (ms < MinRespawnSampleMs || ms > MaxRespawnSampleMs)
+        if (ms < 0 || ms > MaxRespawnSampleMs)
             return;
 
         var map = GetOrCreateMap(_currentMapName);
@@ -1798,9 +1845,15 @@ public sealed partial class PacketCollectorEngine
             spawn = new CapturedMapMonsterSpawn { MapID = monMapId, MonsterID = active.MonsterID, Name = active.Name, Cell = active.Cell };
             map.Monsters[monMapId] = spawn;
         }
-        spawn.Respawn.Add(ms);
-        GetOrCreateMonster(active.MonsterID, active.Name).Respawn.Add(ms);
+        var monster = GetOrCreateMonster(active.MonsterID, active.Name);
+        // v7: every sample goes to the unfloored histogram; the legacy counters keep the 500 ms floor (comparable with older files).
+        spawn.Respawn.AddUnfloored(ms);
+        monster.Respawn.AddUnfloored(ms);
         SessionRespawnSamples++;
+        if (ms < MinRespawnSampleMs)
+            return;
+        spawn.Respawn.Add(ms);
+        monster.Respawn.Add(ms);
     }
 
     public long SessionKillRewardSamples { get; private set; }
@@ -1902,7 +1955,7 @@ public sealed partial class PacketCollectorEngine
             // A drop of a shared kill joins it in the journal at once (the kill is counted CommitDelay after it opened,
             // past this window); the same item from another client is one drop.
             bool added;
-            try { added = KillJournal!.Update(s => s.AddDrop(kill.SharedId, ToSharedDrop(drop))); }
+            try { added = KillJournal!.Update(s => s.AddDrop(kill.SharedId, ToSharedDrop(drop), ClientToken)); }
             catch { added = false; }
             if (!added)
                 CountDropAttribution("drops:shared_late");
@@ -1935,7 +1988,7 @@ public sealed partial class PacketCollectorEngine
         _ => "2500+"
     };
 
-    private void RecordCreditedDropLocked(CapturedMonster mon, PendingDrop drop, bool questsKnown)
+    private CapturedDropStat RecordCreditedDropLocked(CapturedMonster mon, PendingDrop drop, bool questsKnown)
     {
         if (!mon.Drops.TryGetValue(drop.ItemId, out var dropStat))
         {
@@ -1965,6 +2018,7 @@ public sealed partial class PacketCollectorEngine
             dropStat.RequiredQuestIds.UnionWith(drop.RequiredQuestIds);
         }
         SessionDropsRecorded++;
+        return dropStat;
     }
 
     private void RecordCellVisit(string normMap, string? cell, string? pad)

@@ -27,8 +27,29 @@ public sealed class CapturedSkillCombat
     /// </summary>
     public CapturedWeaponContext? Weapon { get; set; }
 
+    /// <summary>
+    /// v7 (C2, class aggregate only): the own DoT ticks per own aura active on the ticked monster: the aura's name when it was
+    /// the only own aura there, <see cref="DotAttribution.Ambiguous"/> with two or more, <see cref="DotAttribution.NoAura"/>
+    /// with none known. Ticks carry no aura name (real samples "ct_dot_hot_tick"), so this is the only attribution possible.
+    /// </summary>
+    public Dictionary<string, CapturedTickStats>? DotTicksByAura { get; set; }
+
+    /// <summary>v7 (C3): fight time per target and own damage per 10 s (<see cref="CapturedFightStats"/>).</summary>
+    public CapturedFightStats? Fights { get; set; }
+
     [JsonIgnore]
-    public bool IsEmpty => ByActRef.Count == 0 && DotTicks.Ticks == 0 && HotTicks.Ticks == 0;
+    public bool IsEmpty => ByActRef.Count == 0 && DotTicks.Ticks == 0 && HotTicks.Ticks == 0 &&
+                           (Fights == null || Fights.IsEmpty) && (DotTicksByAura == null || DotTicksByAura.Count == 0);
+
+    public CapturedTickStats DotTicksFor(string key)
+    {
+        DotTicksByAura ??= new Dictionary<string, CapturedTickStats>(StringComparer.Ordinal);
+        if (!DotTicksByAura.ContainsKey(key) && DotTicksByAura.Count >= DotAttribution.MaxKeys)
+            key = OwnAuraSignatures.Other;
+        if (!DotTicksByAura.TryGetValue(key, out var stats))
+            DotTicksByAura[key] = stats = new CapturedTickStats();
+        return stats;
+    }
 
     public CapturedSkillUseStats GetOrAdd(string actRef)
     {
@@ -57,6 +78,16 @@ public sealed class CapturedSkillCombat
             DotTicks.Add(other.DotTicks, keepSamples);
         if (other.HotTicks != null)
             HotTicks.Add(other.HotTicks, keepSamples);
+        if (other.DotTicksByAura != null)
+        {
+            foreach (var (key, src) in other.DotTicksByAura)
+            {
+                if (src != null)
+                    DotTicksFor(key).Add(src, keepSamples: false);
+            }
+        }
+        if (other.Fights != null)
+            (Fights ??= new CapturedFightStats()).Add(other.Fights);
     }
 
     /// <summary>Gives null members of a loaded (older or hand-made) record their empty defaults.</summary>
@@ -67,6 +98,25 @@ public sealed class CapturedSkillCombat
             ByActRef.Remove(key);
         DotTicks ??= new CapturedTickStats();
         HotTicks ??= new CapturedTickStats();
+        // v7 maps go through the bounded adders, so a hand-edited file cannot grow them past their caps.
+        foreach (var stats in ByActRef.Values)
+            stats.NormalizeV7();
+        if (DotTicksByAura != null)
+        {
+            var src = DotTicksByAura;
+            DotTicksByAura = null;
+            foreach (var (key, ticks) in src)
+            {
+                if (ticks != null)
+                    DotTicksFor(key).Add(ticks, keepSamples: false);
+            }
+        }
+        if (Fights != null)
+        {
+            var copy = new CapturedFightStats();
+            copy.Add(Fights);
+            Fights = copy;
+        }
     }
 }
 
@@ -118,6 +168,163 @@ public sealed class CapturedSkillUseStats
     [JsonConverter(typeof(CompactIntListConverter))]
     public List<int>? HealSamples { get; set; }
 
+    // ---- v7 (class aggregate only; null in profile buckets and older files) ----
+
+    /// <summary>Crit cells: key = the own <c>$tcr</c> at the result, in % floored to 5 and clamped to 0…300.</summary>
+    public const int CritChanceStepPercent = 5;
+
+    public const int MaxCritChanceCells = 64;
+
+    /// <summary>
+    /// v7: landed damage results on monsters (hit or crit) split by the own crit chance (<c>stu.sta.$tcr</c>, merged state)
+    /// when the result arrived. Forced results (sAct <c>forceResult</c>) are counted too; filter them by the skill.
+    /// </summary>
+    public SortedDictionary<int, CapturedCritCell>? CritByChance { get; set; }
+
+    /// <summary>v7: the same results while no <c>$tcr</c> had been sent since login.</summary>
+    public long CritChanceUnknown { get; set; }
+
+    /// <summary>v7 (C2): the same results split by the own aura signature (<see cref="OwnAuraSignatures"/>).</summary>
+    public Dictionary<string, CapturedCritCell>? CritByOwnAuras { get; set; }
+
+    /// <summary>Interval split keys of <see cref="IntervalHistograms"/>.</summary>
+    public static class IntervalSplits
+    {
+        /// <summary>Same target as the previous use and no <c>$tha</c> update in between.</summary>
+        public const string Same = "same";
+
+        /// <summary>The primary target (first result's <c>tInf</c>) changed since the previous use.</summary>
+        public const string Target = "target";
+
+        /// <summary>A <c>stu</c> carrying <c>$tha</c> (haste) arrived between the two uses.</summary>
+        public const string Haste = "haste";
+
+        public const string TargetAndHaste = "target+haste";
+    }
+
+    public const int MaxIntervalBins = 200;
+
+    /// <summary>
+    /// v7: time between two uses (collector clock, gaps over <see cref="IdleGapMs"/> skipped) per <see cref="IntervalSplits"/>
+    /// key; bin key = lower edge in ms (10 ms bins under 3 s, 50 ms under 15 s, 500 ms above). The minimum alone hid
+    /// whether short auto attack gaps come from target changes (the client fires at once on a new target) or haste updates.
+    /// </summary>
+    public Dictionary<string, SortedDictionary<int, long>>? IntervalHistograms { get; set; }
+
+    public long IntervalHistogramOverflow { get; set; }
+
+    public static int IntervalBin(long ms)
+    {
+        ms = Math.Max(0, ms);
+        if (ms < 3000) return (int)(ms / 10 * 10);
+        if (ms < 15_000) return (int)(ms / 50 * 50);
+        return (int)(ms / 500 * 500);
+    }
+
+    public void RecordCrit(bool crit, double? critChance, string auraSignature)
+    {
+        if (critChance is { } chance && double.IsFinite(chance))
+        {
+            CritByChance ??= new SortedDictionary<int, CapturedCritCell>();
+            var cell = (int)Math.Clamp(Math.Floor(chance * 100 / CritChanceStepPercent) * CritChanceStepPercent, 0, 300);
+            if (!CritByChance.ContainsKey(cell) && CritByChance.Count >= MaxCritChanceCells)
+                cell = CritByChance.Keys.Last();
+            if (!CritByChance.TryGetValue(cell, out var c))
+                CritByChance[cell] = c = new CapturedCritCell();
+            c.Results++;
+            if (crit) c.Crits++;
+        }
+        else
+        {
+            CritChanceUnknown++;
+        }
+        CritByOwnAuras ??= new Dictionary<string, CapturedCritCell>(StringComparer.Ordinal);
+        var key = OwnAuraSignatures.KeyFor(CritByOwnAuras, auraSignature);
+        if (!CritByOwnAuras.TryGetValue(key, out var a))
+            CritByOwnAuras[key] = a = new CapturedCritCell();
+        a.Results++;
+        if (crit) a.Crits++;
+    }
+
+    public void RecordIntervalSplit(string split, long ms)
+    {
+        if (ms < 0 || ms > IdleGapMs)
+            return;
+        IntervalHistograms ??= new Dictionary<string, SortedDictionary<int, long>>(StringComparer.Ordinal);
+        if (!IntervalHistograms.TryGetValue(split, out var histogram))
+            IntervalHistograms[split] = histogram = new SortedDictionary<int, long>();
+        var overflow = IntervalHistogramOverflow;
+        BoundedCounts.Add(histogram, IntervalBin(ms), 1, MaxIntervalBins, ref overflow);
+        IntervalHistogramOverflow = overflow;
+    }
+
+    private void AddV7(CapturedSkillUseStats o)
+    {
+        if (o.CritByChance != null)
+        {
+            CritByChance ??= new SortedDictionary<int, CapturedCritCell>();
+            foreach (var (cell, src) in o.CritByChance)
+            {
+                if (src == null)
+                    continue;
+                var key = CritByChance.ContainsKey(cell) || CritByChance.Count < MaxCritChanceCells ? cell : CritByChance.Keys.Last();
+                if (!CritByChance.TryGetValue(key, out var dst))
+                    CritByChance[key] = dst = new CapturedCritCell();
+                dst.Add(src);
+            }
+        }
+        CritChanceUnknown += o.CritChanceUnknown;
+        if (o.CritByOwnAuras != null)
+        {
+            CritByOwnAuras ??= new Dictionary<string, CapturedCritCell>(StringComparer.Ordinal);
+            foreach (var (sig, src) in o.CritByOwnAuras)
+            {
+                if (src == null)
+                    continue;
+                var key = OwnAuraSignatures.KeyFor(CritByOwnAuras, sig);
+                if (!CritByOwnAuras.TryGetValue(key, out var dst))
+                    CritByOwnAuras[key] = dst = new CapturedCritCell();
+                dst.Add(src);
+            }
+        }
+        var overflow = IntervalHistogramOverflow + o.IntervalHistogramOverflow;
+        if (o.IntervalHistograms != null)
+        {
+            IntervalHistograms ??= new Dictionary<string, SortedDictionary<int, long>>(StringComparer.Ordinal);
+            foreach (var (split, src) in o.IntervalHistograms)
+            {
+                if (src == null || string.IsNullOrEmpty(split))
+                    continue;
+                if (!IntervalHistograms.TryGetValue(split, out var dst))
+                {
+                    if (IntervalHistograms.Count >= 8)
+                    {
+                        overflow += src.Values.Sum();
+                        continue;
+                    }
+                    IntervalHistograms[split] = dst = new SortedDictionary<int, long>();
+                }
+                foreach (var (bin, count) in src)
+                    BoundedCounts.Add(dst, IntervalBin(bin), count, MaxIntervalBins, ref overflow);
+            }
+        }
+        IntervalHistogramOverflow = overflow;
+    }
+
+    /// <summary>Re-bounds the v7 maps of a loaded record (they pass through the same adders).</summary>
+    internal void NormalizeV7()
+    {
+        if (CritByChance == null && CritByOwnAuras == null && IntervalHistograms == null)
+            return;
+        var copy = new CapturedSkillUseStats();
+        copy.AddV7(this);
+        CritByChance = copy.CritByChance;
+        CritByOwnAuras = copy.CritByOwnAuras;
+        IntervalHistograms = copy.IntervalHistograms;
+        IntervalHistogramOverflow = copy.IntervalHistogramOverflow;
+        CritChanceUnknown = copy.CritChanceUnknown;
+    }
+
     [JsonIgnore]
     public long DamageSum => HitDamageSum + CritDamageSum;
 
@@ -156,6 +363,7 @@ public sealed class CapturedSkillUseStats
             IntervalSamples += o.IntervalSamples;
             IntervalSumMs += o.IntervalSumMs;
         }
+        AddV7(o);
         if (keepSamples)
         {
             HitSamples = SampleList.Append(HitSamples, o.HitSamples, MaxSamplesPerKind);
