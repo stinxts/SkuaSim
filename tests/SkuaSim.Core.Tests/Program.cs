@@ -1266,11 +1266,15 @@ internal static class CoreTests
         Assert(rep.Outcome == SimulationOutcome.Completed, $"Catalog calibration failed: {rep.ExceptionText ?? rep.StopReason}");
         Assert(rep.ScriptLogs.Any(l => l.Text.Contains("SKILL0=Chrono Slash") && l.Text.Contains("SKILL1=Time Stitch")),
             "Expected Bot.Player.Skills to populate from captured Collector sAct skills");
-        // The captured dodge rate (30 of 50 = 0.6) is blended into the client model's dodge of a level-50 Dodge Melee (M2).
-        var modelDodge = CoreStatRatings.Apply(ClassCategory.M2, 50, CoreStatRatings.CategoryInnateStats(ClassCategory.M2, 50)).Dodge;
-        Assert(rep.FinalState.EvasionChance > modelDodge + 0.05,
-            $"Expected Dodge Melee evasion blended toward the observed 0.6 (model {modelDodge:F3}), got {rep.FinalState.EvasionChance:F2}");
-        Console.WriteLine($"   OK: Custom captured skills & Dodge calibration verified (Evasion={rep.FinalState.EvasionChance:F2})");
+        // The captured dodge rate (30 of 50 = 0.6) is not blended (it includes auras): the stat is the client model's dodge
+        // of a level-50 Dodge Melee (M2), and the collected rate is shown next to it in the stat-model report.
+        var catReport = rep.SynthesizedData.FirstOrDefault(s => s.Key == "class-category:chrono testblade")?.Description ?? "";
+        var rawDodge = double.Parse(System.Text.RegularExpressions.Regex.Match(catReport, @"\(raw\), dodge ([0-9.]+)").Groups[1].Value,
+            System.Globalization.CultureInfo.InvariantCulture);
+        Assert(catReport.Contains("(M2 ") || catReport.Contains("category M2"), $"The class is a Dodge Melee (M2): {catReport}");
+        Assert(Math.Abs(rep.FinalState.EvasionChance - rawDodge) < 0.0006,
+            $"Expected the client model's dodge {rawDodge}, not a blend toward the observed 0.6, got {rep.FinalState.EvasionChance:F4}");
+        Console.WriteLine($"   OK: Custom captured skills, client-model dodge not blended (Evasion={rep.FinalState.EvasionChance:F2})");
     }
 
     private static void TestBoostsEnhancementUnlocksAndLongVirtualDuration(SimulationRunner runner, string tempDir)

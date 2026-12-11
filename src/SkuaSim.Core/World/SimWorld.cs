@@ -1586,7 +1586,6 @@ public sealed partial class SimWorld
         XP = Level >= MaxLevel ? 0 : (int)Math.Min(int.MaxValue, pool);
     }
 
-
     // ================================================================ Drops
 
     private void RollDrops(SimMonster monster)

@@ -105,6 +105,9 @@ public sealed class ComputedCombatProfile
     /// <summary>The weapon's <c>iRng</c> (± % damage range) from the captured item catalog; null = unknown.</summary>
     public int? WeaponRangePercent { get; init; }
     public string? WeaponName { get; init; }
+    /// <summary>Crit / dodge rates of the matching collected combat profile, for comparison only (not blended); null = none.</summary>
+    public double? ObservedCritRate { get; init; }
+    public double? ObservedDodgeRate { get; init; }
     public required ClassDamageKind DamageKind { get; init; }
     public required IReadOnlyList<SkillInfo> Skills { get; init; }
     /// <summary>
@@ -336,20 +339,16 @@ public static class StatEngine
         var critMult = (float)Math.Max(1.0, derived.CritMultiplier + bonusCritMult);
         var evasion = (float)Math.Clamp(derived.Dodge + bonusDodge, 0.0, MaxChance);
 
-        // Blend observed Collector dodge/crit rates only from characters in the same level band with the same
-        // enhancement patterns (Phase 3.5 item 16): an endgame VHL's gear must not inflate a level-30 VHL.
+        // Collected combat of characters in the same level band with the same enhancement patterns (Phase 3.5 item 16).
+        // Its crit/dodge rates are no longer blended into the stats (director decision 2026-12-11): they include auras
+        // the simulator now models, so blending would count them twice. They are shown next to the model in the trace.
         var enhSig = ClassProfileKeys.EnhancementSignature(
             weapon?.EnhancementPatternID ?? 0, weapon?.EnhancementLevel ?? 0, clsItem?.EnhancementPatternID ?? 0, clsItem?.EnhancementLevel ?? 0,
             helm?.EnhancementPatternID ?? 0, helm?.EnhancementLevel ?? 0, cape?.EnhancementPatternID ?? 0, cape?.EnhancementLevel ?? 0);
         var observedMatch = ClassCombatProfileMatch.Find(capturedClass, lvl, rank, enhSig);
         var observed = observedMatch?.Stats;
-        if (observed is { } obs)
-        {
-            if (obs.AttacksTaken >= 20)
-                evasion = (float)Math.Clamp(evasion * 0.6 + obs.ObservedDodgeRate * 0.4, 0.01, MaxChance);
-            if (obs.Hits + obs.Crits >= 20)
-                critChance = (float)Math.Clamp(critChance * 0.65 + obs.ObservedCritRate * 0.35, 0.01, MaxChance);
-        }
+        double? observedCrit = observed is { } oc && oc.Hits + oc.Crits >= 20 ? oc.ObservedCritRate : null;
+        double? observedDodge = observed is { } od && od.AttacksTaken >= 20 ? od.ObservedDodgeRate : null;
 
         // Max HP: the client's getBaseHPByLevel + intHPperEND (5) × END.
         var computedMaxHp = Math.Max(100, CoreStatRatings.MaxHp(lvl, iEnd));
@@ -465,6 +464,8 @@ public static class StatEngine
             WeaponEnhancementLevel = weaponEnhLvl,
             WeaponRangePercent = weaponRange,
             WeaponName = weapon?.Name,
+            ObservedCritRate = observedCrit,
+            ObservedDodgeRate = observedDodge,
             DamageKind = archetype.DamageKind,
             Skills = skills,
             SkillTargetKinds = Enumerable.Range(0, 6)

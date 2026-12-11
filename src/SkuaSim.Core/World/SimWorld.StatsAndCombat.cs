@@ -156,6 +156,10 @@ public sealed partial class SimWorld
             var stats = d == null ? "" :
                 string.Create(ci, $" Level {Level}: AP {d.AttackPower}, SP {d.SpellPower}, crit {d.Crit:0.###}, crit multiplier {d.CritMultiplier:0.###}, " +
                     $"haste {d.Haste:0.###} (raw), dodge {d.Dodge:0.###}, hit {d.Hit:0.###}, magic out {d.MagicOut:0.###}, wDPS {profile.WeaponDps}, mDPS {profile.MagicDps}.");
+            if (profile.ObservedCritRate is not null || profile.ObservedDodgeRate is not null)
+                stats += string.Create(ci, $" Collected ({profile.ObservedCombatMatch}), not blended: crit rate {profile.ObservedCritRate?.ToString("0.###", ci) ?? "n/a"} " +
+                    $"vs model {profile.Stats.CriticalChance:0.###}, dodge rate {profile.ObservedDodgeRate?.ToString("0.###", ci) ?? "n/a"} " +
+                    $"vs model {profile.Stats.EvasionChance:0.###} (collected rates include auras).");
             var text = $"Class '{name}' uses the client stat model (applyCoreStatRatings) with category {c.Category} " +
                        $"\"{CoreStatRatings.StatModelName(c.Category)}\" from {c.Basis}.{stats}";
             if (c.IsSynthesized)
@@ -209,7 +213,12 @@ public sealed partial class SimWorld
         // AQW out-of-combat passive regeneration (~6% MaxHP/s after leaving combat)
         var healed = (int)Math.Round(MaxHealth * 0.06 * Math.Min(30.0, elapsedSec));
         if (healed > 0)
+        {
+            Trace.Synthesize("out-of-combat-regen",
+                "Out of combat the player regenerates 6 % of max HP per second (up to 30 s counted): SkuaSim's own value. The game " +
+                "client has no HP regeneration code and no source states the server's out-of-combat regeneration.");
             Health = Math.Min(MaxHealth, Health + healed);
+        }
     }
 
     public bool EnhanceItem(int targetItemId, int shopEnhItemId, int shopId)
