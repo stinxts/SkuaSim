@@ -401,6 +401,7 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       (1,298 = 10). **User caution:** mana samples are affected by other instances/party, mana-helping classes and
       enhancements that change consumption; each class recovers its own way — keep observing, attach that context to the
       samples, no default numbers. The sampler's idle phase starts at full mana (no regen visible): drain first.
+      **Joint mechanics research (2026-12-11):** [docs/research/MECHANICS_RESEARCH.md](docs/research/MECHANICS_RESEARCH.md) — client stat model confirmed, `StatEngine` derived stats wrong, wDPS/iRng/crit formulas, mana families, collector data bugs (skill range 20000, class-sync rows, swap-straddling snapshots), proposed stage tasks (to agree with the user).
     - ✅ **FFDec check + auto attack after a skill + B3 (2026-12-10, MoonLord, Core test 37):** FFDec (user-approved)
       decompiled the newest local AQW client `Downloads\Game4000r9.swf` and VibeSkua's `skua.swf` into a scratch folder
       (read-only). Confirmed in `World.as`: `GCDO = 1500`, `GCD = round(haste × GCDO)` on each `$tha` change (`Game.as`);
