@@ -127,7 +127,7 @@ ignores mana (the client: out of combat only, every 2 s).
 | 2018 design note (CP penalty −5 %/level) | — | 1 | Outdated. |
 | In-game tooltips | — | 1 (INT text vs code) | Low. |
 
-## 9. Proposed stage tasks (not started; to agree with the user)
+## 9. Stage tasks (approved by the user 2026-12-11, not started; tracked in PLAN.md)
 
 1. **Simulator (MoonLord):** replace `StatEngine`'s derived stats with the client model (category from the class
    catalog or `sClassCat`), crit multiplier included; weapon damage from wDPS + `iRng` uniform ± spread (B4); keep

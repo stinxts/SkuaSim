@@ -402,6 +402,24 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       enhancements that change consumption; each class recovers its own way — keep observing, attach that context to the
       samples, no default numbers. The sampler's idle phase starts at full mana (no regen visible): drain first.
       **Joint mechanics research (2026-12-11):** [docs/research/MECHANICS_RESEARCH.md](docs/research/MECHANICS_RESEARCH.md) — client stat model confirmed, `StatEngine` derived stats wrong, wDPS/iRng/crit formulas, mana families, collector data bugs (skill range 20000, class-sync rows, swap-straddling snapshots), proposed stage tasks (to agree with the user).
+    - **Stage tasks from the joint research (approved by the user 2026-12-11, not started):**
+      1. **Simulator (MoonLord):** replace `StatEngine`'s derived stats (`StatEngine.cs:312-346`) with the client model
+         (`Game.applyCoreStatRatings`: category from the class catalog or `sClassCat`, level divisor 0.39375 × baseHP(L)),
+         crit multiplier included; weapon damage from wDPS = round(baseHP(EnhLvl)/20 × EnhDPS/100 × 0.85) + round(AP/10)
+         with a uniform ± `iRng` spread around the enhancement-level middle; crit hit = hit × `$scm`; keep CooldownChange
+         reset/reduce (`SimWorld.Auras.cs:413-422`) reported as synthesized; `SimWorld.Rest()` out of combat only, a
+         request every 2 s (now heals at once even in combat). Skill damage vs wDPS stays open (§4 of the research).
+      2. **Collector (Calamitas):** store `sClassCat` from `updateClass`; class-sync guard (drop stat rows whose innate
+         stats contradict the class); keep the `sAct` skill range instead of Skua's `infiniteRange()` 20000; take wDPS/AP
+         only from a stat packet after an equip; time-weighted crit (or crit chance attached to each result); aa interval
+         histograms split by target change and `$tha` updates; respawn samples without the 500 ms floor; drop counts split
+         by how many clients saw the kill and by eligibility (stack full, quest active, item in bank) — the test for the
+         group-drop dispute, the user's one-roll rule stays until then; raw HPREL (damage, max HP, crit, delta) tuples,
+         bounded; own auras by caster with each mana/crit sample; allowlist an `spcs` sample. Schema change ⇒ migration.
+      3. **Class sampler:** a solo run (one account, no party) for mana and buffs; weapon pass with the same enhancement
+         level on every weapon, plus one caster class (tests INT → `$cmo`).
+      4. **Sources (Skeletron):** drop eligibility rules and level-difference effects; identify the Game.swf build Skua
+         loads today (the research used `Game4000r9.swf`).
     - ✅ **FFDec check + auto attack after a skill + B3 (2026-12-10, MoonLord, Core test 37):** FFDec (user-approved)
       decompiled the newest local AQW client `Downloads\Game4000r9.swf` and VibeSkua's `skua.swf` into a scratch folder
       (read-only). Confirmed in `World.as`: `GCDO = 1500`, `GCD = round(haste × GCDO)` on each `$tha` change (`Game.as`);
