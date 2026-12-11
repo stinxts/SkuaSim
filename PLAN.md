@@ -395,6 +395,12 @@ Revised after a data-quality audit of the live `gamedata.json` (13.7k flushes, 8
       mana. "Mana Consumption" = client `$cmc` (cost check `round(mp × $cmc)`); how it scales gains is unknown. None of
       these numbers enter the simulator until the 1.8.0 buckets confirm them. Gap: mana buckets keep no own damage,
       HP/HPMax or active cost aura, so the HPREL formula cannot be fitted yet — closed by collector 1.8.1 (C1d; deployed). The "a miss costs no mana" claim waits for a real `ct_self_cast_avoided` sample.
+      **First 1.8.1 data (2026-12-11):** mana for 12 classes; aa gains differ per class (Arachnomancer 3/5 + 9 per dodge
+      as the community Rogue model, Lord of Order ~26, Shaman 6-11, StoneCrusher continuous); +3 struck steps; quiet
+      steps +3 and +15; own misses exist (147 dodge, 12 miss of ~72k results). `iRng` confirmed on 1,326 owned items
+      (1,298 = 10). **User caution:** mana samples are affected by other instances/party, mana-helping classes and
+      enhancements that change consumption; each class recovers its own way — keep observing, attach that context to the
+      samples, no default numbers. The sampler's idle phase starts at full mana (no regen visible): drain first.
     - ✅ **FFDec check + auto attack after a skill + B3 (2026-12-10, MoonLord, Core test 37):** FFDec (user-approved)
       decompiled the newest local AQW client `Downloads\Game4000r9.swf` and VibeSkua's `skua.swf` into a scratch folder
       (read-only). Confirmed in `World.as`: `GCDO = 1500`, `GCD = round(haste × GCDO)` on each `$tha` change (`Game.as`);
