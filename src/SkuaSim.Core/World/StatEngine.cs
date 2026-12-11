@@ -92,6 +92,19 @@ public sealed class ComputedCombatProfile
     public required double DamageReduction { get; init; }
     public required double IncomingDamageMultiplier { get; init; }
     public required AqwStatModel StatModel { get; init; }
+    /// <summary>The class category the stat model used and where it came from.</summary>
+    public ClassCategoryResolution? Category { get; init; }
+    /// <summary>Every stat of the client's applyCoreStatRatings, raw (before forge/proc bonuses and blends).</summary>
+    public DerivedStats? Derived { get; init; }
+    /// <summary>The client's wDPS: weapon part from the weapon's enhancement level + round(AP/10).</summary>
+    public int WeaponDps { get; init; }
+    /// <summary>The client's mDPS: weapon part + round(SP/10).</summary>
+    public int MagicDps { get; init; }
+    /// <summary>Enhancement level the weapon part used (1 for none).</summary>
+    public int WeaponEnhancementLevel { get; init; } = 1;
+    /// <summary>The weapon's <c>iRng</c> (± % damage range) from the captured item catalog; null = unknown.</summary>
+    public int? WeaponRangePercent { get; init; }
+    public string? WeaponName { get; init; }
     public required ClassDamageKind DamageKind { get; init; }
     public required IReadOnlyList<SkillInfo> Skills { get; init; }
     /// <summary>
@@ -125,20 +138,16 @@ public static class StatEngine
         return 15.0 + 747.0 * (lvl - 1) / 99.0;
     }
 
-    /// <summary>AQW Wiki base HP before Endurance: 1640 * ((Level - 1) / 99)^0.66 + 360 (360 at Lv 1 -> 2,000 at Lv 100).</summary>
-    public static double BaseHealthForLevel(int level)
-    {
-        var lvl = Math.Clamp(level, 1, 100);
-        var ratio = (lvl - 1) / 99.0;
-        return 1640.0 * Math.Pow(ratio, 0.66) + 360.0;
-    }
+    /// <summary>Base HP before Endurance, rounded as the client's getBaseHPByLevel (360 at Lv 1 -> 2,000 at Lv 100).</summary>
+    public static double BaseHealthForLevel(int level) => CoreStatRatings.BaseHp(level);
 
     public static ComputedCombatProfile ComputeProfile(
         int level,
         string? className,
         int classRank,
         IEnumerable<InventoryItem> equippedItems,
-        GameDataCatalog catalog)
+        GameDataCatalog catalog,
+        ClassCategoryIndex? categoryIndex = null)
     {
         var lvl = Math.Clamp(level, 1, 100);
         var rank = Math.Clamp(classRank, 1, 10);
@@ -146,6 +155,9 @@ public static class StatEngine
 
         var capturedClass = catalog.FindClassProfile(normalizedClass);
         var archetype = ResolveArchetype(normalizedClass, capturedClass, out var archetypeBasis);
+        // The class category of the client's stat model. sClassCat is not stored by the Collector yet (Collector 1.9):
+        // the packet tier is passed as null until it is.
+        var category = ClassCategoryResolver.Resolve(normalizedClass, null, capturedClass, categoryIndex, archetype, archetypeBasis);
 
         InventoryItem? weapon = null, clsItem = null, helm = null, cape = null;
         foreach (var item in equippedItems)
@@ -162,15 +174,15 @@ public static class StatEngine
             }
         }
 
-        // 1. Class intrinsic stat pool by player level
+        // 1. Innate stats of the class category at the player's level (client getCategoryStats, Game.as:8130-8143).
         var pool = StatPoolForLevel(lvl);
-        var baseWeights = GetClassModelStatWeights(archetype.StatModel);
-        double str = pool * baseWeights.Str;
-        double intl = pool * baseWeights.Int;
-        double end = pool * baseWeights.End;
-        double dex = pool * baseWeights.Dex;
-        double wis = pool * baseWeights.Wis;
-        double lck = pool * baseWeights.Lck;
+        var innate = CoreStatRatings.CategoryInnateStats(category.Category, lvl);
+        double str = innate.Str;
+        double intl = innate.Int;
+        double end = innate.End;
+        double dex = innate.Dex;
+        double wis = innate.Wis;
+        double lck = innate.Lck;
 
         // 2. Enhancement contributions from Weapon, Class/Armor, Helm, Cape: exact AQW Wiki tables (AqwEnhancementTable).
         double healMultiplier = 1.0;
@@ -309,41 +321,20 @@ public static class StatEngine
         var iWis = Math.Max(1, (int)Math.Round(wis));
         var iLck = Math.Max(1, (int)Math.Round(lck));
 
-        // 3. Secondary Stats derived via AQW Stat Model efficiency scaling
-        var normDenom = Math.Max(15.0, pool);
-        var rStr = iStr / normDenom;
-        var rInt = iInt / normDenom;
-        var rDex = iDex / normDenom;
-        var rWis = iWis / normDenom;
-        var rLck = iLck / normDenom;
-
-        var ap = (int)Math.Round(iStr * (archetype.DamageKind == ClassDamageKind.Magic ? 1.0 : 2.0) + iLck * 0.5 + 8 + lvl * 1.5);
-        var sp = (int)Math.Round(iInt * (archetype.DamageKind == ClassDamageKind.Physical ? 1.0 : 2.0) + iLck * 0.5 + 8 + lvl * 1.5);
-
-        // Haste: hard capped at 50% in AQW
-        double statHaste = archetype.DamageKind == ClassDamageKind.Magic
-            ? rInt * 0.14 + rDex * 0.06 + rLck * 0.04
-            : rDex * 0.14 + rInt * 0.05 + rLck * 0.04;
-        var haste = (float)Math.Clamp(statHaste + archetype.PassiveHasteBonus + bonusHaste, 0.0, 0.50);
-
-        // Caps (PLAN.md "Every AQW class", revised 2026-12-09, user decision): crit and evasion are chances, so only the
-        // logical bound of 100 % applies; the former 95 % / 90 % caps and the 4.5x crit multiplier cap had no source and
-        // were removed. Haste (50 %) and the damage reduction cap are kept until a captured stu packet shows them.
+        // 3. Derived stats: the client's applyCoreStatRatings (CoreStatRatings; MECHANICS_RESEARCH.md §1.1), raw values as
+        // the server sends them. Caps (PLAN.md §3.2 item 1, supersedes the 2026-12-09 list): the 50 % haste cap is applied
+        // only in the cooldown math (CoreStatRatings.HasteCooldownCoefficient), the 80 % damage reduction and 0.1 all-out
+        // floors are display-only in the client and not applied; crit and dodge are chances, bounded to [0, 1] when used.
+        // The archetype table's passive crit/haste/dodge/crit-multiplier bonuses had no source and are no longer added:
+        // real class passives come from the class specs (auras) or stay unknown.
+        var derived = CoreStatRatings.Apply(category.Category, lvl, new PrimaryStats(iStr, iEnd, iDex, iInt, iWis, iLck));
+        var ap = derived.AttackPower;
+        var sp = derived.SpellPower;
         const double MaxChance = 1.0;
-
-        // Crit Chance
-        double statCrit = 0.05 + (archetype.DamageKind == ClassDamageKind.Magic
-            ? rWis * 0.12 + rLck * 0.18 + rInt * 0.04
-            : rStr * 0.10 + rLck * 0.18 + rDex * 0.04);
-        var critChance = (float)Math.Clamp(statCrit + archetype.PassiveCritBonus + bonusCrit, 0.01, MaxChance);
-
-        // Crit Multiplier (no upper cap, see above)
-        double statCritMult = 1.50 + rLck * 1.15;
-        var critMult = (float)Math.Max(statCritMult + archetype.PassiveCritMultBonus + bonusCritMult, 1.25);
-
-        // Evasion/Dodge Chance
-        double statDodge = 0.04 + rDex * 0.14 + rWis * 0.08 + rLck * 0.03;
-        var evasion = (float)Math.Clamp(statDodge + archetype.PassiveDodgeBonus + bonusDodge, 0.01, MaxChance);
+        var haste = (float)(derived.Haste + bonusHaste);
+        var critChance = (float)Math.Clamp(derived.Crit + bonusCrit, 0.0, MaxChance);
+        var critMult = (float)Math.Max(1.0, derived.CritMultiplier + bonusCritMult);
+        var evasion = (float)Math.Clamp(derived.Dodge + bonusDodge, 0.0, MaxChance);
 
         // Blend observed Collector dodge/crit rates only from characters in the same level band with the same
         // enhancement patterns (Phase 3.5 item 16): an endgame VHL's gear must not inflate a level-30 VHL.
@@ -360,8 +351,18 @@ public static class StatEngine
                 critChance = (float)Math.Clamp(critChance * 0.65 + obs.ObservedCritRate * 0.35, 0.01, MaxChance);
         }
 
-        // Max Health from AQW level formula + END * 5
-        var computedMaxHp = Math.Max(100, (int)Math.Round(BaseHealthForLevel(lvl) + iEnd * 5.0));
+        // Max HP: the client's getBaseHPByLevel + intHPperEND (5) × END.
+        var computedMaxHp = Math.Max(100, CoreStatRatings.MaxHp(lvl, iEnd));
+
+        // Weapon DPS as the client computes it (wDPS/mDPS; Game.as:7996-7997) from the weapon's enhancement level (EnhDPS
+        // is not exposed by Skua's InventoryItem: the client's default 100 is used), and the weapon's damage range iRng
+        // from the captured item catalog (null = unknown).
+        var weaponEnhLvl = Math.Max(1, weapon?.EnhancementLevel ?? 0);
+        var weaponDps = CoreStatRatings.WeaponDps(weaponEnhLvl, ap);
+        var magicDps = CoreStatRatings.MagicDps(weaponEnhLvl, sp);
+        int? weaponRange = weapon != null && catalog.Captured.Items.TryGetValue(weapon.ID, out var capturedWeapon)
+            ? capturedWeapon.ItemRange
+            : null;
 
         // 4. Primary Offensive Power -> Effective DPS
         double primaryPower = archetype.DamageKind switch
@@ -382,7 +383,8 @@ public static class StatEngine
         };
 
         var critExpectedMult = 1.0 + critChance * Math.Max(0.0, critMult - 1.0);
-        var hasteAttackMult = 1.0 / Math.Max(0.50, 1.0 - haste);
+        // Uses per second scale with the cooldown coefficient, where the client applies the 50 % haste cap.
+        var hasteAttackMult = 1.0 / CoreStatRatings.HasteCooldownCoefficient(haste);
 
         // Weapon enhancement level penalty if severely under-enhanced vs player level (real AQW early-game feel)
         var enhPenalty = 1.0;
@@ -425,7 +427,9 @@ public static class StatEngine
             combatHealPerSec = combatHealPerSec * 0.6 + obsHealEstimate * 0.4;
         }
 
-        var totalDr = Math.Clamp(archetype.DamageReduction + forgeDrBonus, 0.0, 0.75);
+        // Damage reduction: only the logical bound [0, 1]. The client's 80 % cap is a stats-panel display rule
+        // (statsPanel.fixValues); whether the server clamps damage taken is unknown (MECHANICS_RESEARCH.md §1.6, Q5).
+        var totalDr = Math.Clamp(archetype.DamageReduction + forgeDrBonus, 0.0, 1.0);
         var skills = BuildSkills(normalizedClass, rank, archetype, capturedClass);
 
         var stats = new PlayerStats
@@ -453,7 +457,14 @@ public static class StatEngine
             LifestealRatio = lifestealRatio,
             DamageReduction = totalDr,
             IncomingDamageMultiplier = incomingDamageMultiplier,
-            StatModel = archetype.StatModel,
+            StatModel = CoreStatRatings.ToStatModel(category.Category),
+            Category = category,
+            Derived = derived,
+            WeaponDps = weaponDps,
+            MagicDps = magicDps,
+            WeaponEnhancementLevel = weaponEnhLvl,
+            WeaponRangePercent = weaponRange,
+            WeaponName = weapon?.Name,
             DamageKind = archetype.DamageKind,
             Skills = skills,
             SkillTargetKinds = Enumerable.Range(0, 6)
@@ -634,20 +645,6 @@ public static class StatEngine
         };
     }
 
-    private readonly record struct StatWeights(double Str, double Int, double End, double Dex, double Wis, double Lck);
-
-    private static StatWeights GetClassModelStatWeights(AqwStatModel model) => model switch
-    {
-        AqwStatModel.PowerMelee => new(0.32, 0.05, 0.25, 0.18, 0.05, 0.15),
-        AqwStatModel.TankMelee => new(0.28, 0.08, 0.34, 0.12, 0.08, 0.10),
-        AqwStatModel.DodgeMelee => new(0.22, 0.05, 0.14, 0.36, 0.08, 0.15),
-        AqwStatModel.OffensiveCaster => new(0.05, 0.38, 0.14, 0.08, 0.22, 0.13),
-        AqwStatModel.PowerCaster => new(0.06, 0.34, 0.18, 0.10, 0.18, 0.14),
-        AqwStatModel.DefensiveCaster => new(0.06, 0.28, 0.28, 0.08, 0.20, 0.10),
-        AqwStatModel.LuckHybrid => new(0.16, 0.16, 0.14, 0.14, 0.12, 0.28),
-        _ => new(0.18, 0.18, 0.20, 0.15, 0.15, 0.14) // FullHybrid
-    };
-
     private static readonly string[] AllAqwRaces = { "Undead", "Chaos", "Dragonkin", "Human", "Elemental", "Drakath", "Orc" };
 
     /// <summary>
@@ -809,7 +806,7 @@ public static class StatEngine
     /// Builds a preview CombatProfile directly from a Scenario + GameDataCatalog for live UI display
     /// before starting a run (matches what SimWorld.InitializeFromScenario equips at t=0).
     /// </summary>
-    public static ComputedCombatProfile PreviewScenarioProfile(Scenario scenario, GameDataCatalog catalog)
+    public static ComputedCombatProfile PreviewScenarioProfile(Scenario scenario, GameDataCatalog catalog, ClassCategoryIndex? categoryIndex = null)
     {
         var level = Math.Clamp(scenario.Player.Level, 1, 100);
         var className = string.IsNullOrWhiteSpace(scenario.Player.Class) ? "Warrior" : scenario.Player.Class.Trim();
@@ -878,12 +875,12 @@ public static class StatEngine
             EnsureSlot("Pet", "Pet", 0, 0);
         }
 
-        return ComputeProfile(level, className, rank, equipped, catalog);
+        return ComputeProfile(level, className, rank, equipped, catalog, categoryIndex);
     }
 
-    public static ScenarioStatsPreview PreviewScenarioStats(Scenario scenario, GameDataCatalog catalog)
+    public static ScenarioStatsPreview PreviewScenarioStats(Scenario scenario, GameDataCatalog catalog, ClassCategoryIndex? categoryIndex = null)
     {
-        var profile = PreviewScenarioProfile(scenario, catalog);
+        var profile = PreviewScenarioProfile(scenario, catalog, categoryIndex);
         return new ScenarioStatsPreview
         {
             ComputedMaxHealth = profile.ComputedMaxHealth,

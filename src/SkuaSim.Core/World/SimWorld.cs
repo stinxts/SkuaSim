@@ -264,6 +264,7 @@ public sealed partial class SimWorld
 
             ApplyScenarioBoostsAndEnhancements();
 
+            _scenarioInitialized = true; // the stat model is reported from the starting loadout on
             RecalculateStats();
             if (!s.Player.MaxHealth.HasValue)
                 Health = MaxHealth;
@@ -1585,14 +1586,6 @@ public sealed partial class SimWorld
         XP = Level >= MaxLevel ? 0 : (int)Math.Min(int.MaxValue, pool);
     }
 
-    public void Rest()
-    {
-        lock (Sync)
-        {
-            if (Alive)
-                Health = MaxHealth;
-        }
-    }
 
     // ================================================================ Drops
 
@@ -2563,6 +2556,8 @@ public sealed partial class SimWorld
                 PlayerCrits = PlayerCrits,
                 SkillUses = SkillUses.ToArray(),
                 SkillsRefusedForMana = SkillsRefusedForMana,
+                RestRequests = RestRequests,
+                RestCallsIgnored = RestCallsIgnored,
                 AuraTicks = AuraTicks,
                 AuraTickDamage = AuraTickDamage,
                 AuraTickHealing = AuraTickHealing,
@@ -2638,6 +2633,9 @@ public sealed class WorldSnapshot
     /// <summary>Uses that fired per skill slot 0-5 (B2: real cooldowns, global cooldown, mana).</summary>
     public long[] SkillUses { get; init; } = new long[6];
     public long SkillsRefusedForMana { get; init; }
+    /// <summary>Rest requests sent and Rest calls the client ignored (in combat, or within 2 s of the last request).</summary>
+    public long RestRequests { get; init; }
+    public long RestCallsIgnored { get; init; }
     /// <summary>DoT/HoT ticks from class effects (B3), their damage and healing.</summary>
     public long AuraTicks { get; init; }
     public long AuraTickDamage { get; init; }

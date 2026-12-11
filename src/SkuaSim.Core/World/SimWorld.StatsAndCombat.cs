@@ -94,10 +94,12 @@ public sealed partial class SimWorld
     {
         var equipped = Inventory.Where(i => i.Equipped).ToList();
         var className = CurrentClass?.Name ?? _ctx.Scenario.Player.Class ?? "Warrior";
-        CombatProfile = StatEngine.ComputeProfile(Level, className, Math.Max(1, ClassRank), equipped, _ctx.Catalog);
+        CombatProfile = StatEngine.ComputeProfile(Level, className, Math.Max(1, ClassRank), equipped, _ctx.Catalog, _ctx.ClassCategories);
         Skills = CombatProfile.Skills.ToArray();
         RefreshClassPassives();
         ReportInventedArchetype(className, CombatProfile);
+        if (_scenarioInitialized)
+            ReportStatModel(className, CombatProfile);
 
         if (!_ctx.Scenario.Player.MaxHealth.HasValue)
         {
@@ -129,10 +131,66 @@ public sealed partial class SimWorld
                 ? $"the DPS is blended 30 % with collected damage ({profile.ObservedCombatMatch})"
                 : "no collected damage replaces it";
         Trace.Synthesize($"class-archetype:{name.ToLowerInvariant()}",
-            $"Class '{name}' uses SkuaSim's invented archetype ({profile.ArchetypeBasis}): {a.StatModel}/{a.DamageKind}, DPS multiplier " +
-            $"{a.BaseDpsMultiplier.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}x, self-heal, passive " +
-            $"crit/haste/dodge bonuses and damage reduction have no source; {dps}.");
+            $"Class '{name}' uses SkuaSim's invented archetype ({profile.ArchetypeBasis}): {a.DamageKind} damage, DPS multiplier " +
+            $"{a.BaseDpsMultiplier.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}x, self-heal and damage " +
+            $"reduction have no source; {dps}. The skill hit is not derived from wDPS yet (open: skill hit vs wDPS, dsrc codes).");
     }
+
+    /// <summary>Set when the scenario has been applied; the stat model is reported from then on (not for the constructor's placeholder profile).</summary>
+    private bool _scenarioInitialized;
+
+    private readonly HashSet<string> _statModelReported = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _weaponRangeReported = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Reports once per class where its category came from (a synthesized category when only the archetype table gave
+    /// one) and the client stat model's result; and once per weapon an unknown damage range.
+    /// </summary>
+    private void ReportStatModel(string className, ComputedCombatProfile profile)
+    {
+        var name = className.Trim();
+        if (profile.Category is { } c && _statModelReported.Add(name.ToLowerInvariant()))
+        {
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            var d = profile.Derived;
+            var stats = d == null ? "" :
+                string.Create(ci, $" Level {Level}: AP {d.AttackPower}, SP {d.SpellPower}, crit {d.Crit:0.###}, crit multiplier {d.CritMultiplier:0.###}, " +
+                    $"haste {d.Haste:0.###} (raw), dodge {d.Dodge:0.###}, hit {d.Hit:0.###}, magic out {d.MagicOut:0.###}, wDPS {profile.WeaponDps}, mDPS {profile.MagicDps}.");
+            var text = $"Class '{name}' uses the client stat model (applyCoreStatRatings) with category {c.Category} " +
+                       $"\"{CoreStatRatings.StatModelName(c.Category)}\" from {c.Basis}.{stats}";
+            if (c.IsSynthesized)
+                Trace.Synthesize($"class-category:{name.ToLowerInvariant()}",
+                    text + " No sClassCat, captured innate stats or AQW Wiki Stat Model was found for this class.");
+            else
+                Trace.World(text);
+        }
+
+        var weapon = profile.WeaponName ?? "(no weapon)";
+        if (profile.WeaponRangePercent == null && _weaponRangeReported.Add(weapon.ToLowerInvariant()))
+            Trace.Synthesize($"weapon-range:{weapon.ToLowerInvariant()}",
+                $"Weapon '{weapon}' has no captured iRng (damage range): hits roll uniformly within ±{FallbackWeaponRangePercent} % of their middle, SkuaSim's old spread.");
+    }
+
+    private readonly HashSet<string> _displayCapReported = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The client caps damage taken (<c>$cai ≤ 0.2</c>, "80 %*") and all-out damage (<c>$cao ≤ 0.1</c>) only in its stats
+    /// panel (statsPanel.fixValues); the server sends lower values (<c>$cai</c> down to −0.7) and whether it clamps them is
+    /// unknown (MECHANICS_RESEARCH.md §1.6, Q5). The simulator does not clamp: it reports once when a multiplier goes past
+    /// the displayed cap.
+    /// </summary>
+    internal void ReportBelowDisplayCap(string key, double multiplier, double displayFloor, string what, string capName)
+    {
+        if (multiplier > displayFloor || !_displayCapReported.Add(key))
+            return;
+        Trace.Synthesize($"display-cap:{key}",
+            $"The {what} multiplier reached {multiplier.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}, past the " +
+            $"client's displayed {capName} cap ({displayFloor.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}). The client applies that cap " +
+            "only in its stats panel and whether the server clamps it is unknown: the simulator does not clamp it.");
+    }
+
+    /// <summary>Spread used when the weapon's iRng is unknown (the simulator's former ±15 % roll, no source).</summary>
+    internal const int FallbackWeaponRangePercent = 15;
 
     internal void ApplyNaturalOutOfCombatRegen()
     {
@@ -237,17 +295,31 @@ public sealed partial class SimWorld
         }
     }
 
+    /// <summary>
+    /// The weapon's damage range in ± % (its captured <c>iRng</c>; the fallback spread when unknown, reported in
+    /// <see cref="ReportStatModel"/>).
+    /// </summary>
+    internal int WeaponRangePercent => CombatProfile?.WeaponRangePercent ?? FallbackWeaponRangePercent;
+
+    /// <summary>
+    /// One damage roll: a crit roll, then a uniform roll inside the weapon's ± <c>iRng</c> range around the middle
+    /// (MECHANICS_RESEARCH.md §1.4: symmetric, roughly uniform, the middle set by the weapon's enhancement level, not its
+    /// item level); a crit is the hit × the crit multiplier <c>$scm</c> (§1.5). The middle itself is still the class DPS
+    /// model (invented archetype, reported): the skill hit vs wDPS relation is open (§4), so wDPS does not set it.
+    /// Two <c>CombatRng</c> draws per roll, in the same order as before (crit, then spread).
+    /// </summary>
     private int RollCombatDamageTick(SimMonster? target, out bool isCrit)
     {
         var profile = CombatProfile;
         var raceMult = profile.GearBoosts.GetRaceMultiplier(target?.Race);
+        var range = WeaponRangePercent;
 
         if (_ctx.Scenario.Player.DamagePerSecond.HasValue)
         {
             var overrideDps = Math.Max(1, _ctx.Scenario.Player.DamagePerSecond.Value);
             isCrit = _ctx.CombatRng.NextDouble() < profile.Stats.CriticalChance + AuraStatPercent(Data.SpecStat.Crit) / 100.0;
             var dmgAllMult = profile.GearBoosts.DamageAllMultiplier;
-            return Math.Max(1, (int)Math.Round(overrideDps * dmgAllMult * raceMult * (0.85 + _ctx.CombatRng.NextDouble() * 0.3)));
+            return Math.Max(1, (int)Math.Round(overrideDps * dmgAllMult * raceMult * CoreStatRatings.RangeFactor(range, _ctx.CombatRng.NextDouble())));
         }
 
         var critChance = Math.Clamp(profile.Stats.CriticalChance + AuraStatPercent(Data.SpecStat.Crit) / 100.0, 0, 1);
@@ -256,8 +328,8 @@ public sealed partial class SimWorld
 
         var expectedCritScale = 1.0 + critChance * (critMult - 1.0);
         var baseTick = (profile.EffectiveDps * raceMult) / Math.Max(1.0, expectedCritScale);
-        var variance = baseTick * (0.85 + _ctx.CombatRng.NextDouble() * 0.30);
-        return Math.Max(1, (int)Math.Round(isCrit ? variance * critMult : variance));
+        var hit = baseTick * CoreStatRatings.RangeFactor(range, _ctx.CombatRng.NextDouble());
+        return Math.Max(1, (int)Math.Round(isCrit ? hit * critMult : hit));
     }
 
     // AQW class rank table = the faction rank table: (5·r·(r+1))² → 900, 3,600, 10,000, 22,500, 44,100, 78,400, 129,600,
@@ -485,6 +557,8 @@ public sealed partial class SimWorld
         var takenPct = AuraStatPercent(Data.SpecStat.DamageIn);
         if (takenPct != 0)
             dealt = Math.Max(0, (int)Math.Round(dealt * Math.Max(0, 1 + takenPct / 100.0)));
+        ReportBelowDisplayCap("damage-taken", (1.0 - CombatProfile.DamageReduction) * CombatProfile.IncomingDamageMultiplier * Math.Max(0, 1 + takenPct / 100.0),
+            CoreStatRatings.DisplayDamageTakenFloor, "damage taken", "80 % damage reduction");
         Health -= dealt;
     }
 

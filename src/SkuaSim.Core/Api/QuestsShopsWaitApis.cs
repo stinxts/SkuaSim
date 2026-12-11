@@ -311,7 +311,8 @@ public sealed class WaitApi : ApiBase
         ForTrue(() => World.DropStack.Any(d => SimWorld.Eq(d.Name, name)) || World.Quantity(World.Inventory, name) > 0 || World.Quantity(World.TempInventory, name) > 0, timeout);
     public bool ForDrop(int id, int timeout) =>
         ForTrue(() => World.DropStack.Any(d => d.ID == id) || World.Quantity(World.Inventory, null, id) > 0 || World.Quantity(World.TempInventory, null, id) > 0, timeout);
-    public bool ForFullyRested(int timeout) { World.Rest(); return true; }
+    /// <summary>Skua's <c>Wait.ForFullyRested</c>: waits for full HP and MP (it does not rest by itself).</summary>
+    public bool ForFullyRested(int timeout) => ForTrue(() => World.FullyRested, timeout);
     public bool ForInventoryToBank(string name, int timeout) => World.Quantity(World.Bank, name) > 0;
     public bool ForInventoryToBank(int id, int timeout) => World.Quantity(World.Bank, null, id) > 0;
     public bool ForHouseInventoryToBank(string name, int timeout) => true;

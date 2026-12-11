@@ -30,6 +30,8 @@ public sealed class SimulationRunOptions
     public IReadOnlyList<string>? AdvancedSkillsPaths { get; init; }
     /// <summary>Class mechanics specs file (default: data\aqw_class_specs.json next to the AE calendar).</summary>
     public string? ClassSpecsPath { get; init; }
+    /// <summary>AQW Wiki class catalog (default: data\aqw_classes.json next to the AE calendar), for class categories.</summary>
+    public string? ClassCatalogPath { get; init; }
     /// <summary>
     /// Frozen data snapshot (name under data\snapshots\ or folder path); overrides the scenario's <c>dataSnapshot</c>
     /// and every data path above.
@@ -308,6 +310,11 @@ public sealed class SimulationRunner
         var classSpecsPath = snapshot?.ClassSpecsPath ?? options.ClassSpecsPath ??
                              Path.Combine(Path.GetDirectoryName(FindDefaultCalendarPath())!, Data.ClassSpecsFile.DefaultFileName);
         ctx.ClassSpecs = Data.ClassSpecsFile.TryLoad(classSpecsPath);
+        // Class categories for the client stat model: the AQW Wiki catalog's "Stat Model" (snapshot copy, else the given
+        // path, else data\aqw_classes.json). Missing: categories come from captured stats or the archetype table.
+        var classCatalogPath = snapshot?.ClassCatalogPath ?? options.ClassCatalogPath ??
+                               Path.Combine(Path.GetDirectoryName(FindDefaultCalendarPath())!, Data.AqwClassCatalog.DefaultFileName);
+        ctx.ClassCategories = World.ClassCategoryIndex.TryLoad(classCatalogPath);
         ctx.World.ReloadClassMechanics();
 
         // Server list: the scenario's, else the snapshot's copy (never the live file), else data\servers.json.

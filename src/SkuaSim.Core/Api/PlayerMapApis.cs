@@ -79,7 +79,22 @@ public sealed class PlayerApi : ApiBase
         World.PositionY = y;
     }
 
-    public void Rest(bool full) => World.Rest();
+    /// <summary>
+    /// Skua's <c>ScriptPlayer.Rest</c>: one rest request (out of combat only, at most one per 2 s: <see cref="SimWorld.Rest"/>);
+    /// with <paramref name="full"/> it then waits like <c>Wait.ForTrue(full HP and MP, 20)</c>: up to 20 polls of WAIT_SLEEP.
+    /// </summary>
+    public void Rest(bool full)
+    {
+        World.Rest();
+        if (!full)
+            return;
+        var step = Math.Max(1, Bot.Wait.WAIT_SLEEP);
+        for (var i = 0; i < 20 && !World.FullyRested && !Ctx.StopRequested; i++)
+        {
+            Ctx.ThrowIfStopping();
+            Sleep(step);
+        }
+    }
 }
 
 public sealed class MapApi : ApiBase
