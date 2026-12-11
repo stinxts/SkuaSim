@@ -278,57 +278,91 @@ public sealed class ReputationApi : ApiBase
     public bool HasRank(int id, int rank) => GetRank(id) >= rank;
 }
 
+/// <summary>
+/// Skua's <c>IScriptWait</c>, timed like Skua.Core's <c>ScriptWait</c> (decompiled from the installed VibeSkua
+/// Skua.Core.dll, <c>Skua.Core.Scripts/ScriptWait.cs</c>; line numbers below refer to that file): a timeout is a number
+/// of polls, not seconds. <c>ForTrue</c> (418-444) checks the predicate, gives up once <c>timeout &gt; 0</c> polls have
+/// passed, runs the loop function and sleeps <c>WAIT_SLEEP</c> (100 ms, line 141) or the sleep override; a timeout of 0
+/// or less never gives up. So the default <c>ForTrue(…, 10)</c> waits about 1 s of virtual time. With
+/// <c>OverrideTimeout</c> each wait uses its family's timeout (lines 143-157). Waits whose event the simulator raises
+/// synchronously (buy, sell, bank load, house moves, action locks) still return at once.
+/// </summary>
 public sealed class WaitApi : ApiBase
 {
     public WaitApi(SimContext ctx) : base(ctx) { }
 
-    public int WAIT_SLEEP { get; set; } = 250;
+    public int WAIT_SLEEP { get; set; } = 100;           // ScriptWait.cs:141
     public bool OverrideTimeout { get; set; }
-    public int PlayerActionTimeout { get; set; } = 10;
-    public int DropActionTimeout { get; set; } = 10;
-    public int GameActionTimeout { get; set; } = 10;
-    public int ItemActionTimeout { get; set; } = 10;
-    public int MapActionTimeout { get; set; } = 20;
-    public int MonsterActionTimeout { get; set; } = 10;
-    public int QuestActionTimeout { get; set; } = 14;
+    public int PlayerActionTimeout { get; set; } = 15;   // ScriptWait.cs:145
+    public int MonsterActionTimeout { get; set; } = 15;  // :147
+    public int MapActionTimeout { get; set; } = 25;      // :149
+    public int DropActionTimeout { get; set; } = 10;     // :151
+    public int ItemActionTimeout { get; set; } = 14;     // :153
+    public int QuestActionTimeout { get; set; } = 14;    // :155
+    public int GameActionTimeout { get; set; } = 40;     // :157
 
+    private int T(int timeout, int overrideTimeout) => OverrideTimeout ? overrideTimeout : timeout;
+
+    // ScriptWait.cs:366-369 compares with `==` on object (reference equality for boxed values); the simulator keeps Equals.
     public bool For(Func<object> function, object value, int timeout) =>
         ForTrue(() => Equals(function(), value), timeout);
 
     public ValueTask<bool> ForAsync(Func<object> function, object value, int timeout, CancellationToken token) =>
         new(For(function, value, timeout));
 
+    // Synchronous in the simulator (no action locks, events raised at once): no wait.
     public bool ForActionCooldown(GameActions action, int timeout) => true;
     public bool ForActionCooldown(string action, int timeout) => true;
     public bool ForBankLoad(int timeout) { World.BankLoaded = true; return true; }
-    public bool ForBankToInventory(string name, int timeout) => World.Quantity(World.Inventory, name) > 0;
-    public bool ForBankToInventory(int id, int timeout) => World.Quantity(World.Inventory, null, id) > 0;
     public bool ForBankToHouseInventory(string name, int timeout) => true;
     public bool ForBankToHouseInventory(int id, int timeout) => true;
-    public bool ForCellChange(string name) => ForTrue(() => SimWorld.Eq(World.Cell, name), 5);
-    public bool ForCombatExit(int timeout) => ForTrue(() => !World.InCombat, timeout);
-    public bool ForDrop(string name, int timeout) =>
-        ForTrue(() => World.DropStack.Any(d => SimWorld.Eq(d.Name, name)) || World.Quantity(World.Inventory, name) > 0 || World.Quantity(World.TempInventory, name) > 0, timeout);
-    public bool ForDrop(int id, int timeout) =>
-        ForTrue(() => World.DropStack.Any(d => d.ID == id) || World.Quantity(World.Inventory, null, id) > 0 || World.Quantity(World.TempInventory, null, id) > 0, timeout);
-    /// <summary>Skua's <c>Wait.ForFullyRested</c>: waits for full HP and MP (it does not rest by itself).</summary>
-    public bool ForFullyRested(int timeout) => ForTrue(() => World.FullyRested, timeout);
-    public bool ForInventoryToBank(string name, int timeout) => World.Quantity(World.Bank, name) > 0;
-    public bool ForInventoryToBank(int id, int timeout) => World.Quantity(World.Bank, null, id) > 0;
     public bool ForHouseInventoryToBank(string name, int timeout) => true;
     public bool ForHouseInventoryToBank(int id, int timeout) => true;
     public bool ForItemBuy(int timeout) => true;
-    public bool ForItemEquip(string name, int timeout) => World.Inventory.Any(i => SimWorld.Eq(i.Name, name) && i.Equipped);
-    public bool ForItemEquip(int id, int timeout) => World.Inventory.Any(i => i.ID == id && i.Equipped);
     public bool ForItemSell(int timeout) => true;
+
+    // ScriptWait.cs:288-295 / 308-315: Item timeout, polls of WAIT_SLEEP / 2.
+    public bool ForBankToInventory(string name, int timeout) =>
+        ForTrue(() => World.Quantity(World.Inventory, name) > 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
+    public bool ForBankToInventory(int id, int timeout) =>
+        ForTrue(() => World.Quantity(World.Inventory, null, id) > 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
+    public bool ForInventoryToBank(string name, int timeout) =>
+        ForTrue(() => World.Quantity(World.Bank, name) > 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
+    public bool ForInventoryToBank(int id, int timeout) =>
+        ForTrue(() => World.Quantity(World.Bank, null, id) > 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
+
+    // ScriptWait.cs:243-246: WAIT_SLEEP / 4 polls (25 x 100 ms) unless OverrideTimeout (Map timeout).
+    public bool ForCellChange(string name) => ForTrue(() => SimWorld.Eq(World.Cell, name), T(WAIT_SLEEP / 4, MapActionTimeout));
+    // ScriptWait.cs:204-207.
+    public bool ForCombatExit(int timeout) => ForTrue(() => !World.InCombat, T(timeout, PlayerActionTimeout));
+    // ScriptWait.cs:258-266.
+    public bool ForDrop(string name, int timeout) =>
+        ForTrue(() => World.DropStack.Any(d => SimWorld.Eq(d.Name, name)) || World.Quantity(World.Inventory, name) > 0 || World.Quantity(World.TempInventory, name) > 0,
+            T(timeout, DropActionTimeout));
+    public bool ForDrop(int id, int timeout) =>
+        ForTrue(() => World.DropStack.Any(d => d.ID == id) || World.Quantity(World.Inventory, null, id) > 0 || World.Quantity(World.TempInventory, null, id) > 0,
+            T(timeout, DropActionTimeout));
+    /// <summary>Skua's <c>Wait.ForFullyRested</c> (ScriptWait.cs:227-230): waits for full HP and MP, no timeout override; it does not rest.</summary>
+    public bool ForFullyRested(int timeout) => ForTrue(() => World.FullyRested, timeout);
+    // ScriptWait.cs:278-286.
+    public bool ForItemEquip(string name, int timeout) =>
+        ForTrue(() => World.Inventory.Any(i => SimWorld.Eq(i.Name, name) && i.Equipped), T(timeout, ItemActionTimeout));
+    public bool ForItemEquip(int id, int timeout) =>
+        ForTrue(() => World.Inventory.Any(i => i.ID == id && i.Equipped), T(timeout, ItemActionTimeout));
+    // ScriptWait.cs:232-241: the map name, then the map loaded, each with its own timeout.
     public bool ForMapLoad(string name, int timeout)
     {
         var (norm, _) = SimWorld.ParseMapRequest(name);
-        return ForTrue(() => World.MapLoaded && SimWorld.Eq(World.MapName, norm), timeout);
+        var t = T(timeout, MapActionTimeout);
+        return ForTrue(() => SimWorld.Eq(World.MapName, norm), t) && ForTrue(() => World.MapLoaded, t);
     }
-    public bool ForMonsterDeath(int timeout) => ForTrue(() => World.Target is not { Alive: true }, timeout < 0 ? 30 : timeout);
-    public bool ForMonsterSpawn(string name, int timeout) => ForTrue(() => World.FindMonster(name) != null, timeout);
-    public bool ForMonsterSpawn(int id, int timeout) => ForTrue(() => World.MonstersInCell().Any(m => m.Alive && (m.MapID == id || m.MonID == id)), timeout);
+    // ScriptWait.cs:209-215: polls of WAIT_SLEEP / 5; the default timeout -1 never gives up.
+    public bool ForMonsterDeath(int timeout) => ForTrue(() => World.Target is not { Alive: true }, timeout, WAIT_SLEEP / 5);
+    // ScriptWait.cs:217-225.
+    public bool ForMonsterSpawn(string name, int timeout) => ForTrue(() => World.FindMonster(name) != null, T(timeout, MonsterActionTimeout));
+    public bool ForMonsterSpawn(int id, int timeout) =>
+        ForTrue(() => World.MonstersInCell().Any(m => m.Alive && (m.MapID == id || m.MonID == id)), T(timeout, MonsterActionTimeout));
+    // The simulator picks the drop up here (unchanged); Skua's ForPickup (248-256) only waits for it to leave the drop list.
     public bool ForPickup(string name, int timeout)
     {
         World.Pickup(name, null);
@@ -339,45 +373,61 @@ public sealed class WaitApi : ApiBase
         World.Pickup(null, id);
         return World.Quantity(World.Inventory, null, id) > 0 || World.Quantity(World.TempInventory, null, id) > 0;
     }
-    public bool ForPlayerPosition(int x, int y, int timeout) => true;
-    public bool ForQuestAccept(int id, int timeout) => World.ActiveQuests.Contains(id);
-    public bool ForQuestComplete(int id, int timeout) => !World.ActiveQuests.Contains(id);
-    public bool ForQuestLoad(int id, int timeout) => World.GetOrLoadQuest(id) != null;
+    // ScriptWait.cs:199-202.
+    public bool ForPlayerPosition(int x, int y, int timeout) =>
+        ForTrue(() => World.PositionX == x && World.PositionY == y, T(timeout, PlayerActionTimeout));
+    // ScriptWait.cs:333-341: Quest timeout, polls of WAIT_SLEEP / 2.
+    public bool ForQuestAccept(int id, int timeout) =>
+        ForTrue(() => World.ActiveQuests.Contains(id), T(timeout, QuestActionTimeout), WAIT_SLEEP / 2);
+    public bool ForQuestComplete(int id, int timeout) =>
+        ForTrue(() => !World.ActiveQuests.Contains(id), T(timeout, QuestActionTimeout), WAIT_SLEEP / 2);
+    // ScriptWait.cs:343-346 (no override).
+    public bool ForQuestLoad(int id, int timeout) => ForTrue(() => World.GetOrLoadQuest(id) != null, timeout);
     public bool ForQuestLoad(int startId, int endId, int timeout) => true;
-    public bool ForSkillCooldown(int index, int timeout) => true;
+    // ScriptWait.cs:361-364: Skills.CanUseSkill, polls of WAIT_SLEEP.
+    public bool ForSkillCooldown(int index, int timeout) => ForTrue(() => World.CanUseSkill(index), timeout, WAIT_SLEEP);
 
     public bool ForTrue(Func<bool> predicate, int timeout, int sleepOverride = -1) =>
         ForTrue(predicate, null, timeout, sleepOverride);
 
+    /// <summary>
+    /// ScriptWait.cs:418-444: while the predicate is false, give up after <paramref name="timeout"/> polls (when &gt; 0),
+    /// run the loop function and sleep <c>sleepOverride</c> (-1: WAIT_SLEEP) ms of virtual time. 0 or less never gives up
+    /// (the run's stop, limits and no-progress watchdog still end it).
+    /// </summary>
     public bool ForTrue(Func<bool> predicate, Action? loopFunction, int timeout, int sleepOverride = -1)
     {
-        var step = sleepOverride > 0 ? sleepOverride : Math.Max(50, WAIT_SLEEP);
-        var maxMs = (timeout <= 0 ? 15 : timeout) * 1000L;
-        var deadline = Ctx.Clock.NowMs + maxMs;
-
+        var polls = 0;
         while (!Ctx.StopRequested)
         {
             Ctx.ThrowIfStopping();
             if (predicate())
                 return true;
-            loopFunction?.Invoke();
-            if (predicate())
-                return true;
-            if (Ctx.Clock.NowMs >= deadline)
+            if (timeout > 0 && polls >= timeout)
                 return false;
-            Sleep(step);
+            loopFunction?.Invoke();
+            Sleep(PollMs(sleepOverride));
+            polls++;
         }
         return false;
     }
 
-    public bool ForTrue(Func<bool> predicate, Action? loopFunction, int sleepOverride, CancellationToken token) =>
-        ForTrue(() => token.IsCancellationRequested || predicate(), loopFunction, 20, sleepOverride);
+    /// <summary>The Thread.Sleep of Skua's loop; at least 1 ms so a 0 sleep still moves virtual time.</summary>
+    private int PollMs(int sleepOverride) => Math.Max(1, sleepOverride == -1 ? WAIT_SLEEP : sleepOverride);
 
+    /// <summary>ScriptWait.cs:397-411: no timeout; ends when the predicate is true or the token is cancelled, returns true.</summary>
+    public bool ForTrue(Func<bool> predicate, Action? loopFunction, int sleepOverride, CancellationToken token)
+    {
+        ForTrue(() => token.IsCancellationRequested || predicate(), loopFunction, 0, sleepOverride);
+        return true;
+    }
+
+    // ScriptWait.cs:413-416, 446-475: the same polling; false on timeout or cancellation.
     public ValueTask<bool> ForTrueAsync(Func<bool> predicate, int timeout, int sleepOverride, CancellationToken token) =>
-        new(ForTrue(predicate, null, timeout, sleepOverride));
+        new(ForTrue(() => token.IsCancellationRequested || predicate(), null, timeout, sleepOverride) && !token.IsCancellationRequested);
 
     public ValueTask<bool> ForTrueAsync(Func<bool> predicate, Action loopFunction, int timeout, int sleepOverride, CancellationToken token) =>
-        new(ForTrue(predicate, loopFunction, timeout, sleepOverride));
+        new(ForTrue(() => token.IsCancellationRequested || predicate(), loopFunction, timeout, sleepOverride) && !token.IsCancellationRequested);
 
     public bool IsActionAvailable(GameActions action) => true;
     public bool IsActionAvailable(string action) => true;

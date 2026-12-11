@@ -76,6 +76,7 @@ internal static class CoreTests
             TestWeaponDamageSpreadAndCrit(runner, tempDir);
             TestHasteCapInCooldownMath(runner, tempDir);
             TestRestRules(runner, tempDir);
+            TestWaitTimeoutsArePolls(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -1925,6 +1926,72 @@ internal static class CoreTests
             $"2 requests (first call, after combat) and 2 ignored calls (timer running, in combat), got {rep.FinalState.RestRequests}/{rep.FinalState.RestCallsIgnored}");
         Assert(rep.SynthesizedData.Any(s => s.Key == "rest-amount"), "The rest amount is reported as synthesized");
         Console.WriteLine($"   OK: {line}; requests {rep.FinalState.RestRequests}, ignored {rep.FinalState.RestCallsIgnored}");
+    }
+
+    /// <summary>
+    /// Wait timeouts are polls × WAIT_SLEEP like Skua.Core's ScriptWait (ForTrue, ScriptWait.cs:418-444; WAIT_SLEEP 100,
+    /// line 141), measured in virtual ms: ForTrue(false, 10) gives up after 1,000 ms, a sleep override of 30 after 300 ms,
+    /// ForCellChange after 25 polls (WAIT_SLEEP / 4, line 245), OverrideTimeout uses the family timeout (Player 15).
+    /// </summary>
+    private static void TestWaitTimeoutsArePolls(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("44. Testing wait timeouts as polls x WAIT_SLEEP (Skua.Core ScriptWait), in virtual ms...");
+        var script = Path.Combine(tempDir, "WaitTimingBot.cs");
+        File.WriteAllText(script, """
+        using System;
+        using Skua.Core.Interfaces;
+
+        public class WaitTimingBot
+        {
+            public void ScriptMain(IScriptInterface bot)
+            {
+                long Ms(Func<bool> wait, out bool result)
+                {
+                    var t0 = DateTime.Now;
+                    result = wait();
+                    return (long)(DateTime.Now - t0).TotalMilliseconds;
+                }
+                bot.Map.Join("waitmap", "Enter", "Spawn");
+                var sleep = bot.Wait.WAIT_SLEEP;
+                var a = Ms(() => bot.Wait.ForTrue(() => false, 10), out var ra);
+                var b = Ms(() => bot.Wait.ForTrue(() => false, 10, 30), out var rb);
+                var c = Ms(() => bot.Wait.ForCellChange("Nowhere"), out var rc);
+                var d = Ms(() => bot.Wait.ForTrue(() => true, 10), out var rd);
+                bot.Combat.Attack("Wait Dummy");
+                bot.Wait.OverrideTimeout = true;
+                var e = Ms(() => bot.Wait.ForCombatExit(2), out var re);
+                bot.Wait.OverrideTimeout = false;
+                var f = Ms(() => bot.Wait.ForCombatExit(2), out var rf);
+                bot.Log($"WAIT sleep={sleep} a={a}/{ra} b={b}/{rb} c={c}/{rc} d={d}/{rd} e={e}/{re} f={f}/{rf}");
+            }
+        }
+        """);
+        var rep = runner.Run(new SimulationRunOptions
+        {
+            ScriptPath = script,
+            Scenario = new Scenario
+            {
+                Name = "Wait timing",
+                Seed = 4444,
+                Player = new PlayerSetup { Level = 30, Class = "Zz Wait Tester", ClassRank = 10, Invulnerable = true },
+                Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["waitmap"] = new() { Cells = ["Enter"], Monsters = [new() { Name = "Wait Dummy", Cell = "Enter", MaxHP = 50_000_000, Level = 30 }] }
+                },
+                Limits = new LimitsSetup { MaxVirtualMinutes = 5, MaxRealSeconds = 30 }
+            }
+        });
+        Assert(rep.Outcome == SimulationOutcome.Completed, $"Wait timing run failed: {rep.ExceptionText ?? rep.StopReason}");
+        var line = rep.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("WAIT ")) ?? "";
+        string V(string key) => line.Split(' ').First(p => p.StartsWith(key + "="))[(key.Length + 1)..];
+        Assert(V("sleep") == "100", $"WAIT_SLEEP is 100 ms as in Skua.Core: {line}");
+        Assert(V("a") == "1000/False", $"ForTrue(false, 10) gives up after 10 polls of 100 ms: {line}");
+        Assert(V("b") == "300/False", $"ForTrue(false, 10, 30) gives up after 10 polls of 30 ms: {line}");
+        Assert(V("c") == "2500/False", $"ForCellChange polls WAIT_SLEEP / 4 = 25 times: {line}");
+        Assert(V("d") == "0/True", $"A true predicate returns at once: {line}");
+        Assert(V("e") == "1500/False" && V("f") == "200/False",
+            $"In combat, ForCombatExit(2) gives up after 2 polls, or 15 (PlayerActionTimeout) with OverrideTimeout: {line}");
+        Console.WriteLine($"   OK: {line}");
     }
 
     private static void TestClassSampleWeaponPass(SimulationRunner runner, string tempDir)
