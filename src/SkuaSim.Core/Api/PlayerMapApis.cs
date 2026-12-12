@@ -58,7 +58,7 @@ public sealed class PlayerApi : ApiBase
     public Monster? Target => World.Target?.ToModel();
     public bool HasTarget => World.Target is { Alive: true };
     public bool Loaded => World.LoggedIn && World.MapLoaded;
-    public SkillInfo[] Skills => World.Skills;
+    public SkillInfo[] Skills => World.SkillsForScripts();
     public PlayerStats Stats => World.Stats;
     public bool AFK => false;
     public int X => World.PositionX;

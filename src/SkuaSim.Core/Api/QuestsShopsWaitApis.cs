@@ -303,9 +303,29 @@ public sealed class WaitApi : ApiBase
 
     private int T(int timeout, int overrideTimeout) => OverrideTimeout ? overrideTimeout : timeout;
 
-    // ScriptWait.cs:366-369 compares with `==` on object (reference equality for boxed values); the simulator keeps Equals.
+    private bool _forReferenceWarned;
+
+    /// <summary>
+    /// ScriptWait.cs:366-369 compares with <c>==</c> on <c>object</c> (a plain <c>ceq</c> in Skua.Core.dll): reference
+    /// equality. Two boxed numbers or bools are never the same object, so such a wait runs to its timeout in Skua too; the
+    /// first time equal values are refused for that reason, the run warns about it.
+    /// </summary>
     public bool For(Func<object> function, object value, int timeout) =>
-        ForTrue(() => Equals(function(), value), timeout);
+        ForTrue(() => SameReference(function(), value), timeout);
+
+    private bool SameReference(object? result, object? value)
+    {
+        if (ReferenceEquals(result, value))
+            return true;
+        if (!_forReferenceWarned && result is ValueType or string && Equals(result, value))
+        {
+            _forReferenceWarned = true;
+            Ctx.Trace.Warn($"Wait.For got the {result.GetType().Name} value it waits for, but as a different object: Skua compares object " +
+                       "references there, so it does not match in real Skua either (a boxed number or bool never does) and the wait runs " +
+                       "to its timeout. Use Wait.ForTrue(() => a == b, timeout) in the script. Reported once per run.");
+        }
+        return false;
+    }
 
     public ValueTask<bool> ForAsync(Func<object> function, object value, int timeout, CancellationToken token) =>
         new(For(function, value, timeout));

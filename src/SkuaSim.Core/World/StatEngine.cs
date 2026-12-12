@@ -559,6 +559,19 @@ public static class StatEngine
         return new(AqwStatModel.PowerMelee, ClassDamageKind.Physical, 1.15, 0.05, 0.05, 0.10, 0.05, 0.05, 0.10);
     }
 
+    /// <summary>The range Skua's InfiniteRange option writes into every skill slot (skua.swf api/Combat.as infiniteRange()).</summary>
+    public const int SkuaInfiniteRange = 20000;
+
+    /// <summary>
+    /// Whether a stored skill range is a game value: schema v7 stores 0 for "unknown", and older data holds Skua's own
+    /// <see cref="SkuaInfiniteRange"/> where the real range was never seen.
+    /// </summary>
+    public static bool IsKnownSkillRange(int range) => range > 0 && range != SkuaInfiniteRange;
+
+    /// <summary>SkuaSim's own range for a skill whose real range is unknown (no source): callers must report it.</summary>
+    public static int InventedSkillRange(ClassArchetype? archetype) =>
+        archetype?.DamageKind == ClassDamageKind.Magic ? 800 : 300;
+
     private static List<SkillInfo> BuildSkills(
         string className,
         int rank,
@@ -584,7 +597,7 @@ public static class StatEngine
                         Damage = c.Damage,
                         Cooldown = c.CooldownMs > 0 ? c.CooldownMs : (i == 0 ? 2000 : 3000 + i * 1500),
                         MP = c.MpCost,
-                        Range = c.Range,
+                        Range = IsKnownSkillRange(c.Range) ? c.Range : 0, // 0 = unknown (SimWorld.SkillsForScripts)
                         MinTargets = c.MinTargets,
                         MaxTargets = c.MaxTargets,
                         // As captured (the packet's "auto"): a non-automatic slot 0 only fires when the rotation uses it.
@@ -638,7 +651,7 @@ public static class StatEngine
             Damage = dmg,
             Cooldown = cd,
             MP = mp,
-            Range = archetype.DamageKind == ClassDamageKind.Magic ? 800 : 300,
+            Range = 0, // unknown (SimWorld.SkillsForScripts)
             MinTargets = 1,
             MaxTargets = archetype.DamageKind == ClassDamageKind.Magic ? 3 : 1,
             IsOk = unlocked,

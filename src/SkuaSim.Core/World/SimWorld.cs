@@ -1310,7 +1310,6 @@ public sealed partial class SimWorld
         {
             if (!Alive || !LoggedIn || monster == null || !monster.Alive || !Eq(monster.Cell, Cell))
                 return false;
-            ApplyNaturalOutOfCombatRegen();
             if (Target != monster)
                 Trace.Info($"Attacking {monster.Name} (MapID {monster.MapID}, HP {monster.HP}/{monster.MaxHP})");
             if (startAutoAttack)

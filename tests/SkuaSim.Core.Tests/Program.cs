@@ -77,6 +77,8 @@ internal static class CoreTests
             TestHasteCapInCooldownMath(runner, tempDir);
             TestRestRules(runner, tempDir);
             TestWaitTimeoutsArePolls(runner, tempDir);
+            TestWaitForComparesReferences(runner, tempDir);
+            TestSkillRangeSeenByScripts(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -1891,11 +1893,17 @@ internal static class CoreTests
                 bot.Combat.CancelTarget();
                 bot.Map.Jump("Enter", "Spawn");
                 bot.Sleep(3000);
+                var left = bot.Player.Health;
+                bot.Sleep(60_000);                          // idle out of combat: HP does not come back on its own
+                bot.Combat.Attack("Zz Idle Dummy");         // (the removed regen was applied when a fight started)
                 var before = bot.Player.Health;
+                bot.Combat.CancelAutoAttack();
+                bot.Combat.CancelTarget();
+                bot.Sleep(3000);
                 var inCombat = bot.Player.InCombat;
                 bot.Player.Rest();
                 var after = bot.Player.Health;
-                bot.Log($"REST hpIn={hpIn} hpInAfter={hpInAfter} before={before} after={after} max={bot.Player.MaxHealth} inCombat={inCombat}");
+                bot.Log($"REST hpIn={hpIn} hpInAfter={hpInAfter} left={left} before={before} after={after} max={bot.Player.MaxHealth} inCombat={inCombat}");
             }
         }
         """);
@@ -1909,7 +1917,11 @@ internal static class CoreTests
                 Player = new PlayerSetup { Level = 30, Class = "Zz Rest Tester", ClassRank = 10, MaxHealth = 20_000 },
                 Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["restarena"] = new() { Cells = ["Enter", "r1"], Monsters = [new() { Name = "Zz Rest Dummy", Cell = "r1", MaxHP = 50_000_000, Level = 40 }] }
+                    ["restarena"] = new() { Cells = ["Enter", "r1"], Monsters =
+                    [
+                        new() { Name = "Zz Rest Dummy", Cell = "r1", MaxHP = 50_000_000, Level = 40 },
+                        new() { Name = "Zz Idle Dummy", Cell = "Enter", MaxHP = 50_000_000, Level = 1 }
+                    ] }
                 },
                 Limits = new LimitsSetup { MaxVirtualMinutes = 5, MaxRealSeconds = 30 }
             }
@@ -1919,6 +1931,8 @@ internal static class CoreTests
         int Val(string key) => int.Parse(line.Split(key + "=")[1].Split(' ')[0]);
         Assert(line.Contains("inCombat=False"), $"The player left combat before the last rest: {line}");
         Assert(Val("hpIn") < Val("max") && Val("hpInAfter") == Val("hpIn"), $"Rest in combat heals nothing: {line}");
+        Assert(Val("before") == Val("left"), $"No natural regen: a minute idle out of combat restores no HP: {line}");
+        Assert(rep.SynthesizedData.All(s => s.Key != "out-of-combat-regen"), "The removed out-of-combat regen is not reported");
         var expected = Math.Min(Val("max"), Val("before") + (int)Math.Ceiling(Val("max") * SimWorld.RestFractionPerRequest));
         Assert(Val("before") < Val("max") && Val("after") == expected, $"One rest request restores {SimWorld.RestFractionPerRequest:P0} of max HP: {line}");
         Assert(Val("after") < Val("max"), $"One request does not heal at once (90 s of hits take more than one request restores): {line}");
@@ -1926,6 +1940,133 @@ internal static class CoreTests
             $"2 requests (first call, after combat) and 2 ignored calls (timer running, in combat), got {rep.FinalState.RestRequests}/{rep.FinalState.RestCallsIgnored}");
         Assert(rep.SynthesizedData.Any(s => s.Key == "rest-amount"), "The rest amount is reported as synthesized");
         Console.WriteLine($"   OK: {line}; requests {rep.FinalState.RestRequests}, ignored {rep.FinalState.RestCallsIgnored}");
+    }
+
+    /// <summary>
+    /// Wait.For compares object references like Skua.Core (ScriptWait.cs:366-369): the same object matches at once; boxed
+    /// values that are equal never match, so the wait times out and the run warns once.
+    /// </summary>
+    private static void TestWaitForComparesReferences(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("45. Testing Wait.For reference comparison (Skua.Core ScriptWait) and its one warning...");
+        SimulationReport Run(string name, string body)
+        {
+            var script = Path.Combine(tempDir, name + ".cs");
+            File.WriteAllText(script, $$"""
+            using System;
+            using Skua.Core.Interfaces;
+
+            public class {{name}}
+            {
+                public void ScriptMain(IScriptInterface bot)
+                {
+                    string Try(Func<object> f, object value)
+                    {
+                        var t0 = DateTime.Now;
+                        var ok = bot.Wait.For(f, value, 5);
+                        return $"{(long)(DateTime.Now - t0).TotalMilliseconds}/{ok}";
+                    }
+                    {{body}}
+                }
+            }
+            """);
+            var rep = runner.Run(new SimulationRunOptions
+            {
+                ScriptPath = script,
+                Scenario = new Scenario
+                {
+                    Name = name, Seed = 4545,
+                    Player = new PlayerSetup { Level = 30, Class = "Zz Wait Tester", ClassRank = 10 },
+                    Limits = new LimitsSetup { MaxVirtualMinutes = 5, MaxRealSeconds = 30 }
+                }
+            });
+            Assert(rep.Outcome == SimulationOutcome.Completed, $"{name} failed: {rep.ExceptionText ?? rep.StopReason}");
+            return rep;
+        }
+        string Line(SimulationReport r) => r.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("FOR ")) ?? "";
+        int Warned(SimulationReport r) => r.Warnings.Count(w => w.Text.Contains("Wait.For got"));
+
+        var same = Run("WaitForSameBot", """
+            var o = new object(); var s = "text"; object box = 7;
+            bot.Log($"FOR {Try(() => o, o)} {Try(() => s, s)} {Try(() => box, box)} {Try(() => null, null)} {Try(() => 1, 2)}");
+            """);
+        Assert(Line(same) == "FOR 0/True 0/True 0/True 0/True 500/False", $"The same object matches at once, a different value times out: {Line(same)}");
+        Assert(Warned(same) == 0, "No warning when the references match or the values differ");
+
+        var boxed = Run("WaitForBoxedBot", """
+            var n = 7; var b = true;
+            bot.Log($"FOR {Try(() => n, 7)} {Try(() => b, true)} {Try(() => n, 7)}");
+            """);
+        Assert(Line(boxed) == "FOR 500/False 500/False 500/False", $"Equal boxed values never match, the wait runs to its timeout: {Line(boxed)}");
+        Assert(Warned(boxed) == 1, $"One warning per run, got {Warned(boxed)}");
+        Console.WriteLine($"   OK: same object {Line(same)}; boxed values {Line(boxed)}, 1 warning");
+    }
+
+    /// <summary>
+    /// Bot.Player.Skills ranges: 20000 with InfiniteRange on (Skua's default); with it off the stored sAct range, and an
+    /// invented, reported one when it is unknown (0 in schema v7 data, Skua's 20000 in v6 data).
+    /// </summary>
+    private static void TestSkillRangeSeenByScripts(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("46. Testing skill ranges seen by scripts (InfiniteRange on/off, unknown ranges in v6 and v7 data)...");
+        var script = Path.Combine(tempDir, "SkillRangeBot.cs");
+        File.WriteAllText(script, """
+        using System.Linq;
+        using Skua.Core.Interfaces;
+
+        public class SkillRangeBot
+        {
+            public void ScriptMain(IScriptInterface bot)
+            {
+                string Ranges() => string.Join(",", bot.Player.Skills.Select(s => s.Range));
+                var on = Ranges();
+                bot.Options.InfiniteRange = false;
+                var off = Ranges();
+                bot.Options.InfiniteRange = true;
+                bot.Log($"RANGE {on} {off} {Ranges()}");
+            }
+        }
+        """);
+        SimulationReport Run(string name, int schema, int unknownRange)
+        {
+            var dir = Path.Combine(tempDir, "skill_range_" + name);
+            Directory.CreateDirectory(dir);
+            var data = Path.Combine(dir, "gamedata.json");
+            string Skill(int slot, int range) =>
+                $$"""{ "Slot": {{slot}}, "SkillID": {{slot + 1}}, "Name": "Skill {{slot}}", "Type": "p", "Damage": 1.0, "CooldownMs": 3000, "Range": {{range}} }""";
+            File.WriteAllText(data, $$"""
+            { "SchemaVersion": {{schema}}, "Classes": { "Test Ranger": { "Name": "Test Ranger", "Skills": [
+              {{Skill(0, 301)}}, {{Skill(1, 505)}}, {{Skill(2, unknownRange)}}, {{Skill(3, 808)}}, {{Skill(4, 3000)}}, {{Skill(5, 301)}} ] } } }
+            """);
+            var rep = runner.Run(new SimulationRunOptions
+            {
+                ScriptPath = script, GameDataPath = data,
+                Scenario = new Scenario
+                {
+                    Name = "Skill range " + name, Seed = 4646,
+                    Player = new PlayerSetup { Level = 30, Class = "Test Ranger", ClassRank = 10 },
+                    Limits = new LimitsSetup { MaxVirtualMinutes = 5, MaxRealSeconds = 30 }
+                }
+            });
+            Assert(rep.Outcome == SimulationOutcome.Completed, $"Skill range run ({name}) failed: {rep.ExceptionText ?? rep.StopReason}");
+            return rep;
+        }
+
+        const string infinite = "20000,20000,20000,20000,20000,20000";
+        foreach (var (name, schema, unknown) in new[] { ("v7", 7, 0), ("v6", 6, 20000) })
+        {
+            var rep = Run(name, schema, unknown);
+            var parts = (rep.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("RANGE ")) ?? "").Split(' ');
+            Assert(parts.Length == 4 && parts[1] == infinite && parts[3] == infinite, $"{name}: InfiniteRange on shows 20000 everywhere: {string.Join(' ', parts)}");
+            var off = parts[2].Split(',').Select(int.Parse).ToArray();
+            Assert(off[0] == 301 && off[1] == 505 && off[3] == 808 && off[4] == 3000 && off[5] == 301, $"{name}: InfiniteRange off shows the stored ranges: {parts[2]}");
+            Assert(off[2] is > 0 and not 20000, $"{name}: an unknown range is never shown as 0 or as Skua's 20000: {parts[2]}");
+            var synth = rep.SynthesizedData.Where(s => s.Key.StartsWith("skill-range:")).ToList();
+            Assert(synth.Count == 1 && synth[0].Description.Contains("'Skill 2'") && !synth[0].Description.Contains("'Skill 1'"),
+                $"{name}: only the invented range is reported, got [{string.Join(" | ", synth.Select(s => s.Description))}]");
+            Console.WriteLine($"   OK ({name}): on {parts[1]}, off {parts[2]}");
+        }
+        Assert(Run("known", 7, 401).SynthesizedData.All(s => !s.Key.StartsWith("skill-range:")), "Nothing is invented when every range is known");
     }
 
     /// <summary>

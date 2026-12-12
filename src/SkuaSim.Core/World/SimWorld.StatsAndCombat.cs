@@ -7,11 +7,45 @@ namespace SkuaSim.Core.World;
 
 public sealed partial class SimWorld
 {
-    private long _lastOutOfCombatRegenCheckMs;
-
     public ComputedCombatProfile CombatProfile { get; private set; } = null!;
     public PlayerStats Stats => CombatProfile.Stats;
+    /// <summary>The equipped class's skills; a <c>Range</c> of 0 means unknown (scripts read <see cref="SkillsForScripts"/>).</summary>
     public SkillInfo[] Skills { get; private set; } = Array.Empty<SkillInfo>();
+
+    /// <summary>
+    /// The skills as <c>Bot.Player.Skills</c> shows them (fresh copies, like Skua's). Skua's InfiniteRange option writes
+    /// 20000 into every slot; with it off each skill has its captured range, and an unknown one gets an invented range that
+    /// the run reports.
+    /// </summary>
+    public SkillInfo[] SkillsForScripts()
+    {
+        lock (Sync)
+        {
+            var infinite = _ctx.GetBotOption("InfiniteRange", true);
+            var shown = Skills.Select(s => new SkillInfo
+            {
+                ID = s.ID, ActID = s.ActID, Damage = s.Damage, Icon = s.Icon, Auto = s.Auto, Name = s.Name,
+                Description = s.Description, MP = s.MP, IsOk = s.IsOk, _Anim = s._Anim, Type = s.Type,
+                MinTargets = s.MinTargets, MaxTargets = s.MaxTargets, Cooldown = s.Cooldown, Locked = s.Locked, LastUse = s.LastUse,
+                Range = infinite ? StatEngine.SkuaInfiniteRange : s.Range
+            }).ToArray();
+            if (infinite)
+                return shown;
+
+            var unknown = shown.Where(s => !StatEngine.IsKnownSkillRange(s.Range)).ToList();
+            if (unknown.Count > 0)
+            {
+                var invented = StatEngine.InventedSkillRange(CombatProfile.Archetype);
+                foreach (var skill in unknown)
+                    skill.Range = invented;
+                var className = CurrentClass?.Name ?? _ctx.Scenario.Player.Class ?? "Warrior";
+                Trace.Synthesize($"skill-range:{className.ToLowerInvariant()}",
+                    $"The script reads the skills of '{className}' with InfiniteRange off, but the range of {string.Join(", ", unknown.Select(s => $"'{s.Name}'"))} " +
+                    $"was never captured: {invented} is SkuaSim's own value.");
+            }
+            return shown;
+        }
+    }
 
     public long PlayerAttacks { get; private set; }
     public long PlayerCrits { get; private set; }
@@ -195,31 +229,6 @@ public sealed partial class SimWorld
 
     /// <summary>Spread used when the weapon's iRng is unknown (the simulator's former ±15 % roll, no source).</summary>
     internal const int FallbackWeaponRangePercent = 15;
-
-    internal void ApplyNaturalOutOfCombatRegen()
-    {
-        if (!Alive || InCombat || Health >= MaxHealth)
-        {
-            _lastOutOfCombatRegenCheckMs = Now;
-            return;
-        }
-
-        var baselineMs = Math.Max(InCombatUntilMs, _lastOutOfCombatRegenCheckMs);
-        var elapsedSec = (Now - baselineMs) / 1000.0;
-        _lastOutOfCombatRegenCheckMs = Now;
-        if (elapsedSec <= 0.5)
-            return;
-
-        // AQW out-of-combat passive regeneration (~6% MaxHP/s after leaving combat)
-        var healed = (int)Math.Round(MaxHealth * 0.06 * Math.Min(30.0, elapsedSec));
-        if (healed > 0)
-        {
-            Trace.Synthesize("out-of-combat-regen",
-                "Out of combat the player regenerates 6 % of max HP per second (up to 30 s counted): SkuaSim's own value. The game " +
-                "client has no HP regeneration code and no source states the server's out-of-combat regeneration.");
-            Health = Math.Min(MaxHealth, Health + healed);
-        }
-    }
 
     public bool EnhanceItem(int targetItemId, int shopEnhItemId, int shopId)
     {

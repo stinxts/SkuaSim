@@ -175,7 +175,7 @@ public sealed class PlayerSetup
     public int? MaxHealth { get; set; }
     /// <summary>Optional fixed DPS override. Null computes AQW DPS from Class, Primary/Secondary Stats, Crit, Haste, and Enhancements.</summary>
     public int? DamagePerSecond { get; set; }
-    /// <summary>Optional fixed HP%/s regen override. Null uses class heal skills, weapon lifesteal, and out-of-combat regen.</summary>
+    /// <summary>Optional fixed HP%/s regen override. Null uses class heal skills and weapon lifesteal (out of combat, HP only comes back by resting).</summary>
     public double? RegenPercentPerSecond { get; set; }
     /// <summary>
     /// Mana regained per second (in and out of combat). No captured source gives AQW's mana regeneration yet, so when
