@@ -41,7 +41,7 @@ bugs that depend on exact server timing or Flash quirks need the combat engine a
 | 4 — Multi-client (Army) | Up to 20 clients, CBO roles, live swaps, consumables, boss/aura scripts (§5) | 🔜 After the current stage (user, 2026-12-10) |
 | 6 — Replay & release | Session replay, OMNISCOPE unification, packaging (§6) | 🔜 Planned |
 
-**Collector:** 1.8.1 deployed (schema 6, mana context); 1.9 (schema 7) merged 2026-12-12, not deployed yet. **Scenario suite:** 3 scenarios with asserts
+**Collector:** 1.9.0 deployed 2026-12-12 (schema 7). **Scenario suite:** 3 scenarios with asserts
 (`joinlegion_faults_lv100`, `sandsea_rep_lv100`, `shaman_rankup_lv100`), 3/3 at the last baseline (B3).
 
 ## 3. Current stage — one-client combat fidelity (class remodeling)
@@ -69,7 +69,7 @@ with `Trace.Synthesize`, never 0 and never a number made from a tier word like "
 ### 3.2 Next stage tasks (approved by the user 2026-12-11; research tasks merged with the pending tracks)
 Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 can run in parallel; 3 needs 2 deployed.
 
-**Merged 2026-12-12:** items 1, 2 (code; deploy pending), 4, 8 and 9. Open: 3, 5, 6, 7.
+**Merged 2026-12-12:** items 1, 2 (deployed as 1.9.0), 4, 8 and 9. Open: 3, 5, 6, 7.
 
 1. **Simulator — stat model and weapon damage (MoonLord; replaces track B4).**
    - Replace `StatEngine`'s derived stats (`StatEngine.cs:312-346`) with the client model `Game.applyCoreStatRatings`:
