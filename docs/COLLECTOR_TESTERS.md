@@ -6,7 +6,7 @@ Thanks for helping. The SkuaSim Collector is a Skua/VibeSkua plugin that writes 
 
 - It only **reads** what your client already receives. It never sends anything to the AQW server, never clicks, moves or plays for you, and does not change your scripts.
 - It never collects your account or character name, other players' names, your bank or house, chat, friends, or IP addresses. Since 1.7.0 it reads the items in your inventory as game data (item IDs, names and weapon stats such as the damage range), never the per-character item IDs or how many of an item you own; since 1.7.1 it reads them from the game client itself (like Skua's own inventory list) at login and when you equip a new weapon. A few trimmed inventory samples (the first 3 items plus the equipped weapon) go into `packet_schemas.json` so the format can be checked.
-- What it writes is game data, for example "Frost Spirit, level 255, respawns in about 2.4 s, dropped Item X in 12 of 400 kills", plus counts of your class's hits, crits and dodges grouped by level band and enhancements. Since 1.8.0 it also records how your class's mana changes (what a skill costs, what an auto attack, a hit taken or waiting gives back), because mana regeneration differs per class.
+- What it writes is game data, for example "Frost Spirit, level 255, respawns in about 2.4 s, dropped Item X in 12 of 400 kills", plus counts of your class's hits, crits and dodges grouped by level band and enhancements. Since 1.8.0 it also records how your class's mana changes (what a skill costs, what an auto attack, a hit taken or waiting gives back), because mana regeneration differs per class. It also notes how your own HP and mana go up and down (hits, heals, resting), how many targets each skill hits, and how many players were in the room (only the number).
 
 ## Install
 
@@ -30,38 +30,53 @@ Play or run bots normally; the collector saves every 30 seconds. To help most:
 
 ## Class sample script (optional, very helpful)
 
-The zip also has `SkuaSim_ClassSample.cs`. It fights the **Testing Dummy** in `/classhall` with **every class you own**
-for 5 minutes each, so the collector records how each class really fights. Classes that only some players still have
-(rare, seasonal, removed) are the most valuable.
+The zip also has `SkuaSim_ClassSample.cs`. It fights the test dummies in `/classhall` with **every class you own**, so the
+collector records how each class really fights: against one target, against groups, and how it gets HP and mana back.
+Classes that only some players still have (rare, seasonal, removed) are the most valuable.
 
 1. Copy `SkuaSim_ClassSample.cs` into `%APPDATA%\VibeSkua\Scripts\SkuaSim\` (create the `SkuaSim` folder; on Skua use
    `%APPDATA%\Skua\Scripts\SkuaSim\`). It needs the normal Skua scripts (`CoreBots.cs`) in that `Scripts` folder.
 2. Make sure the collector is installed and active, then load and start the script in the client.
-3. Leave it running. It takes about 8 minutes per class, plus 2 minutes per extra weapon (see below). You can stop it
-   at any time: it saves after every step and continues where it stopped the next time you start it.
+3. Leave it running. With the default options it takes about **24 minutes per class**. The first lines of its log say how
+   many classes are left and how long they will take. **You do not have to do it all at once**: stop it whenever you want.
+   It saves after every part, and the next time you start it, it continues where it stopped.
 
-After the 5 minutes, each class gets two short extras (both can be turned off in the script options):
+Each class goes through these parts, 3 minutes each:
 
-- **Mana phase** (about 1.5 minutes): 30 seconds of auto attack only, the skill rotation until the mana is below 60 %,
-  then 30 seconds of waiting in the room's entrance, away from the dummy. The collector (1.8.0 or newer) uses it to
-  measure how the class gets its mana back.
-- **Weapon pass**: the class fights again for 2 minutes with each of up to 5 weapons from your inventory or bank that have a
-  different damage range than the one you wear, to measure how weapon ranges spread the damage. Your own weapon is put
-  back on afterwards. If the script reports that your items carry no damage range, you can list weapon names in the
-  option "Weapons to use" (for example `Iron Spear, Battle Baton`). With "Weapons from the bank" on (default), bank
-  weapons are taken out one at a time (up to "Bank weapons to check", 20; needs 2 free inventory slots) to read their
-  range; one with a new range is kept for the pass, the others go straight back, and all are banked again at the end.
+| Part | What happens | Default |
+|---|---|---|
+| 1 target | The class's normal skill rotation against the Testing Dummy | On |
+| Ultra Dummy | The same, against a dummy that hits very hard. **Dying here over and over is normal**; if your class keeps dying, this part takes up to 5 minutes | On |
+| 6 targets | The class's farm rotation against 6 weak dummies | On |
+| 3 strong targets | The class's farm rotation against 3 stronger dummies | On |
+| HP and mana return | 5 short steps: auto attack only, in combat without attacking, standing still, resting, and resting with Skua's "Rest packets" option | On |
+| Other weapons (2 times) | The normal rotation again with your weapons of the lowest and the highest damage range | On |
+| Extra: Boss Dummy, 3 weak targets, 3 Elite Dummies | More dummies, if you want to help even more | Off |
+
+Every part can be turned on or off in the script options, and "Minutes per phase" changes the length of all of them.
+In the "HP and mana return" part the character sometimes stands still or fights a few seconds in another room first: that is
+intended, HP and mana have to be low before they can come back.
+
+If you used an older version of this script, keep its progress file: classes already finished only do the new parts. The
+options start at their new default values.
+
+**Weapons:** the first time, the script takes up to 20 weapons out of your bank, one at a time, to read their damage range,
+and puts each one back (about 2 minutes, only once; it needs 2 free inventory slots). The two it uses go back to the bank at
+the end. If you stop the script while it uses a bank weapon, that weapon stays in your inventory until the next run finishes.
+You can turn this off ("Other weapons: use the bank") or write the weapons to use yourself ("Other weapons: names", for
+example `Iron Spear, Battle Baton`).
 
 What it does and does not do:
 
-- It equips each class through CoreBots with the class's normal skill rotation (Skua's AdvancedSkills.json, mode Base).
-  It never changes your gear (other than the weapons of the weapon pass, put back afterwards) and never uses potions
-  or other consumables.
-- Each class fights in a new private room, alone. If someone else joins, it moves to another room.
-- Only active fighting time counts: time dead or changing rooms does not.
-- Its progress file (`VibeSkua\SkuaSim\class_sample_progress.json`) holds only class names, ranks and times. It never
-  contains your character name.
-- **Classes it takes out of your bank stay in your inventory.** CoreBots does not put classes back in the bank. With
+- It equips each class through CoreBots with the skill rotation Skua has for it. A class without a farm rotation uses its
+  normal one. It never changes your gear (other than the weapons above; your own is put back afterwards) and never uses
+  potions or other consumables.
+- It fights alone in a private room. If someone else joins, it moves to another room.
+- Only fighting time counts: time dead, waiting for dummies or changing rooms does not.
+- Skua's "Rest packets" option is set back to what you had when the script ends or is stopped.
+- Its progress file (`VibeSkua\SkuaSim\class_sample_progress.json`) holds only class names, ranks, times, HP and mana
+  values, and weapon names and IDs. It never contains your character name.
+- **Classes it takes out of your bank stay in your inventory.** Classes cannot be put back in the bank at the moment. With
   many classes in the bank your inventory may fill up; the classes after that are skipped and listed as
   "inventory full". Free some inventory space first if you can.
 - Member-only classes are skipped on a free account.

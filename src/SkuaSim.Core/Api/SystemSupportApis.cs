@@ -647,7 +647,7 @@ public sealed class FlashApi : ApiBase
         {
             foreach (var it in World.Inventory)
             {
-                arr.Add(new JObject
+                var obj = new JObject
                 {
                     ["ItemID"] = it.ID,
                     ["CharItemID"] = it.CharItemID,
@@ -664,7 +664,11 @@ public sealed class FlashApi : ApiBase
                     ["bCoins"] = it.Coins ? 1 : 0,
                     ["bUpg"] = it.Upgrade ? 1 : 0,
                     ["bEquip"] = it.Equipped ? 1 : 0
-                });
+                };
+                // The weapon's damage range, as the client's item object carries it; left out when it was never captured.
+                if (Ctx.Catalog.Captured.Items.TryGetValue(it.ID, out var captured) && captured.ItemRange is { } range)
+                    obj["iRng"] = range;
+                arr.Add(obj);
             }
         }
         return arr;

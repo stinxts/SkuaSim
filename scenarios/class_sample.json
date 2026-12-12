@@ -1,6 +1,6 @@
 {
-  "name": "Class sample (Testing Dummy, 3 classes)",
-  "description": "Runs tools/skua/SkuaSim_ClassSample.cs: a level 100 member with Mage (worn, rank 10), Rogue (inventory) and Warrior (bank). The classhall map and its Testing Dummy come from the Collector's gamedata v4 backup (gamedata.v4-backup-20261129-185012.json, Maps/classhall: file Classhall/town-classhallhub-5Apr24.swf, MonsterID 4494, level 75, MaxHP 100,000,000, cell r4, pads Left/Right). Progress goes to %TEMP%, never the real file.",
+  "name": "Class sample (class hall dummies, 3 classes)",
+  "description": "Runs tools/skua/SkuaSim_ClassSample.cs: a level 100 member with Mage (worn, rank 10), Rogue (inventory) and Warrior (bank). The classhall map and its dummies (IDs, cells, levels, max HP) come from the Collector's gamedata.json (Maps/classhall, file Classhall/town-classhallhub-5Apr24.swf). Progress goes to %TEMP%, never the real file.",
   "player": {
     "username": "Sampler",
     "level": 100,
@@ -33,5 +33,5 @@
     "ProgressPath": "%TEMP%\\skuasim_class_sample_progress.json",
     "ResetProgress": true
   },
-  "limits": { "maxVirtualMinutes": 60, "maxRealSeconds": 0, "stallRealSeconds": 30 }
+  "limits": { "maxVirtualMinutes": 180, "maxRealSeconds": 0, "stallRealSeconds": 30 }
 }

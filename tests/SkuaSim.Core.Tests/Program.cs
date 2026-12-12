@@ -2137,99 +2137,126 @@ internal static class CoreTests
 
     private static void TestClassSampleWeaponPass(SimulationRunner runner, string tempDir)
     {
-        Console.WriteLine("39. Testing the class sample tool's weapon pass and resume of a version 1 progress file...");
+        Console.WriteLine("39. Testing the class sample tool's weapon pass and resume of version 1 and 2 progress files...");
         var script = RepoFile("tools", "skua", "SkuaSim_ClassSample.cs");
         var dir = Path.Combine(tempDir, "class_sample_weapons");
         Directory.CreateDirectory(dir);
-        const int rank10Cp = 302_500;
-        var liveData = runner.FindDefaultGameDataPath();
-        string? pinnedData = null;
-        if (liveData != null && File.Exists(liveData))
+        // Test-only weapons whose damage range (iRng) comes from this collected data, as the client's item object has it.
+        var data = Path.Combine(dir, "gamedata.json");
+        var ranges = new (int Id, string Name, int? Range)[]
         {
-            pinnedData = Path.Combine(dir, "gamedata.json");
-            File.Copy(liveData, pinnedData);
-        }
-        // The simulator's client item object carries no iRng, so the pass is driven by the "Weapons to use" option here.
-        // Names from the AQW Wiki weapon range table (PLAN, weapon damage range research); the IDs are fallbacks (a known item keeps its catalog ID).
-        Scenario Make(string progressPath, bool reset, string weapons) => new()
-        {
-            Name = "Class sample weapon pass test",
-            Player = new PlayerSetup { Username = "SecretSampler", Level = 100, IsMember = true, Class = "Mage", ClassRank = 10, InventorySlots = 40 },
-            Location = new LocationSetup { Map = "battleon", Cell = "Enter", Pad = "Spawn" },
-            Inventory = new()
-            {
-                new() { Name = "Mage", Category = "Class", Quantity = rank10Cp, Equipped = true },
-                new() { Name = "Default Sword", Id = 990001, Category = "Sword", Equipped = true },
-                new() { Name = "Battle Baton", Id = 990002, Category = "Mace" },
-                new() { Name = "Iron Spear", Id = 990003, Category = "Polearm" }
-            },
-            Maps = new(StringComparer.OrdinalIgnoreCase)
-            {
-                ["classhall"] = new MapSetup
-                {
-                    Cells = new() { "Enter", "Wait", "r2", "r3", "r4", "r4c", "Cut1", "Blank" },
-                    Monsters = new() { new() { Name = "Testing Dummy", Cell = "r4", Id = 4494, Count = 1, MaxHP = 100_000_000, Level = 75 } }
-                }
-            },
-            Options = new(StringComparer.OrdinalIgnoreCase)
-            {
-                ["MinutesPerClass"] = System.Text.Json.JsonSerializer.SerializeToElement(1),
-                ["WallCapMinutes"] = System.Text.Json.JsonSerializer.SerializeToElement(10),
-                ["ManaPhaseSeconds"] = System.Text.Json.JsonSerializer.SerializeToElement(10),
-                ["WeaponPassMinutes"] = System.Text.Json.JsonSerializer.SerializeToElement(1),
-                ["WeaponPassWeapons"] = System.Text.Json.JsonSerializer.SerializeToElement(weapons),
-                ["ProgressPath"] = System.Text.Json.JsonSerializer.SerializeToElement(progressPath),
-                ["ResetProgress"] = System.Text.Json.JsonSerializer.SerializeToElement(reset)
-            },
-            Limits = new LimitsSetup { MaxVirtualMinutes = 60, StallRealSeconds = 30 }
+            (990601, "Zz Worn Sword", 10), (990602, "Zz Same Range Axe", 10), (990603, "Zz Middle Mace", 20),
+            (990604, "Zz Low Dagger", 5), (990605, "Zz Other Middle Bow", 20), (990606, "Zz High Staff", 35), (990607, "Zz Unread Polearm", null)
         };
-        SimulationReport Run(Scenario s) => runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = s, GameDataPath = pinnedData });
-        string Logs(SimulationReport r) => string.Join("\n", r.ScriptLogs.Select(l => l.Text));
-
-        // 1. Two named weapons (the worn one and an unknown name are left out): one entry per class and weapon.
-        var progress = Path.Combine(dir, "progress.json");
-        var first = Run(Make(progress, reset: true, weapons: "Iron Spear, Not An Owned Blade, Battle Baton, Default Sword"));
-        Assert(first.Outcome == SimulationOutcome.Completed, $"The weapon pass run must complete ({first.Outcome}: {first.StopReason} {first.ExceptionText})");
-        var logs = Logs(first);
-        Assert(logs.Contains("Weapon \"Not An Owned Blade\" is not a usable weapon in the inventory or the bank; left out.") &&
-               logs.Contains("Weapon pass: 2 weapon(s): Iron Spear (range unknown), Battle Baton (range unknown)."),
-            $"The named weapons in the inventory are used in the given order, the worn one is the baseline:\n{logs}");
-        var entries = System.Text.Json.JsonDocument.Parse(File.ReadAllText(progress)).RootElement.GetProperty("entries");
-        // The simulator gives a known item its catalog ID (QuestData/collected data), so entries are matched by weapon name.
-        var weaponEntries = entries.EnumerateObject().Where(p => p.Name != "Mage|10").ToList();
-        Assert(entries.TryGetProperty("Mage|10", out _) && weaponEntries.Count == 2 &&
-               weaponEntries.Select(p => p.Value.GetProperty("weaponName").GetString()).Order(StringComparer.Ordinal)
-                   .SequenceEqual(new[] { "Battle Baton", "Iron Spear" }),
-            $"One entry for the class and one per weapon, got [{string.Join(", ", entries.EnumerateObject().Select(p => p.Name))}]");
-        foreach (var (key, w) in weaponEntries.Select(p => (p.Name, p.Value)))
+        File.WriteAllText(data, System.Text.Json.JsonSerializer.Serialize(new
         {
-            Assert(key == $"Mage|10|w{w.GetProperty("weaponId").GetInt32()}" &&
-                   w.GetProperty("status").GetString() == "done" && w.GetProperty("activeSeconds").GetInt32() == 60 &&
-                   w.GetProperty("weaponRange").ValueKind == System.Text.Json.JsonValueKind.Null &&
-                   w.GetProperty("class").GetString() == "Mage" && w.GetProperty("scriptVersion").GetString() == "2",
-                $"{key}: done after WeaponPassMinutes of active time, keyed by the weapon ItemID, with the weapon fields: {w}");
+            SchemaVersion = SkuaSim.Collector.Models.GameDatabase.CurrentSchemaVersion,
+            Items = ranges.ToDictionary(r => r.Id.ToString(), r => new { ID = r.Id, r.Name, Category = "Sword", ItemGroup = "Weapon", ItemRange = r.Range })
+        }));
+        ItemSetup Weapon(int id, bool equipped = false) => new() { Name = ranges.Single(r => r.Id == id).Name, Id = id, Category = "Sword", Equipped = equipped };
+        Scenario Make(string progressPath, bool reset, double maxMinutes, params (string, object)[] options)
+        {
+            var s = ClassSampleScenario(progressPath, reset, maxMinutes,
+                new (string, object)[] { ("UltraPhase", false), ("FarmPhase", false), ("MiniBossPhase", false), ("RegenPhase", false) }.Concat(options).ToArray());
+            s.Player.Invulnerable = true; // no deaths: exact phase times; HP never drops, which the regeneration phase must cope with
+            s.Inventory.AddRange(new[] { Weapon(990601, equipped: true), Weapon(990602), Weapon(990603) });
+            s.Bank = new() { Weapon(990604), Weapon(990605), Weapon(990606), Weapon(990607) };
+            return s;
         }
-        Assert(entries.GetProperty("Mage|10").GetProperty("mana").GetProperty("status").GetString() == "done",
-            "The class entry carries the mana phase");
-        Assert(!File.ReadAllText(progress).Contains("SecretSampler", StringComparison.OrdinalIgnoreCase), "The progress file never holds the character name");
+        SimulationReport Run(Scenario s) => runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = s, GameDataPath = data });
+        List<string> WeaponNames(System.Text.Json.JsonElement entries, string status) => entries.EnumerateObject()
+            .Where(p => p.Name.Contains("|w") && p.Value.GetProperty("status").GetString() == status)
+            .Select(p => p.Value.GetProperty("weaponName").GetString()!).ToList();
+        string Names(IEnumerable<ItemSetup>? items) => string.Join(", ", (items ?? []).Select(i => i.Name ?? "").Where(n => n.StartsWith("Zz", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+        const string allBanked = "Zz High Staff, Zz Low Dagger, Zz Other Middle Bow, Zz Unread Polearm";
 
-        // 2. A version 1 progress file (class done, no mana phase, no weapons) resumes with only the missing steps.
-        var v1 = Path.Combine(dir, "progress_v1.json");
-        File.WriteAllText(v1, """
-        {"entries":{"Mage|10":{"class":"Mage","rank":10,"status":"done","activeSeconds":60,"deaths":0,"rotationSource":"none","mode":"Base","reason":null,"scriptVersion":"1","startUtc":"2026-01-01T12:00:00Z","endUtc":"2026-01-01T12:01:00Z"}},"scriptVersion":"1"}
+        // 1. By damage range: the lowest and the highest, both from the bank, which is looked through once.
+        var progress = Path.Combine(dir, "progress.json");
+        var scenario = Make(progress, true, 60);
+        scenario.Inventory.Add(new() { Name = "Rogue", Category = "Class", Quantity = ClassSampleRank10Cp });
+        var first = Run(scenario);
+        var logs = LogText(first);
+        Assert(first.Outcome == SimulationOutcome.Completed, $"The weapon pass run must complete ({first.Outcome}: {first.StopReason} {first.ExceptionText})");
+        Assert(logs.Contains("Checking the damage range of 4 bank weapon(s)") && logs.Contains("Other weapons: 2 (Zz Low Dagger, range 5; Zz High Staff, range 35)."),
+            $"The widest spread is chosen; the worn weapon's range and one without a range are left out:\n{logs}");
+        var root = ClassSampleProgress(progress);
+        var entries = root.GetProperty("entries");
+        Assert(entries.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(
+                new[] { "Mage|10", "Mage|10|w990604", "Mage|10|w990606", "Rogue|10", "Rogue|10|w990604", "Rogue|10|w990606" }),
+            $"One entry per class and per class and weapon, got [{string.Join(", ", entries.EnumerateObject().Select(p => p.Name))}]");
+        var low = entries.GetProperty("Mage|10|w990604");
+        Assert(low.GetProperty("status").GetString() == "done" && low.GetProperty("seconds").GetInt32() == 60 && low.GetProperty("weaponRange").GetInt32() == 5 &&
+               low.GetProperty("weaponId").GetInt32() == 990604 && low.GetProperty("class").GetString() == "Mage" && low.GetProperty("cell").GetString() == "r4" &&
+               low.GetProperty("modeUsed").GetString() == "Base" && low.GetProperty("scriptVersion").GetString() == "3",
+            $"A weapon entry has its weapon fields and the full phase time: {low}");
+        Assert(root.GetProperty("weaponRanges").EnumerateObject().Select(p => $"{p.Name}={p.Value}").SequenceEqual(new[] { "990604=5", "990605=20", "990606=35", "990607=-1" }) &&
+               !root.GetProperty("weaponsOutOfBank").EnumerateObject().Any(),
+            "The bank weapons' ranges are kept and none is still out of the bank");
+        Assert(Names(first.EndScenario!.Bank) == allBanked && first.EndScenario.Inventory.Any(i => i.Name == "Zz Worn Sword" && i.Equipped),
+            $"The bank weapons are banked again and the worn weapon is back on: {Names(first.EndScenario.Bank)} / {Names(first.EndScenario.Inventory)}\n{logs}");
+        // Equips happen out of combat, away from the dummy: no 2 minute wait between weapons.
+        Assert(first.VirtualDuration.TotalMinutes < 2 * 3 + 2.5, $"Six 1 min phases and the bank check must stay short, took {first.VirtualDuration}");
+
+        // 2. A stop while a bank weapon is in use: the next run does not check the bank again, finishes it and banks it.
+        var stopPath = Path.Combine(dir, "progress_stop.json");
+        var lowStart = DateTime.Parse(low.GetProperty("endUtc").GetString()!, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AdjustToUniversal) - first.StartUtc;
+        var stopped = Run(Make(stopPath, true, lowStart.TotalMinutes - 0.5));
+        var stopRoot = ClassSampleProgress(stopPath);
+        Assert(stopped.Outcome == SimulationOutcome.LimitReached && WeaponNames(stopRoot.GetProperty("entries"), "partial").SequenceEqual(new[] { "Zz Low Dagger" }) &&
+               stopRoot.GetProperty("weaponsOutOfBank").EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "990604" }),
+            $"The stopped weapon is partial and remembered as out of the bank: {stopRoot}\n{LogText(stopped)}");
+        var next = Make(stopPath, false, 60);
+        next.Inventory = stopped.EndScenario!.Inventory;
+        next.Bank = stopped.EndScenario.Bank;
+        Assert(next.Inventory.Any(i => i.Name == "Zz Low Dagger"), "After a stop the weapon is still in the inventory");
+        var resumed = Run(next);
+        Assert(resumed.Outcome == SimulationOutcome.Completed && !LogText(resumed).Contains("Checking the damage range") && !LogText(resumed).Contains(": 1 target,") &&
+               WeaponNames(ClassSampleProgress(stopPath).GetProperty("entries"), "done").Count == 2 && Names(resumed.EndScenario!.Bank) == allBanked,
+            $"The next run finishes the weapons and banks them all ({Names(resumed.EndScenario?.Bank)}):\n{LogText(resumed)}");
+
+        // 3. Named weapons: the given order; the worn one and an unknown name are left out.
+        var named = Path.Combine(dir, "progress_named.json");
+        var namedRun = Run(Make(named, true, 60, ("WeaponPassWeapons", "Zz Middle Mace, Not An Owned Blade, Zz Unread Polearm, Zz Worn Sword")));
+        Assert(namedRun.Outcome == SimulationOutcome.Completed && LogText(namedRun).Contains("Weapon \"Not An Owned Blade\" is not a usable weapon in the inventory or the bank; left out.") &&
+               LogText(namedRun).Contains("Other weapons: 2 (Zz Middle Mace, range 20; Zz Unread Polearm, range unknown).") &&
+               WeaponNames(ClassSampleProgress(named).GetProperty("entries"), "done").SequenceEqual(new[] { "Zz Middle Mace", "Zz Unread Polearm" }),
+            $"The named weapons are used in the given order:\n{LogText(namedRun)}");
+
+        // 4. Older progress files (the shapes versions 1 and 2 wrote): a long enough main sample and a done weapon still
+        // count; a shorter main sample is done again; the version 2 mana phase does not replace the regeneration phase.
+        var v2 = Path.Combine(dir, "progress_v2.json");
+        File.WriteAllText(v2, """
+        {"entries":{
+          "Mage|10":{"class":"Mage","rank":10,"status":"done","activeSeconds":300,"deaths":0,"rotationSource":"UserAdvancedSkills","mode":"Base","reason":null,"scriptVersion":"2","startUtc":"2026-01-01T12:00:00Z","endUtc":"2026-01-01T12:05:00Z",
+            "mana":{"status":"done","autoSeconds":30,"manaAfterAuto":100,"spendSeconds":20,"manaAfterSpend":100,"idleSeconds":30,"manaAfterIdle":100,"maxMana":100,"deaths":0}},
+          "Mage|10|w990604":{"class":"Mage","rank":10,"status":"done","activeSeconds":120,"deaths":0,"rotationSource":"UserAdvancedSkills","mode":"Base","reason":null,"scriptVersion":"2","startUtc":"2026-01-01T12:05:00Z","endUtc":"2026-01-01T12:07:00Z","weaponId":990604,"weaponName":"Zz Low Dagger","weaponRange":5},
+          "Rogue|10":{"class":"Rogue","rank":10,"status":"partial","activeSeconds":20,"deaths":0,"rotationSource":"none","mode":"Base","reason":"script stopped","scriptVersion":"1","startUtc":"2026-01-01T12:10:00Z","endUtc":"2026-01-01T12:11:00Z"}
+        },"scriptVersion":"2"}
         """);
-        var resumed = Run(Make(v1, reset: false, weapons: "Iron Spear"));
-        var resumedLogs = Logs(resumed);
-        Assert(resumed.Outcome == SimulationOutcome.Completed && !resumedLogs.Contains("sampling 1 min.") &&
-               resumedLogs.Contains("mana phase") && resumedLogs.Contains("weapon pass with Iron Spear"),
-            $"A done class is not sampled again; its missing mana phase and weapon run are done:\n{resumedLogs}");
-        var v1Entries = System.Text.Json.JsonDocument.Parse(File.ReadAllText(v1)).RootElement.GetProperty("entries");
-        Assert(v1Entries.GetProperty("Mage|10").GetProperty("activeSeconds").GetInt32() == 60 &&
-               v1Entries.GetProperty("Mage|10").GetProperty("mana").GetProperty("status").GetString() == "done" &&
-               v1Entries.EnumerateObject().Count(p => p.Name.StartsWith("Mage|10|w", StringComparison.Ordinal) &&
-                   p.Value.GetProperty("weaponName").GetString() == "Iron Spear" && p.Value.GetProperty("status").GetString() == "done") == 1,
-            "The version 1 entry is kept and gains the mana phase and the weapon entry");
-        Console.WriteLine("   OK: weapon pass per named weapon (baseline and unknown names left out), mana phase in the entry, v1 progress resumed");
+        var old = Make(v2, false, 60, ("RegenPhase", true));
+        old.Inventory.Add(new() { Name = "Rogue", Category = "Class", Quantity = ClassSampleRank10Cp });
+        var oldRun = Run(old);
+        var oldLogs = LogText(oldRun);
+        var oldEntries = ClassSampleProgress(v2).GetProperty("entries");
+        Assert(oldRun.Outcome == SimulationOutcome.Completed && !oldLogs.Contains("Mage (rank 10): 1 target") && oldLogs.Contains("Rogue (rank 10): 1 target, 60 s") &&
+               !oldLogs.Contains("Mage (rank 10): weapon Zz Low Dagger") && oldLogs.Contains("Mage (rank 10): weapon Zz High Staff"),
+            $"Only what is missing is done:\n{oldLogs}");
+        var oldMage = oldEntries.GetProperty("Mage|10");
+        Assert(oldMage.GetProperty("phases").GetProperty("main").GetProperty("seconds").GetInt32() == 300 &&
+               oldMage.GetProperty("phases").GetProperty("main").GetProperty("reason").GetString() == "from version 2" &&
+               oldMage.GetProperty("phases").GetProperty("regen").GetProperty("status").GetString() == "done" &&
+               oldMage.GetProperty("mana").GetProperty("idleSeconds").GetInt32() == 30 && oldMage.GetProperty("status").GetString() == "done",
+            $"The version 2 entry is kept and gains the missing phase: {oldMage}");
+
+        // 5. A damaged file starts over instead of stopping the script.
+        var broken = Path.Combine(dir, "progress_broken.json");
+        File.WriteAllText(broken, "{ \"entries\": ");
+        var brokenRun = Run(Make(broken, false, 60, ("WeaponPass", false)));
+        Assert(brokenRun.Outcome == SimulationOutcome.Completed && LogText(brokenRun).Contains("Progress file unreadable") &&
+               ClassSampleProgress(broken).GetProperty("entries").GetProperty("Mage|10").GetProperty("status").GetString() == "done",
+            $"An unreadable progress file starts over:\n{LogText(brokenRun)}");
+        Console.WriteLine("   OK: lowest and highest range used and banked again, bank checked once, stopped weapon finished by the next run, named weapons, v1/v2 progress resumed");
     }
 
     private static void TestClassOnlyContributions(string tempDir)
@@ -2859,14 +2886,75 @@ internal static class CoreTests
                           $"{first.Quests.DailiesCompleted.Count} dailies, {first.Options.Count} options, 3 private values left out), bug report filled");
     }
 
+    private const string ClassSampleUser = "SecretSampler";
+    private const int ClassSampleRank10Cp = 302_500; // CP of rank 10: the script keys progress by "class|rank" from the item's CP
+
+    /// <summary>
+    /// A level 100 member in battleon with /classhall as the Collector captured it (gamedata.json Maps/classhall: cells,
+    /// dummies, MonsterIDs, levels and max HP), and the sampler's options.
+    /// </summary>
+    private static Scenario ClassSampleScenario(string progressPath, bool reset, double maxVirtualMinutes, params (string Name, object Value)[] options)
+    {
+        MonsterSetup Dummy(string name, string cell, int id, int count, int maxHp, int level) =>
+            new() { Name = name, Cell = cell, Id = id, Count = count, MaxHP = maxHp, Level = level };
+        var scenario = new Scenario
+        {
+            Name = "Class sample test",
+            Player = new PlayerSetup
+            {
+                Username = ClassSampleUser, Level = 100, Gold = 0, IsMember = true, Class = "Mage", ClassRank = 10,
+                InventorySlots = 40, BankSlots = 30
+            },
+            Location = new LocationSetup { Map = "battleon", Cell = "Enter", Pad = "Spawn" },
+            Inventory = new() { new() { Name = "Mage", Category = "Class", Quantity = ClassSampleRank10Cp, Equipped = true } },
+            Maps = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["classhall"] = new MapSetup
+                {
+                    Cells = new() { "Enter", "Wait", "r2", "r3", "r4", "r4c", "r4d", "r4e", "r4f", "r4g", "r4h", "Cut1", "Blank" },
+                    Monsters = new()
+                    {
+                        Dummy("Testing Dummy", "r4", 4494, 1, 100_000_000, 75), Dummy("Boss Dummy", "r4c", 4495, 1, 1_000_000, 50),
+                        Dummy("Mob Dummy", "r4d", 5139, 3, 4_000, 30), Dummy("Mob Dummy", "r4e", 5139, 6, 4_000, 30),
+                        Dummy("Elite Dummy", "r4f", 4493, 3, 12_500, 55), Dummy("Mini Boss Dummy", "r4g", 4911, 3, 50_000, 65),
+                        Dummy("Ultra Dummy", "r4h", 3791, 1, 10_000_000, 100)
+                    }
+                }
+            },
+            Options = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["MinutesPerPhase"] = System.Text.Json.JsonSerializer.SerializeToElement(1),
+                ["ProgressPath"] = System.Text.Json.JsonSerializer.SerializeToElement(progressPath),
+                ["ResetProgress"] = System.Text.Json.JsonSerializer.SerializeToElement(reset)
+            },
+            Limits = new LimitsSetup { MaxVirtualMinutes = maxVirtualMinutes, StallRealSeconds = 30 }
+        };
+        foreach (var (name, value) in options)
+            scenario.Options[name] = System.Text.Json.JsonSerializer.SerializeToElement(value);
+        return scenario;
+    }
+
+    private static System.Text.Json.JsonElement ClassSampleProgress(string path)
+    {
+        var text = File.ReadAllText(path);
+        Assert(!text.Contains(ClassSampleUser, StringComparison.OrdinalIgnoreCase), "The progress file must never contain the account/character name");
+        return System.Text.Json.JsonDocument.Parse(text).RootElement;
+    }
+
+    private static string LogText(SimulationReport r) => string.Join("\n", r.ScriptLogs.Select(l => l.Text));
+
     private static void TestClassSampleScript(SimulationRunner runner, string tempDir)
     {
         Console.WriteLine("29. Testing the class sample tool script (tools/skua/SkuaSim_ClassSample.cs)...");
-        var script = RepoFile("tools", "skua", "SkuaSim_ClassSample.cs");
         var dir = Path.Combine(tempDir, "class_sample");
         Directory.CreateDirectory(dir);
-        const string username = "SecretSampler";
-        const int rank10Cp = 302_500; // CP of rank 10: the script keys progress by "class|rank" from the item's CP
+        // The script itself, plus a probe: "Rest packets" is on before the run and logged after the sampler's stop handler.
+        var source = File.ReadAllText(RepoFile("tools", "skua", "SkuaSim_ClassSample.cs"));
+        const string readsOption = "var restPackets = Bot.Options.RestPackets;", subscribes = "Bot.Events.ScriptStopping += RestoreRestPackets;";
+        Assert(source.Contains(readsOption) && source.Contains(subscribes), "The probe's anchor lines must exist in the script");
+        var script = Path.Combine(dir, "ClassSampleProbe.cs");
+        File.WriteAllText(script, source.Replace(readsOption, "Bot.Options.RestPackets = true; " + readsOption)
+            .Replace(subscribes, subscribes + " Bot.Events.ScriptStopping += _ => { Bot.Log($\"PROBE rest={Bot.Options.RestPackets}\"); return true; };"));
 
         // Every run reads one copy of the live gamedata.json, so a Collector flush during the test cannot change the
         // combat data between the runs that are compared.
@@ -2877,113 +2965,110 @@ internal static class CoreTests
             pinnedData = Path.Combine(dir, "gamedata.json");
             File.Copy(liveData, pinnedData);
         }
-        SimulationReport Run(Scenario s) => runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = s, GameDataPath = pinnedData });
-
-        // Based on scenarios/class_sample.json. /classhall and its Testing Dummy come from the Collector's gamedata v4
-        // backup (gamedata.v4-backup-20261129-185012.json, Maps/classhall: file Classhall/town-classhallhub-5Apr24.swf,
-        // Monsters["1"] MonsterID 4494, level 75, MaxHP 100,000,000, cell r4, pads Left/Right).
-        Scenario Make(string progressPath, bool reset, int minutes, double maxVirtualMinutes) => new()
+        var trace = Path.Combine(dir, "trace.jsonl");
+        SimulationReport Run(Scenario s, string? tracePath = null) =>
+            runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = s, GameDataPath = pinnedData, TraceOutputPath = tracePath });
+        // ArchMage is the class with a Farm mode in Skua's AdvancedSkills.json; Mage and Warrior have only Base.
+        Scenario Make(string progressPath, bool reset, double maxVirtualMinutes)
         {
-            Name = "Class sample test",
-            Player = new PlayerSetup
-            {
-                Username = username, Level = 100, Gold = 0, IsMember = true, Class = "Mage", ClassRank = 10,
-                InventorySlots = 40, BankSlots = 30
-            },
-            Location = new LocationSetup { Map = "battleon", Cell = "Enter", Pad = "Spawn" },
-            Inventory = new()
-            {
-                new() { Name = "Mage", Category = "Class", Quantity = rank10Cp, Equipped = true },
-                new() { Name = "Rogue", Category = "Class", Quantity = rank10Cp }
-            },
-            Bank = new() { new() { Name = "Warrior", Category = "Class", Quantity = rank10Cp } },
-            Maps = new(StringComparer.OrdinalIgnoreCase)
-            {
-                ["classhall"] = new MapSetup
-                {
-                    Cells = new() { "Enter", "Wait", "r2", "r3", "r4", "r4c", "r4d", "r4e", "r4f", "r4g", "r4h", "Cut1", "Blank" },
-                    Monsters = new() { new() { Name = "Testing Dummy", Cell = "r4", Id = 4494, Count = 1, MaxHP = 100_000_000, Level = 75 } }
-                }
-            },
-            Options = new(StringComparer.OrdinalIgnoreCase)
-            {
-                ["MinutesPerClass"] = System.Text.Json.JsonSerializer.SerializeToElement(minutes),
-                ["WallCapMinutes"] = System.Text.Json.JsonSerializer.SerializeToElement(Math.Max(10, minutes * 3)),
-                ["ProgressPath"] = System.Text.Json.JsonSerializer.SerializeToElement(progressPath),
-                ["ResetProgress"] = System.Text.Json.JsonSerializer.SerializeToElement(reset)
-            },
-            Limits = new LimitsSetup { MaxVirtualMinutes = maxVirtualMinutes, StallRealSeconds = 30 }
+            var s = ClassSampleScenario(progressPath, reset, maxVirtualMinutes, ("BossPhase", true), ("MobPhase", true), ("ElitePhase", true), ("WeaponPass", false));
+            s.Inventory.Add(new() { Name = "ArchMage", Category = "Class", Quantity = ClassSampleRank10Cp });
+            s.Bank = new() { new() { Name = "Warrior", Category = "Class", Quantity = ClassSampleRank10Cp } };
+            return s;
+        }
+        System.Text.Json.JsonElement Entries(string path) => ClassSampleProgress(path).GetProperty("entries");
+        var cells = new Dictionary<string, (string Cell, string Mode)>
+        {
+            ["main"] = ("r4", "Base"), ["ultra"] = ("r4h", "Base"), ["boss"] = ("r4c", "Base"), ["farm6"] = ("r4e", "Farm"),
+            ["farm3"] = ("r4d", "Farm"), ["elite3"] = ("r4f", "Farm"), ["miniboss3"] = ("r4g", "Farm")
         };
 
-        string Logs(SimulationReport r) => string.Join("\n", r.ScriptLogs.Select(l => l.Text));
-        System.Text.Json.JsonElement Entries(string path) =>
-            System.Text.Json.JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("entries");
-        void AssertPrivate(string path)
-        {
-            var text = File.ReadAllText(path);
-            Assert(!text.Contains(username, StringComparison.OrdinalIgnoreCase),
-                "The progress file must never contain the account/character name");
-        }
-
-        // 1-2. Three classes (worn, inventory, bank) are all sampled, each in its own private room.
+        // 1. Three classes (worn, inventory, bank): every phase, in one private room (nobody else comes in).
         var progress = Path.Combine(dir, "progress_a.json");
-        var first = Run(Make(progress, reset: true, minutes: 2, maxVirtualMinutes: 60));
+        var first = Run(Make(progress, reset: true, maxVirtualMinutes: 120), trace);
         Assert(first.Outcome == SimulationOutcome.Completed, $"The class sample must complete ({first.Outcome}: {first.StopReason} {first.ExceptionText})");
-        var logs = Logs(first);
-        Assert(logs.Contains("[ClassSample] 3 classes, 2 min each"), $"The script must find the 3 classes (inventory + bank):\n{logs}");
+        var logs = LogText(first);
+        Assert(logs.Contains("[ClassSample] 3 classes found, 3 to do; 1 min per phase, about ") && logs.Contains(" min per class, about ") && logs.Contains(" h) in total."),
+            $"The script must find the 3 classes (inventory + bank) and say how long it takes:\n{logs}");
         Assert(logs.Contains("[ClassSample] All classes sampled."), "The script must reach its end");
+        Assert(logs.Contains("PROBE rest=True"), $"The user's Rest packets option must be back after the run:\n{logs}");
         var entries = Entries(progress);
-        Assert(entries.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(new[] { "Mage|10", "Rogue|10", "Warrior|10" }),
+        Assert(entries.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(new[] { "ArchMage|10", "Mage|10", "Warrior|10" }),
             $"Expected one entry per class|rank, got [{string.Join(", ", entries.EnumerateObject().Select(p => p.Name))}]");
         foreach (var e in entries.EnumerateObject())
         {
             var v = e.Value;
-            Assert(v.GetProperty("status").GetString() == "done", $"{e.Name} must be done, got {v.GetProperty("status")}");
-            Assert(v.GetProperty("activeSeconds").GetInt32() == 2 * 60, $"{e.Name} must be sampled for exactly MinutesPerClass*60 active seconds, got {v.GetProperty("activeSeconds")}");
-            Assert(v.GetProperty("reason").ValueKind == System.Text.Json.JsonValueKind.Null, $"A done class has no reason ({e.Name})");
-            Assert(v.GetProperty("mode").GetString() == "Base" && v.GetProperty("rank").GetInt32() == 10 &&
-                   v.GetProperty("class").GetString() == e.Name.Split('|')[0], $"{e.Name}: class/rank/mode fields");
+            Assert(v.GetProperty("status").GetString() == "done" && v.GetProperty("reason").ValueKind == System.Text.Json.JsonValueKind.Null &&
+                   v.GetProperty("rank").GetInt32() == 10 && v.GetProperty("class").GetString() == e.Name.Split('|')[0] && v.GetProperty("scriptVersion").GetString() == "3",
+                $"{e.Name}: the entry's fields: {v}");
             Assert(v.GetProperty("rotationSource").GetString() is "UserAdvancedSkills" or "AdvancedSkills" or "none",
                 $"{e.Name}: rotationSource must be one of the three documented values");
-            Assert(v.GetProperty("deaths").GetInt32() >= 0, $"{e.Name}: deaths must be recorded");
-            // Version 2: the mana phase (default 30 s auto attack only, the rotation, 30 s idle) is recorded in the entry.
-            var mana = v.GetProperty("mana");
-            Assert(mana.GetProperty("status").GetString() == "done" && mana.GetProperty("autoSeconds").GetInt32() >= 30 &&
-                   mana.GetProperty("idleSeconds").GetInt32() >= 30 && mana.GetProperty("spendSeconds").GetInt32() <= 20 &&
-                   mana.GetProperty("maxMana").GetInt32() > 0,
-                $"{e.Name}: the mana phase must be done with its step times: {mana}");
-            Assert(DateTime.Parse(v.GetProperty("startUtc").GetString()!).Year == 2026 &&
-                   string.CompareOrdinal(v.GetProperty("startUtc").GetString(), v.GetProperty("endUtc").GetString()) < 0,
-                $"{e.Name}: start/end must be the virtual scenario time, start before end");
+            var phases = v.GetProperty("phases");
+            Assert(phases.EnumerateObject().Select(p => p.Name).SequenceEqual(cells.Keys.Append("regen")),
+                $"{e.Name}: every enabled phase, in order: {string.Join(", ", phases.EnumerateObject().Select(p => p.Name))}");
+            foreach (var (key, (cell, mode)) in cells)
+            {
+                var p = phases.GetProperty(key);
+                var fullTime = p.GetProperty("seconds").GetInt32() == 60 && p.GetProperty("reason").ValueKind == System.Text.Json.JsonValueKind.Null;
+                var died = p.GetProperty("deaths").GetInt32() >= 3 && p.GetProperty("reason").GetString()?.StartsWith("time cap reached after", StringComparison.Ordinal) == true;
+                Assert(p.GetProperty("status").GetString() == "done" && (fullTime || died) && p.GetProperty("wallSeconds").GetInt32() <= 60 + 120 + 15,
+                    $"{e.Name} {key}: done after the phase length, or after its time cap when the class keeps dying: {p}");
+                var used = mode == "Farm" && e.Name.StartsWith("ArchMage", StringComparison.Ordinal) ? "Farm" : "Base";
+                Assert(p.GetProperty("cell").GetString() == cell && p.GetProperty("modeRequested").GetString() == mode && p.GetProperty("modeUsed").GetString() == used,
+                    $"{e.Name} {key}: cell {cell}, asked {mode}, used {used}: {p}");
+                Assert(p.GetProperty("startUtc").GetString()!.StartsWith("2026-01-01T", StringComparison.Ordinal) &&
+                       string.CompareOrdinal(p.GetProperty("startUtc").GetString(), p.GetProperty("endUtc").GetString()) < 0,
+                    $"{e.Name} {key}: start/end must be the virtual scenario time, start before end");
+            }
+            Assert(phases.GetProperty("main").GetProperty("seconds").GetInt32() == 60, $"{e.Name}: the Testing Dummy phase lasts its full time");
+            var regen = phases.GetProperty("regen");
+            var steps = regen.GetProperty("steps");
+            Assert(regen.GetProperty("status").GetString() == "done" &&
+                   steps.EnumerateObject().Select(s => s.Name).SequenceEqual(new[] { "autoOnly", "combatNoAttack", "idle", "manualRest", "restPackets" }),
+                $"{e.Name}: the five regeneration steps in order: {regen}");
+            foreach (var step in steps.EnumerateObject())
+            {
+                var end = step.Value.GetProperty("end").GetString();
+                Assert(end == "time" && step.Value.GetProperty("seconds").GetInt32() == 12 ||
+                       end == "full" && step.Name is "idle" or "manualRest" or "restPackets" &&
+                       step.Value.GetProperty("hpEnd").GetInt32() == step.Value.GetProperty("hpMax").GetInt32(),
+                    $"{e.Name} {step.Name}: a fifth of the phase, or until HP and mana are full: {step.Value}");
+                Assert(step.Value.GetProperty("hpBelowMax").GetBoolean() == step.Value.GetProperty("hpStart").GetInt32() < step.Value.GetProperty("hpMax").GetInt32(),
+                    $"{e.Name} {step.Name}: says whether HP started below its maximum");
+            }
+            // ArchMage heals itself in the simulator, so its HP cannot be kept down: its phase still ends normally.
+            Assert((e.Name != "Mage|10" || steps.GetProperty("idle").GetProperty("hpBelowMax").GetBoolean()) &&
+                   steps.GetProperty("manualRest").GetProperty("restRequests").GetInt32() >= 1 && steps.GetProperty("combatNoAttack").GetProperty("attacks").GetInt32() >= 1,
+                $"{e.Name}: HP is really below its maximum when its return is measured: {steps}");
         }
+        // The mode the progress file reports is the one Skua's loader (here the simulator's) really started.
+        var rotations = File.ReadLines(trace).Where(l => l.Contains("rotation loaded", StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert(rotations.Any(l => l.Contains("ArchMage") && l.Contains("Farm")), $"ArchMage's Farm rotation must really run: {string.Join("\n", rotations.Distinct().Take(8))}");
         var rooms = System.Text.RegularExpressions.Regex.Matches(logs, @"\[ClassSample\] Joined classhall-(\d+)\.")
             .Select(m => m.Groups[1].Value).ToList();
-        Assert(rooms.Count == 3 && rooms.Distinct().Count() == 3 && rooms.All(r => int.Parse(r) is >= 100000 and < 1000000),
-            $"Each class must get its own new private /classhall room, got [{string.Join(", ", rooms)}]");
-        Assert(System.Text.RegularExpressions.Regex.Matches(logs, @"sampling 2 min\.").Count == 3, "Each class must be sampled once");
-        AssertPrivate(progress);
+        Assert(rooms.Count == 1 && int.Parse(rooms[0]) is >= 100000 and < 1000000,
+            $"One private /classhall room is enough while nobody joins it, got [{string.Join(", ", rooms)}]");
+        Assert(first.EndScenario!.Inventory.Single(i => i.Equipped && i.Category == "Class").Name == "Mage", "The class worn before the run is back on");
         var firstJson = File.ReadAllText(progress);
 
-        // 3. Resume: a second run without ResetProgress samples nothing again and leaves the file as it was.
-        var resumed = Run(Make(progress, reset: false, minutes: 2, maxVirtualMinutes: 60));
+        // 2. Resume: a second run without ResetProgress samples nothing again and leaves the file as it was.
+        var resumed = Run(Make(progress, reset: false, maxVirtualMinutes: 60));
         Assert(resumed.Outcome == SimulationOutcome.Completed, $"The resumed run must complete ({resumed.Outcome}: {resumed.StopReason} {resumed.ExceptionText})");
-        var resumedLogs = Logs(resumed);
-        // The script checks "class|rank" from the item's CP before joining a room, and again with the worn rank after
-        // equipping. A class item's quantity is its CP (test 30), so the first check already skips: no room is joined.
-        Assert(!resumedLogs.Contains("sampling"), $"A resumed run must not sample a class already done:\n{resumedLogs}");
-        Assert(!resumedLogs.Contains("Joined classhall-"), $"The CP check must skip a done class before joining a room:\n{resumedLogs}");
+        var resumedLogs = LogText(resumed);
+        // The script checks "class|rank" from the item's CP before joining a room. A class item's quantity is its CP (test 30).
+        Assert(resumedLogs.Contains("3 classes found, 0 to do") && !resumedLogs.Contains("Joined classhall-"), $"Nothing is left to do:\n{resumedLogs}");
         Assert(System.Text.RegularExpressions.Regex.Matches(resumedLogs, @"\(rank 10\) already done, skipped\.").Count == 3,
             "Every class must be reported as already done");
         Assert(File.ReadAllText(progress) == firstJson, "A resumed run with nothing to do must not rewrite the progress");
 
-        // 7. Determinism: the same scenario and seed write the same progress JSON (start/end are virtual time).
+        // 3. Determinism: the same scenario and seed write the same progress JSON (start/end are virtual time).
         var progressB = Path.Combine(dir, "progress_b.json");
-        var again = Run(Make(progressB, reset: true, minutes: 2, maxVirtualMinutes: 60));
+        var again = Run(Make(progressB, reset: true, maxVirtualMinutes: 120));
         Assert(again.Outcome == SimulationOutcome.Completed, $"The repeated run must complete ({again.Outcome})");
         Assert(File.ReadAllText(progressB) == firstJson, "Two runs with the same seed must write the same progress JSON");
         // The rooms come from the script's "private readonly Random _rng = new()" field: the clock is bound before the
         // script class is created, so that field is seeded from the run seed too.
-        Assert(System.Text.RegularExpressions.Regex.Matches(Logs(again), @"Joined classhall-(\d+)\.").Select(m => m.Groups[1].Value).SequenceEqual(rooms),
+        Assert(System.Text.RegularExpressions.Regex.Matches(LogText(again), @"Joined classhall-(\d+)\.").Select(m => m.Groups[1].Value).SequenceEqual(rooms),
             "Two runs with the same seed must pick the same private rooms");
 
         // Minimal regression for that: a Random created by a field initializer repeats with the seed and follows it.
@@ -3012,59 +3097,82 @@ internal static class CoreTests
         Assert(fieldA != FieldRandom(8), "A field-initializer Random must be seeded from the run seed");
 
         // 4. Edge cases: a member-only class on a free account, and a banked class with a full inventory.
-        var edges = Make(Path.Combine(dir, "progress_edges.json"), reset: true, minutes: 1, maxVirtualMinutes: 60);
+        var edges = ClassSampleScenario(Path.Combine(dir, "progress_edges.json"), true, 60,
+            ("UltraPhase", false), ("FarmPhase", false), ("MiniBossPhase", false), ("RegenPhase", false), ("WeaponPass", false));
+        edges.Bank = new() { new() { Name = "Warrior", Category = "Class", Quantity = ClassSampleRank10Cp } };
         edges.Player.IsMember = false;
         edges.Player.CompleteEquipment = false;
         edges.Player.InventorySlots = 3; // exactly the three items below: no free slot for the banked Warrior
         edges.Inventory = new()
         {
-            new() { Name = "Mage", Category = "Class", Quantity = rank10Cp, Equipped = true },
+            new() { Name = "Mage", Category = "Class", Quantity = ClassSampleRank10Cp, Equipped = true },
             // Test-only names: the script only reads the member flag (bUpg) before skipping; the blade keeps SkuaSim
             // from adding its own weapon, so the slot count is exact.
-            new() { Name = "Zz Member Class", Category = "Class", Quantity = rank10Cp, Member = true },
+            new() { Name = "Zz Member Class", Category = "Class", Quantity = ClassSampleRank10Cp, Member = true },
             new() { Name = "Zz Sample Blade", Category = "Sword", Equipped = true }
         };
         var edgeRun = Run(edges);
         Assert(edgeRun.Outcome == SimulationOutcome.Completed, $"The edge-case run must complete ({edgeRun.Outcome}: {edgeRun.StopReason} {edgeRun.ExceptionText})");
-        var edgeLogs = Logs(edgeRun);
+        var edgeLogs = LogText(edgeRun);
         var edgeEntries = Entries(edges.Options["ProgressPath"].GetString()!);
         Assert(edgeEntries.EnumerateObject().Count() == 3, $"One entry per class:\n{edgeLogs}");
         // Skipped classes are keyed by the rank read from the item's CP (never equipped), so match on the class name.
-        string Field(string cls, string name) => edgeEntries.EnumerateObject()
-            .Where(e => e.Name.StartsWith(cls + "|", StringComparison.Ordinal)).Select(e => e.Value.GetProperty(name).ToString()).SingleOrDefault() ?? "(missing)";
-        Assert(Field("Zz Member Class", "status") == "skipped" && Field("Zz Member Class", "reason") == "member-only class, not a member" &&
-               Field("Zz Member Class", "activeSeconds") == "0",
+        System.Text.Json.JsonElement Entry(string cls) => edgeEntries.EnumerateObject().Single(e => e.Name.StartsWith(cls + "|", StringComparison.Ordinal)).Value;
+        Assert(Entry("Zz Member Class").GetProperty("status").GetString() == "skipped" && !Entry("Zz Member Class").TryGetProperty("phases", out _) &&
+               Entry("Zz Member Class").GetProperty("reason").GetString() == "member-only class, not a member",
             $"A member-only class on a free account must be skipped:\n{edgeLogs}");
-        Assert(Field("Warrior", "status") == "skipped" && Field("Warrior", "reason").StartsWith("inventory full", StringComparison.Ordinal) &&
-               Field("Warrior", "activeSeconds") == "0",
+        Assert(Entry("Warrior").GetProperty("status").GetString() == "skipped" && !Entry("Warrior").TryGetProperty("phases", out _) &&
+               Entry("Warrior").GetProperty("reason").GetString()!.StartsWith("inventory full", StringComparison.Ordinal),
             $"A banked class with a full inventory must be skipped with 'inventory full...':\n{edgeLogs}");
-        Assert(Field("Mage", "status") == "done", $"The worn class still runs on a free account with a full inventory:\n{edgeLogs}");
+        Assert(Entry("Mage").GetProperty("status").GetString() == "done" &&
+               Entry("Mage").GetProperty("phases").EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "main" }),
+            $"The worn class still runs on a free account with a full inventory, with only the phases that are on:\n{edgeLogs}");
         Assert(edgeRun.EndScenario?.Bank.Any(i => i.Name == "Warrior") ?? true, "A skipped banked class must stay in the bank");
-        Assert(System.Text.RegularExpressions.Regex.Matches(edgeLogs, @"Joined classhall-").Count == 1, "Skipped classes must not join a room");
-        AssertPrivate(edges.Options["ProgressPath"].GetString()!);
 
-        // 5. Stop in the middle (virtual-minute limit inside the first class): saved as partial "script stopped", never done.
+        // 5. Stop in the middle of a phase (virtual-minute limit): the phases before it stay done, the stopped one is
+        // saved as partial and the next run only adds the time it still misses.
         var stopPath = Path.Combine(dir, "progress_stop.json");
-        var stopped = Run(Make(stopPath, reset: true, minutes: 5, maxVirtualMinutes: 3));
+        Scenario Short(bool reset, double max) => ClassSampleScenario(stopPath, reset, max, ("UltraPhase", false), ("WeaponPass", false));
+        var stopped = Run(Short(true, 1.7));
         Assert(stopped.Outcome == SimulationOutcome.LimitReached, $"The stopped run must end at the virtual limit, got {stopped.Outcome}: {stopped.StopReason}");
-        Assert(File.Exists(stopPath), $"A stop in the middle of a class must still save it:\n{Logs(stopped)}");
-        var stopEntries = Entries(stopPath).EnumerateObject().ToList();
-        Assert(stopEntries.Count == 1 && stopEntries[0].Name == "Mage|10", $"Only the class being sampled is saved, got [{string.Join(", ", stopEntries.Select(e => e.Name))}]");
-        var stopEntry = stopEntries[0].Value;
-        Assert(stopEntry.GetProperty("status").GetString() == "partial" && stopEntry.GetProperty("reason").GetString() == "script stopped",
-            $"A stopped class must be partial with reason 'script stopped', got {stopEntry}");
-        var partialSeconds = stopEntry.GetProperty("activeSeconds").GetInt32();
-        Assert(partialSeconds is >= 0 and < 5 * 60, $"A partial class has less than MinutesPerClass*60 active seconds, got {partialSeconds}");
-        AssertPrivate(stopPath);
-
-        // A later run resumes the partial class (only "done" is skipped).
-        var afterStop = Run(Make(stopPath, reset: false, minutes: 1, maxVirtualMinutes: 60));
+        Assert(File.Exists(stopPath), $"A stop in the middle of a class must still save it:\n{LogText(stopped)}");
+        Assert(LogText(stopped).Contains("PROBE rest=True"), "The user's Rest packets option must be back after a stop too");
+        var stopEntry = Entries(stopPath).GetProperty("Mage|10");
+        var stopPhases = stopEntry.GetProperty("phases");
+        Assert(stopEntry.GetProperty("status").GetString() == "partial" &&
+               stopPhases.EnumerateObject().Select(p => $"{p.Name}:{p.Value.GetProperty("status").GetString()}").SequenceEqual(new[] { "main:done", "farm6:partial" }) &&
+               stopPhases.GetProperty("farm6").GetProperty("reason").GetString() == "script stopped",
+            $"The finished phase is done and the stopped one partial, got {stopEntry}");
+        var partialSeconds = stopPhases.GetProperty("farm6").GetProperty("seconds").GetInt32();
+        Assert(partialSeconds is > 0 and < 60, $"A partial phase has less than its full time, got {partialSeconds}");
+        var mainBefore = stopPhases.GetProperty("main").ToString();
+        var afterStop = Run(Short(false, 60));
         Assert(afterStop.Outcome == SimulationOutcome.Completed, $"The run after a stop must complete ({afterStop.Outcome})");
-        Assert(Entries(stopPath).EnumerateObject().All(e => e.Value.GetProperty("status").GetString() == "done") && Entries(stopPath).EnumerateObject().Count() == 3,
-            "A partial class must be sampled again on the next run");
+        Assert(LogText(afterStop).Contains($"6 targets, {60 - partialSeconds} s,") && !LogText(afterStop).Contains(": 1 target,"),
+            $"The next run only adds the missing time of the stopped phase:\n{LogText(afterStop)}");
+        var after = Entries(stopPath).GetProperty("Mage|10");
+        Assert(after.GetProperty("status").GetString() == "done" && after.GetProperty("phases").GetProperty("main").ToString() == mainBefore &&
+               after.GetProperty("phases").GetProperty("farm6").GetProperty("seconds").GetInt32() == 60 &&
+               after.GetProperty("phases").GetProperty("regen").GetProperty("status").GetString() == "done",
+            $"The class is complete after the second run: {after}");
 
-        Console.WriteLine($"   OK: 3 classes done in rooms {string.Join("/", rooms)}, resume skipped all, member-only and full-inventory skipped, " +
-                          $"stop saved partial ({partialSeconds} s), progress deterministic and free of the name");
+        // 6. A stop inside the regeneration phase's last step, while the script has "Rest packets" switched on.
+        var regenPath = Path.Combine(dir, "progress_regen_stop.json");
+        Scenario RegenOnly(double max) => ClassSampleScenario(regenPath, true, max,
+            ("MainPhase", false), ("UltraPhase", false), ("FarmPhase", false), ("MiniBossPhase", false), ("WeaponPass", false));
+        var regenRun = Run(RegenOnly(60));
+        var regenEnd = DateTime.Parse(Entries(regenPath).GetProperty("Mage|10").GetProperty("phases").GetProperty("regen").GetProperty("endUtc").GetString()!,
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal);
+        var regenStop = Run(RegenOnly((regenEnd - regenRun.StartUtc).TotalMinutes - 3.0 / 60));
+        var regenEntry = Entries(regenPath).GetProperty("Mage|10").GetProperty("phases").GetProperty("regen");
+        Assert(regenRun.Outcome == SimulationOutcome.Completed && regenStop.Outcome == SimulationOutcome.LimitReached &&
+               regenEntry.GetProperty("status").GetString() == "partial" && regenEntry.GetProperty("reason").GetString() == "script stopped" &&
+               regenEntry.GetProperty("steps").GetProperty("restPackets").GetProperty("end").GetString() == "stopped" &&
+               LogText(regenStop).Contains("PROBE rest=True"),
+            $"A stop in the last step keeps the phase partial and puts the option back: {regenEntry}\n{LogText(regenStop)}");
+
+        Console.WriteLine($"   OK: 3 classes, 8 phases each, in room {rooms[0]} (ArchMage with its Farm rotation, the others with Base), resume skipped all, " +
+                          $"member-only and full-inventory skipped, stopped phase continued from {partialSeconds} s, Rest packets restored, deterministic, free of the name");
     }
 
     private static void TestQuestGateNamesResolved(SimulationRunner runner, string tempDir)

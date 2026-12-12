@@ -1,6 +1,6 @@
 /*
 name: SkuaSim Class Sample
-description: Fights the Testing Dummy in /classhall with every class you own (inventory and bank) for a few minutes each, in a fresh private room, so the SkuaSim Collector can record how each class really fights. Then a short mana phase per class (auto attack only, the rotation, then idle out of combat) and a weapon pass (the class fought again with owned weapons of different damage ranges). It uses your CoreBots solo setup (Skua's skill rotation for the class), no gear set and no consumables. Progress is saved after every step, so a stopped run resumes where it left off. Your character name is never written.
+description: Fights the test dummies in /classhall with every class you own (inventory and bank), alone in a private room, so the SkuaSim Collector can record how each class really fights. 3 minutes per phase, about 24 minutes per class with the default options: one target, a very strong target, groups of 6 and 3 targets with the class's farm rotation, how HP and mana come back, and 2 other weapons. It uses your CoreBots setup (Skua's skill rotation for the class), no gear set and no consumables. Progress is saved after every phase, so you can stop at any time and continue another day. Your character name is never written.
 tags: skuasim, collector, class, sample, tool
 */
 //cs_include Scripts/CoreBots.cs
@@ -13,79 +13,150 @@ using Skua.Core.Models.Items;
 using Skua.Core.Options;
 
 /// <summary>
-/// SkuaSim class sampler. For each class item in the inventory and bank (sorted by name) it joins a new private
-/// /classhall room, equips the class with CoreBots' real path (SoloClass + EquipClass), then attacks the Testing Dummy
-/// (r4, Left) for <c>MinutesPerClass</c> minutes of active time: alive, target present and alone in the room. The Collector
-/// plugin records the fight. Version 2 adds, per class:
+/// SkuaSim class sampler, version 3. For each class item in the inventory and bank (sorted by name) it equips the class
+/// with CoreBots' real path (SoloClass/FarmClass + EquipClass) and runs these phases alone in a private /classhall room,
+/// each with its own on/off option and all with the same length (<c>MinutesPerPhase</c>). The Collector plugin records the
+/// fights; this script only sets up the conditions.
 /// <list type="bullet">
-/// <item>a mana phase for the Collector's mana study (1.8.0): the auto attack alone (skills stopped), the rotation again
-/// until the mana is below 60 % (at most 20 s), then idle out of combat (in the map's Enter cell, away from the dummy) so the regeneration shows;</item>
-/// <item>a weapon pass: the class fought again with owned weapons (inventory, then bank weapons taken out to read their
-/// range when <c>WeaponPassFromBank</c> is on), one per distinct <c>iRng</c> value of the
-/// client's item object (the weapon's damage range, per the AQW Wiki ranges; the weapon worn for the main sample is the
-/// baseline), or the weapons named in <c>WeaponPassWeapons</c>.</item>
+/// <item>solo rotation: r4 (Testing Dummy, 1 target), r4h (Ultra Dummy, it hits hard), optional r4c (Boss Dummy);</item>
+/// <item>farm rotation: r4e (6 Mob Dummies), r4g (3 Mini Boss Dummies), optional r4d (3 Mob) and r4f (3 Elite). A class
+/// without a Farm mode in Skua's skill file gets the mode Skua itself falls back to; the progress file records it;</item>
+/// <item>regeneration (see <see cref="RegenPhase"/>), one phase split over five steps: auto attack only, in combat without
+/// attacking, idle, manual rest requests and Skua's "Rest packets" option;</item>
+/// <item>weapons: the class fought again with the owned weapons of the lowest and the highest damage range (<c>iRng</c>).</item>
 /// </list>
-/// Progress (one entry per "class|rank", the mana phase inside it, one entry per "class|rank|w&lt;ItemID&gt;") is a small
-/// JSON file written atomically.
+/// Progress is a small JSON file written atomically: one entry per "class|rank" with one object per phase, and one entry
+/// per "class|rank|w&lt;ItemID&gt;". A fight phase stopped in the middle continues with the time it still misses. Files of
+/// versions 1 and 2 still load: a main sample at least as long as today's phases counts as the main phase and a done
+/// weapon entry counts as one of the class's weapons. The version 2 mana phase does not count as the regeneration phase
+/// (most classes were at full mana in it).
 /// </summary>
 public class SkuaSimClassSample
 {
-    public const string Version = "2";
+    public const string Version = "3";
     private const string Map = "classhall";
-    private const string Cell = "r4";
-    private const string Pad = "Left";
-    private const string Target = "Testing Dummy";
-    private const string Mode = "Base";
-    /// <summary>Where the idle step of the mana phase waits: the map's entry cell, away from the dummy (r4).</summary>
-    private const string IdleCell = "Enter";
-    private const string IdlePad = "Spawn";
-    /// <summary>The mana phase's rotation step stops when the mana falls below this share of the pool (room to regenerate).</summary>
-    private const double SpendBelow = 0.6;
-    private static readonly TimeSpan SpendCap = TimeSpan.FromSeconds(20);
+    private const string SafeCell = "Enter";
+    private const string SafePad = "Spawn";
+    private const string MainKey = "main";
+    private const string RegenKey = "regen";
+    private const string Stopped = "script stopped", CapReached = "time cap reached";
+    private const int RegenSteps = 5;
+    /// <summary>Equip, cell and rotation changes and room joins per class, for the time estimate only.</summary>
+    private const int OverheadSeconds = 45;
+    /// <summary>Equip, weapon read and cell change per weapon, for the time estimate only.</summary>
+    private const int WeaponOverheadSeconds = 10;
+    /// <summary>Usual time of the spend steps per class, for the time estimate only, and the most they may fight.</summary>
+    private const int SpendEstimateSeconds = 25, SpendMaxSeconds = 60;
+    /// <summary>Usual dead time of the Ultra Dummy phase (it kills most classes again and again), for the time estimate only.</summary>
+    private const int UltraDeadSeconds = 90;
+    /// <summary>A phase that reached its time cap because the class keeps dying counts as done: a repeat ends the same way.</summary>
+    private const int DeathsExcuseCap = 3;
+    /// <summary>A phase that ran into its time cap this often counts as done, so it is not repeated by every run.</summary>
+    private const int MaxCapTries = 2;
+    /// <summary>The spend step aims below these shares of the pools, and stops the rotation under <see cref="LeaveHpBelow"/>.</summary>
+    private const double SpendMpBelow = 0.6, SpendHpBelow = 0.8, LeaveHpBelow = 0.5;
+    /// <summary>A resource above this share counts as full: a step that measures its return needs a spend step first.</summary>
+    private const double NearlyFull = 0.95;
 
     private static IScriptInterface Bot => IScriptInterface.Instance;
     private static CoreBots Core => CoreBots.Instance;
 
-    public string OptionsStorage = "SkuaSimClassSample";
+    // Not version 2's storage name: Skua keeps saved option values by name, and the old ones would hide the new defaults.
+    public string OptionsStorage = "SkuaSimClassSample3";
     public bool DontPreconfigure = true;
     public List<IOption> Options = new()
     {
-        new Option<int>("MinutesPerClass", "Minutes per class", "Active fighting time per class (dead, alone-in-room checks and room changes don't count).", 5),
-        new Option<int>("WallCapMinutes", "Time cap per class (min)", "Real time limit per class; when reached the class is saved as partial.", 10),
-        new Option<bool>("ManaPhase", "Mana phase", "After the main sample: auto attack only, the rotation, then idle out of combat (for the Collector's mana study).", true),
-        new Option<int>("ManaPhaseSeconds", "Mana phase seconds", "Active seconds of the auto-attack-only step and of the idle step.", 30),
-        new Option<bool>("WeaponPass", "Weapon pass", "Fight each class again with owned inventory weapons of different damage ranges.", true),
-        new Option<int>("WeaponPassMinutes", "Weapon pass minutes", "Active fighting time per class and weapon.", 2),
-        new Option<int>("WeaponPassMaxWeapons", "Weapons per class", "At most this many extra weapons per class (one per damage range).", 5),
-        new Option<string>("WeaponPassWeapons", "Weapons to use", "Optional: inventory weapon names separated by commas (empty = one weapon per damage range found).", ""),
-        new Option<bool>("WeaponPassFromBank", "Weapons from the bank", "Also look at bank weapons: each is taken out to read its damage range, kept for the pass when its range is new, and banked again at the end.", true),
-        new Option<int>("WeaponPassBankScan", "Bank weapons to check", "At most this many bank weapons are taken out to read their damage range (needs 2 free inventory slots).", 20),
+        new Option<int>("MinutesPerPhase", "Minutes per phase", "Length of every phase below. With 3 minutes and the default phases a class takes about 24 minutes. You can stop at any time: the next run continues where this one stopped.", 3),
+        new Option<bool>("MainPhase", "1 target", "One phase: solo rotation against the Testing Dummy.", true),
+        new Option<bool>("UltraPhase", "Ultra Dummy", "One phase: solo rotation against the Ultra Dummy, which hits very hard (dying there is normal).", true),
+        new Option<bool>("FarmPhase", "6 targets", "One phase: farm rotation against 6 Mob Dummies.", true),
+        new Option<bool>("MiniBossPhase", "3 strong targets", "One phase: farm rotation against 3 Mini Boss Dummies.", true),
+        new Option<bool>("RegenPhase", "HP and mana return", "One phase split in 5 steps: auto attack only, in combat without attacking, idle, resting by request, resting with Skua's Rest packets option.", true),
+        new Option<bool>("WeaponPass", "Other weapons", "One phase per weapon: solo rotation with your weapons of the lowest and highest damage range.", true),
+        new Option<int>("WeaponPassMaxWeapons", "Other weapons: per class", "At most this many weapons per class.", 2),
+        new Option<string>("WeaponPassWeapons", "Other weapons: names", "Optional: weapon names separated by commas (empty = chosen by damage range).", ""),
+        new Option<bool>("WeaponPassFromBank", "Other weapons: use the bank", "Also look at bank weapons: each is taken out once to read its damage range and banked again.", true),
+        new Option<int>("WeaponPassBankScan", "Other weapons: bank weapons to check", "At most this many bank weapons are checked (only once, about 5 s each; needs 2 free inventory slots).", 20),
+        new Option<bool>("BossPhase", "Extra: Boss Dummy", "Off by default. One phase: solo rotation against the Boss Dummy.", false),
+        new Option<bool>("MobPhase", "Extra: 3 weak targets", "Off by default. One phase: farm rotation against 3 Mob Dummies.", false),
+        new Option<bool>("ElitePhase", "Extra: 3 Elite Dummies", "Off by default. One phase: farm rotation against 3 Elite Dummies.", false),
+        new Option<int>("PhaseExtraSeconds", "Waiting limit per phase (s)", "Time spent dead, waiting for dummies or changing rooms does not count as phase time. This is the most of it a phase may add.", 120),
         new Option<string>("ProgressPath", "Progress file",
             "Where progress is saved; %VARIABLES% are expanded (empty = VibeSkua\\SkuaSim\\class_sample_progress.json).", ""),
         new Option<bool>("ResetProgress", "Start over", "Forget saved progress and sample every class again.", false),
         CoreBots.Instance.SkipOptions,
     };
 
-    private string _progressPath = "";
-    private JObject _progress = new();
-    private readonly List<int> _fromBank = new();
-    /// <summary>Bank weapons taken out for the weapon pass; banked again when the run ends.</summary>
-    private readonly List<int> _weaponsFromBank = new();
-    private readonly Random _rng = new();
-    private bool _manaPhase;
-    private int _manaSeconds;
-    private bool _weaponPass;
-    private int _weaponMinutes;
-    private List<WeaponChoice> _weapons = new();
-    private InventoryItem? _baseWeapon;
+    /// <summary>
+    /// The fight phases in running order. Cells, dummies and pads are the ones the Collector captured for /classhall; no
+    /// pad was captured for r4f, so it uses the one of its sibling cells (Skua corrects a wrong pad).
+    /// </summary>
+    private static readonly FightPhase[] AllPhases =
+    {
+        new(MainKey, "MainPhase", "1 target", "r4", "Left", ClassType.Solo),
+        new("ultra", "UltraPhase", "Ultra Dummy", "r4h", "Right", ClassType.Solo),
+        new("boss", "BossPhase", "Boss Dummy", "r4c", "Right", ClassType.Solo),
+        new("farm6", "FarmPhase", "6 targets", "r4e", "Right", ClassType.Farm),
+        new("farm3", "MobPhase", "3 weak targets", "r4d", "Right", ClassType.Farm),
+        new("elite3", "ElitePhase", "3 Elite Dummies", "r4f", "Right", ClassType.Farm),
+        new("miniboss3", "MiniBossPhase", "3 strong targets", "r4g", "Right", ClassType.Farm),
+    };
+
+    private sealed record FightPhase(string Key, string Option, string Label, string Cell, string Pad, ClassType Type);
+
+    /// <summary>The single-target room, also used for the weapons and for the steps that need a dummy with light hits.</summary>
+    private static FightPhase MainRoom => AllPhases[0];
+    /// <summary>Where the spend step loses HP and mana: three dummies that hit back, but not deadly ones.</summary>
+    private static FightPhase SpendRoom => AllPhases[^1];
 
     /// <summary>An owned weapon for the weapon pass; <see cref="Range"/> is the client's <c>iRng</c> (null = not sent).</summary>
     private sealed record WeaponChoice(int Id, string Name, int? Range);
 
+    /// <summary>The clocks of one phase or step: time that counts, real time and deaths.</summary>
+    private sealed class PhaseRun
+    {
+        public readonly Stopwatch Clock = new Stopwatch();
+        public readonly Stopwatch Wall = Stopwatch.StartNew();
+        public int Deaths;
+        public bool WasAlive = true;
+        /// <summary>Seconds already done by earlier, stopped runs of the same phase.</summary>
+        public int Before;
+        public int Seconds => Before + (int)Clock.Elapsed.TotalSeconds;
+    }
+
+    /// <summary>What the spend step learned about the class: a goal it could not reach is not tried again.</summary>
+    private sealed class SpendState
+    {
+        public bool MpHopeless, HpHopeless;
+        public double SecondsLeft = SpendMaxSeconds;
+    }
+
+    private readonly Random _rng = new();
+    private string _progressPath = "";
+    private JObject _progress = new();
+    private readonly List<FightPhase> _phases = new();
+    private readonly List<int> _fromBank = new();
+    private List<WeaponChoice> _weapons = new();
+    private InventoryItem? _baseWeapon;
+    private bool _weaponsNamed;
+    private bool _regen, _weaponPass;
+    private int _phaseSeconds, _weaponMax, _extraSeconds;
+
+    // ------------------------------------------------------------------ start, stop, class loop
+
     public void ScriptMain(IScriptInterface bot)
     {
         var originalClass = Bot.Player.CurrentClass?.Name;
+        var restPackets = Bot.Options.RestPackets; // before SetOptions, which overwrites it
         Core.SetOptions();
+        // Subscribed after CoreBots' own handler, so on a stop it runs after CoreBots has reset the options.
+        bool RestoreRestPackets(Exception? _)
+        {
+            Bot.Events.ScriptStopping -= RestoreRestPackets;
+            Bot.Options.RestPackets = restPackets;
+            return true;
+        }
+        Bot.Events.ScriptStopping += RestoreRestPackets;
         _baseWeapon = Bot.Inventory.Items.FirstOrDefault(i => i.Equipped && IsWeapon(i));
         try
         {
@@ -94,16 +165,19 @@ public class SkuaSimClassSample
         finally
         {
             // On a stop, CoreBots' ScriptStopping handler (StopBotEvent) runs SetOptions(false) and StopBot, which
-            // puts back the gear worn before SetOptions(); nothing more is sent from here.
+            // puts back the gear worn before SetOptions(); nothing more is sent from here. Weapons still out of the
+            // bank are listed in the progress file and banked by the next run.
             if (!Bot.ShouldExit)
+            {
                 Cleanup(originalClass);
+                Bot.Options.RestPackets = restPackets;
+            }
         }
     }
 
     private void Cleanup(string? originalClass)
     {
-        Bot.Skills.Stop();
-        Core.JumpWait();
+        LeaveCombat();
         // Put the class worn before the run back on, so the last sampled class is no longer worn and can be banked.
         if (!string.IsNullOrEmpty(originalClass) && Bot.Player.CurrentClass?.Name != originalClass)
             Core.Equip(originalClass);
@@ -115,398 +189,623 @@ public class SkuaSimClassSample
 
     private void Run()
     {
-        var minutes = Math.Max(1, Bot.Config!.Get<int>("MinutesPerClass"));
-        var capMinutes = Math.Max(minutes, Bot.Config.Get<int>("WallCapMinutes"));
-        _manaPhase = Bot.Config.Get<bool>("ManaPhase");
-        _manaSeconds = Math.Max(5, Bot.Config.Get<int>("ManaPhaseSeconds"));
-        _weaponPass = Bot.Config.Get<bool>("WeaponPass");
-        _weaponMinutes = Math.Max(1, Bot.Config.Get<int>("WeaponPassMinutes"));
-        _progressPath = Environment.ExpandEnvironmentVariables((Bot.Config.Get<string>("ProgressPath") ?? "").Trim());
+        var config = Bot.Config!;
+        _phaseSeconds = Math.Max(1, config.Get<int>("MinutesPerPhase")) * 60;
+        _phases.AddRange(AllPhases.Where(p => config.Get<bool>(p.Option)));
+        _regen = config.Get<bool>("RegenPhase");
+        _weaponPass = config.Get<bool>("WeaponPass");
+        _weaponMax = Math.Max(1, config.Get<int>("WeaponPassMaxWeapons"));
+        _extraSeconds = Math.Max(10, config.Get<int>("PhaseExtraSeconds"));
+        _progressPath = Environment.ExpandEnvironmentVariables((config.Get<string>("ProgressPath") ?? "").Trim());
         if (_progressPath.Length == 0)
             _progressPath = Path.Combine(ClientFileSources.SkuaDIR, "SkuaSim", "class_sample_progress.json");
-        LoadProgress(Bot.Config.Get<bool>("ResetProgress"));
-        if (_weaponPass)
-            _weapons = ChooseWeapons(Math.Max(1, Bot.Config.Get<int>("WeaponPassMaxWeapons")), Bot.Config.Get<string>("WeaponPassWeapons") ?? "",
-                Bot.Config.Get<bool>("WeaponPassFromBank") ? Math.Max(0, Bot.Config.Get<int>("WeaponPassBankScan")) : 0);
+        LoadProgress(config.Get<bool>("ResetProgress"));
+        Bot.Options.RestPackets = false; // only the last regeneration step turns it on
 
         Core.SoloGearOn = false;   // the class only: no gear set from CBO
+        Core.FarmGearOn = false;
         Core.SoloUseMode = ClassUseMode.Base;
+        Core.FarmUseMode = ClassUseMode.Farm;
 
         var classes = Bot.Inventory.Items.Concat(Bot.Bank.Items)
             .Where(i => i.Category == ItemCategory.Class && !i.Temp)
             .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.ID)
             .ToList();
-        Bot.Log($"[ClassSample] {classes.Count} classes, {minutes} min each; progress: {_progressPath}");
+        bool Playable(InventoryItem i) => !i.Upgrade || Bot.Player.IsMember;
+
+        // The weapons are only chosen (and the bank only looked through) when some class still misses one.
+        if (_weaponPass && classes.Any(c => Playable(c) && WeaponsDone(c.Name, RankFromClassPoints(c.Quantity)) < _weaponMax))
+            _weapons = ChooseWeapons(config.Get<string>("WeaponPassWeapons") ?? "",
+                config.Get<bool>("WeaponPassFromBank") ? Math.Max(0, config.Get<int>("WeaponPassBankScan")) : 0);
+        LogEstimate(classes.Where(Playable).ToList(), classes.Count);
 
         foreach (var item in classes)
         {
             if (Bot.ShouldExit)
                 return;
-            ReturnToBank();
-
-            var cpRank = RankFromClassPoints(item.Quantity);
-            if (!NeedsWork(item.Name, cpRank))
-            {
-                Bot.Log($"[ClassSample] {item.Name} (rank {cpRank}) already done, skipped.");
-                continue;
-            }
-            var start = DateTime.UtcNow;
-            if (item.Upgrade && !Bot.Player.IsMember)
-            {
-                Save(item.Name, cpRank, "skipped", 0, 0, start, "member-only class, not a member");
-                continue;
-            }
-
-            // Take the class out of the bank ourselves, so a full inventory is a reason instead of a CoreBots loop.
-            if (!Bot.Inventory.Contains(item.ID))
-            {
-                if (Bot.Inventory.FreeSlots < 1)
-                {
-                    Save(item.Name, cpRank, "skipped", 0, 0, start, "inventory full, class is in the bank");
-                    continue;
-                }
-                Core.Unbank(item.ID);
-                if (!Bot.Inventory.Contains(item.ID))
-                {
-                    Save(item.Name, cpRank, "skipped", 0, 0, start, "could not take the class out of the bank");
-                    continue;
-                }
-                _fromBank.Add(item.ID);
-            }
-
-            JoinSoloRoom();
-            Core.SoloClass = item.Name;
-            Core.SoloUseMode = ClassUseMode.Base;
-            Core.EquipClass(ClassType.Solo);
-            if (Bot.ShouldExit)
-                return;
-            if (!string.Equals(Bot.Player.CurrentClass?.Name, item.Name, StringComparison.OrdinalIgnoreCase))
-            {
-                Save(item.Name, cpRank, "skipped", 0, 0, start, "equip failed");
-                continue;
-            }
-            var rank = Bot.Player.CurrentClassRank;
-            if (rank != cpRank && !NeedsWork(item.Name, rank))
-            {
-                Bot.Log($"[ClassSample] {item.Name} (rank {rank}) already done, skipped.");
-                continue;
-            }
-
-            var key = Key(item.Name, rank);
-            if (!IsDone(key))
-                Sample(item.Name, rank, start, TimeSpan.FromMinutes(minutes), TimeSpan.FromMinutes(capMinutes));
-            if (_manaPhase && IsDone(key) && !IsManaDone(key) && !Bot.ShouldExit)
-                ManaPhase(item.Name, rank);
-            if (_weaponPass && IsDone(key) && !Bot.ShouldExit)
-                WeaponPass(item.Name, rank, TimeSpan.FromMinutes(capMinutes));
-
-            // Between classes: stop the skills, leave combat and put the weapon of the main sample back on.
-            Bot.Skills.Stop();
-            Bot.Combat.CancelTarget();
-            Core.JumpWait();
-            EquipBaseWeapon();
+            SampleClass(item, Playable(item));
         }
         Bot.Log("[ClassSample] All classes sampled.");
     }
 
-    private static string Key(string name, int rank) => $"{name}|{rank}";
-    private static string WeaponKey(string name, int rank, int weaponId) => $"{name}|{rank}|w{weaponId}";
-
-    /// <summary>Whether the class still has a step to do: the main sample, the mana phase or a weapon of the pass.</summary>
-    private bool NeedsWork(string name, int rank)
+    /// <summary>Logs the expected time: of one class with every phase, and of everything that is still missing.</summary>
+    private void LogEstimate(List<InventoryItem> playable, int found)
     {
-        var key = Key(name, rank);
-        if (!IsDone(key))
-            return true;
-        if (_manaPhase && !IsManaDone(key))
-            return true;
-        return _weaponPass && _weapons.Any(w => !IsDone(WeaponKey(name, rank, w.Id)));
+        int Fights(IEnumerable<(FightPhase Phase, int Done)> phases) =>
+            phases.Sum(p => _phaseSeconds - p.Done + (p.Phase.Key == "ultra" ? Math.Min(UltraDeadSeconds, _extraSeconds) : 0));
+        int Seconds(int fights, bool regen, int weapons) =>
+            OverheadSeconds + fights + (regen ? _phaseSeconds + SpendEstimateSeconds : 0) + weapons * (_phaseSeconds + WeaponOverheadSeconds);
+        var full = Seconds(Fights(_phases.Select(p => (p, 0))), _regen, _weapons.Count);
+        double total = 0;
+        var todo = 0;
+        foreach (var item in playable)
+        {
+            var rank = RankFromClassPoints(item.Quantity);
+            if (!NeedsWork(item.Name, rank))
+                continue;
+            todo++;
+            total += Seconds(Fights(_phases.Where(p => !IsPhaseDone(item.Name, rank, p.Key)).Select(p => (p, SecondsDone(PhaseRecord(item.Name, rank, p.Key))))),
+                _regen && !IsPhaseDone(item.Name, rank, RegenKey), WeaponsLeft(item.Name, rank).Count);
+        }
+        Bot.Log($"[ClassSample] {found} classes found, {todo} to do; {_phaseSeconds / 60} min per phase, about {Math.Ceiling(full / 60.0):0} min per class, " +
+                $"about {Math.Ceiling(total / 60):0} min ({total / 3600:0.0} h) in total. Stop any time: the next run continues. Progress: {_progressPath}");
     }
 
-    /// <summary>Fights the dummy until <paramref name="active"/> of active time, the wall cap, or a stop.</summary>
-    private void Sample(string name, int rank, DateTime start, TimeSpan active, TimeSpan cap)
+    private void SampleClass(InventoryItem item, bool playable)
     {
-        Bot.Map.Jump(Cell, Pad);
-        Bot.Sleep(3000); // the Collector reads the equipped class in a 2 s window
+        ReturnToBank();
+        var name = item.Name;
+        var cpRank = RankFromClassPoints(item.Quantity);
+        if (!NeedsWork(name, cpRank))
+        {
+            Bot.Log($"[ClassSample] {name} (rank {cpRank}) already done, skipped.");
+            return;
+        }
+        if (!playable)
+        {
+            Skip(name, cpRank, "member-only class, not a member");
+            return;
+        }
 
-        var clock = new Stopwatch();
-        var wall = Stopwatch.StartNew();
-        var deaths = 0;
-        Bot.Log($"[ClassSample] {name} (rank {rank}): sampling {active.TotalMinutes:0} min.");
+        // Take the class out of the bank ourselves, so a full inventory is a reason instead of a CoreBots loop.
+        if (!Bot.Inventory.Contains(item.ID))
+        {
+            if (Bot.Inventory.FreeSlots < 1)
+            {
+                Skip(name, cpRank, "inventory full, class is in the bank");
+                return;
+            }
+            Core.Unbank(item.ID);
+            if (!Bot.Inventory.Contains(item.ID))
+            {
+                Skip(name, cpRank, "could not take the class out of the bank");
+                return;
+            }
+            _fromBank.Add(item.ID);
+        }
+
+        EnsureSoloRoom();
+        LeaveCombat();
+        EquipBaseWeapon();
+        StartRotation(name, ClassType.Solo);
+        if (Bot.ShouldExit)
+            return;
+        if (!string.Equals(Bot.Player.CurrentClass?.Name, name, StringComparison.OrdinalIgnoreCase))
+        {
+            Skip(name, cpRank, "equip failed");
+            return;
+        }
+        var rank = Bot.Player.CurrentClassRank;
+        if (rank != cpRank && !NeedsWork(name, rank))
+        {
+            Bot.Log($"[ClassSample] {name} (rank {rank}) already done, skipped.");
+            return;
+        }
+        Bot.Sleep(3000); // the Collector reads the equipped class and weapon in a 2 s window
+
+        foreach (var phase in _phases)
+        {
+            if (Bot.ShouldExit)
+                return;
+            if (!IsPhaseDone(name, rank, phase.Key))
+                RunFightPhase(name, rank, phase);
+        }
+        if (_regen && !Bot.ShouldExit && !IsPhaseDone(name, rank, RegenKey))
+            RegenPhase(name, rank);
+        if (_weaponPass && !Bot.ShouldExit)
+            WeaponPass(name, rank);
+        LeaveCombat();
+    }
+
+    /// <summary>
+    /// Wears the class and starts Skua's rotation for it, through CoreBots as any script does (EquipClass → Skua's
+    /// AdvancedSkills, which falls back to the class's first listed mode when the asked one is missing).
+    /// </summary>
+    private static void StartRotation(string name, ClassType type)
+    {
+        if (type == ClassType.Farm)
+            Core.FarmClass = name;
+        else
+            Core.SoloClass = name;
+        Core.EquipClass(type);
+    }
+
+    // ------------------------------------------------------------------ fights
+
+    private void RunFightPhase(string name, int rank, FightPhase phase)
+    {
+        StartRotation(name, phase.Type);
+        var (requested, used) = RotationMode(name, phase.Type);
+        var run = new PhaseRun { Before = SecondsDone(PhaseRecord(name, rank, phase.Key)) };
+        Bot.Log($"[ClassSample] {name} (rank {rank}): {phase.Label}, {_phaseSeconds - run.Before} s, {used} rotation.");
+        var record = new JObject { ["cell"] = phase.Cell, ["modeRequested"] = requested, ["modeUsed"] = used };
+        var start = DateTime.UtcNow;
         try
         {
-            RunPhase(clock, wall, active, cap, fight: true, ref deaths);
+            Fight(run, phase, _phaseSeconds - run.Before);
         }
         finally
         {
             // Also runs when a stop cancels the script in the middle (Skua cancels a Sleep): saved as partial.
-            clock.Stop();
-            var seconds = (int)clock.Elapsed.TotalSeconds;
-            if (clock.Elapsed >= active)
-                Save(name, rank, "done", seconds, deaths, start, null);
-            else
-                Save(name, rank, "partial", seconds, deaths, start, Bot.ShouldExit ? "script stopped" : "time cap reached");
+            run.Clock.Stop();
+            SavePhase(name, rank, phase.Key, phase.Label, record, run, start, FightResult(run));
         }
     }
 
+    private (string Status, string? Reason) FightResult(PhaseRun run) =>
+        run.Before + run.Clock.Elapsed.TotalSeconds >= _phaseSeconds ? ("done", null)
+        : Bot.ShouldExit ? ("partial", Stopped)
+        : run.Deaths >= DeathsExcuseCap ? ("done", $"{CapReached} after {run.Deaths} deaths")
+        : ("partial", CapReached);
+
     /// <summary>
-    /// The mana phase, after the main sample (the mana is usually spent by then): the auto attack alone with the skills
-    /// stopped, the rotation again until the mana is below <see cref="SpendBelow"/> of the pool (at most
-    /// <see cref="SpendCap"/>), then idle out of combat. The Collector files each own mana change by its cause; this
-    /// script only sets up clean conditions and records the phase times and the mana at each step's end in the class entry.
+    /// Fights the dummies of <paramref name="room"/> until the fighting time, the time cap, <paramref name="stopWhen"/> or
+    /// a stop. Only time alive, alone in the room, in the cell and with a dummy alive counts.
     /// </summary>
-    private void ManaPhase(string name, int rank)
+    private void Fight(PhaseRun run, FightPhase room, double seconds, Func<bool>? stopWhen = null)
     {
-        var key = Key(name, rank);
-        var step = TimeSpan.FromSeconds(_manaSeconds);
-        var cap = TimeSpan.FromSeconds(_manaSeconds * 4);
-        var deaths = 0;
-        var result = new JObject { ["status"] = "partial" };
-        Bot.Log($"[ClassSample] {name} (rank {rank}): mana phase, {_manaSeconds} s auto attack only, then the rotation, then {_manaSeconds} s idle.");
+        var active = TimeSpan.FromSeconds(seconds);
+        var cap = TimeSpan.FromSeconds(seconds + _extraSeconds);
+        while (!Bot.ShouldExit && run.Clock.Elapsed < active && run.Wall.Elapsed < cap && (stopWhen == null || !stopWhen()))
+        {
+            if (!Ready(run, room.Cell, room.Pad))
+                continue;
+            if (!Bot.Player.HasTarget && !AttackAny())
+            {
+                run.Clock.Stop(); // every dummy is dead: wait for the respawn
+                Bot.Sleep(250);
+                continue;
+            }
+            run.Clock.Start();
+            Bot.Sleep(250);
+        }
+        run.Clock.Stop();
+    }
+
+    /// <summary>Attacks the first living dummy of the cell; false when there is none.</summary>
+    private static bool AttackAny()
+    {
+        var target = Bot.Monsters.CurrentAvailableMonsters.OrderBy(m => m.MapID).FirstOrDefault();
+        if (target == null)
+            return false;
+        Bot.Combat.Attack(target.MapID);
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the player is alive, alone in /classhall and in the cell. When not, stops the clock, does one step towards
+    /// it and returns false.
+    /// </summary>
+    private bool Ready(PhaseRun run, string cell, string pad)
+    {
+        if (!Bot.Player.Alive)
+        {
+            run.Clock.Stop();
+            if (run.WasAlive)
+                run.Deaths++;
+            run.WasAlive = false;
+            Bot.Sleep(500);
+            return false;
+        }
+        run.WasAlive = true;
+        if (!IsAlone())
+        {
+            run.Clock.Stop();
+            EnsureSoloRoom();
+            Bot.Sleep(250);
+            return false;
+        }
+        if (!string.Equals(Bot.Player.Cell, cell, StringComparison.OrdinalIgnoreCase))
+        {
+            run.Clock.Stop();
+            Bot.Combat.CancelTarget();
+            Bot.Map.Jump(cell, pad);
+            Bot.Sleep(500);
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Stops the skills, goes to the map's entry cell (no dummies) and waits until the fight is over, at most 10 s.
+    /// CoreBots' JumpWait remembers its last jump and does nothing when asked for the same cell again, after which its
+    /// equip waits about 2 minutes in front of the dummy; leaving first avoids that.
+    /// </summary>
+    private static void LeaveCombat()
+    {
+        Bot.Skills.Stop();
+        for (var i = 0; i < 60 && !Bot.Player.Alive && !Bot.ShouldExit; i++)
+            Bot.Sleep(500);
+        JumpToSafety();
+    }
+
+    private static void JumpToSafety()
+    {
+        Bot.Combat.CancelTarget();
+        if (!string.Equals(Bot.Player.Cell, SafeCell, StringComparison.OrdinalIgnoreCase))
+            Bot.Map.Jump(SafeCell, SafePad);
+        for (var i = 0; i < 40 && Bot.Player.InCombat && !Bot.ShouldExit; i++)
+            Bot.Sleep(250);
+    }
+
+    private static bool IsAlone() =>
+        string.Equals(Bot.Map.Name, Map, StringComparison.OrdinalIgnoreCase) && Bot.Map.PlayerCount <= 1;
+
+    /// <summary>
+    /// Keeps the current private room while nobody else is in it, else joins a new one (random number, up to 10 tries).
+    /// Skua's Map.Join does nothing when the map is already loaded, so a room change inside /classhall sends the join
+    /// request directly and checks the room number. The skills are left as they are.
+    /// </summary>
+    private void EnsureSoloRoom()
+    {
+        for (var i = 0; i < 10 && !Bot.ShouldExit; i++)
+        {
+            if (IsAlone())
+                return;
+            var room = _rng.Next(100000, 1000000);
+            Core.PrivateRoomNumber = room;
+            if (!string.Equals(Bot.Map.Name, Map, StringComparison.OrdinalIgnoreCase))
+                Core.Join($"{Map}-{room}", SafeCell, SafePad, ignoreCheck: true);
+            else
+            {
+                JumpToSafety();
+                Bot.Wait.ForActionCooldown(GameActions.Transfer);
+                Bot.Map.JoinPacket($"{Map}-{room}", SafeCell, SafePad);
+                for (var w = 0; w < 40 && (Bot.Map.RoomNumber != room || !Bot.Map.Loaded) && !Bot.ShouldExit; w++)
+                    Bot.Sleep(250);
+                Bot.Sleep(1000);
+            }
+            if (IsAlone())
+            {
+                Bot.Log($"[ClassSample] Joined {Map}-{Bot.Map.RoomNumber}.");
+                return;
+            }
+        }
+        if (!Bot.ShouldExit)
+            Bot.Log("[ClassSample] Could not find an empty /classhall room after 10 tries.");
+    }
+
+    // ------------------------------------------------------------------ HP and mana return
+
+    /// <summary>
+    /// How HP and mana come back, one condition at a time, for the Collector's HP and mana timeline; the phase's time is
+    /// split evenly over (1) auto attack only; (2) in combat without attacking; (3) out of combat; (4) out of combat with a
+    /// rest request every 5 s; (5) out of combat with Skua's "Rest packets" option on. At full HP and mana nothing can
+    /// come back, so before a step that would start full the spend step fights in <see cref="SpendRoom"/> (extra time,
+    /// limited). The start and end of each step are recorded, with whether each resource really was below its maximum.
+    /// </summary>
+    private void RegenPhase(string name, int rank)
+    {
+        var seconds = _phaseSeconds / RegenSteps;
+        Bot.Log($"[ClassSample] {name} (rank {rank}): HP and mana return, {RegenSteps} steps of {seconds} s.");
+        var steps = new JObject();
+        var record = new JObject { ["stepSeconds"] = seconds, ["steps"] = steps };
+        var run = new PhaseRun();
+        var start = DateTime.UtcNow;
+        var spend = new SpendState();
+        var finished = false;
         try
         {
-            // 1. Auto attack only.
+            Spend(name, spend, SpendMpBelow, SpendHpBelow);
             Bot.Skills.Stop();
-            Bot.Map.Jump(Cell, Pad);
-            var clock = new Stopwatch();
-            RunPhase(clock, Stopwatch.StartNew(), step, cap, fight: true, ref deaths);
-            result["autoSeconds"] = (int)clock.Elapsed.TotalSeconds;
-            result["manaAfterAuto"] = Bot.Player.Mana;
-            if (Bot.ShouldExit)
-                return;
+            RegenStep(run, steps, "autoOnly", MainRoom.Cell, MainRoom.Pad, seconds, untilFull: false, () => Bot.Player.HasTarget || AttackAny());
 
-            // 2. The rotation (CoreBots restarts Skua's skills for the worn class) until the mana has room to regenerate.
-            Core.EquipClass(ClassType.Solo);
-            clock = new Stopwatch();
-            var maxMana = Math.Max(1, Bot.Player.MaxMana);
-            RunPhase(clock, Stopwatch.StartNew(), SpendCap, cap, fight: true, ref deaths,
-                stopWhen: () => Bot.Player.Mana < maxMana * SpendBelow);
-            result["spendSeconds"] = (int)clock.Elapsed.TotalSeconds;
-            result["manaAfterSpend"] = Bot.Player.Mana;
-            if (Bot.ShouldExit)
-                return;
+            var attacks = 0;
+            RegenStep(run, steps, "combatNoAttack", MainRoom.Cell, MainRoom.Pad, seconds, untilFull: false, () =>
+            {
+                if (!Bot.Player.InCombat)
+                {
+                    // One attack starts (or restarts) the fight; the dummy's hits keep it going.
+                    if (!AttackAny())
+                        return false;
+                    attacks++;
+                    for (var i = 0; i < 8 && !Bot.Player.InCombat; i++)
+                        Bot.Sleep(250);
+                }
+                Bot.Combat.CancelAutoAttack();
+                if (Bot.Player.HasTarget)
+                    Bot.Combat.CancelTarget();
+                return Bot.Player.InCombat;
+            });
+            steps["combatNoAttack"]!["attacks"] = attacks;
 
-            // 3. Idle out of combat.
-            Bot.Skills.Stop();
-            Bot.Combat.CancelTarget();
-            Bot.Map.Jump(IdleCell, IdlePad);
-            clock = new Stopwatch();
-            RunPhase(clock, Stopwatch.StartNew(), step, cap, fight: false, ref deaths);
-            result["idleSeconds"] = (int)clock.Elapsed.TotalSeconds;
-            result["manaAfterIdle"] = Bot.Player.Mana;
-            result["maxMana"] = Bot.Player.MaxMana;
-            result["status"] = (int)result["autoSeconds"]! >= _manaSeconds && (int)result["idleSeconds"]! >= _manaSeconds ? "done" : "partial";
+            Spend(name, spend, NearlyFull, NearlyFull);
+            LeaveCombat();
+            RegenStep(run, steps, "idle", SafeCell, SafePad, seconds, untilFull: true, OutOfCombat);
+
+            Spend(name, spend, NearlyFull, NearlyFull);
+            LeaveCombat();
+            var rests = 0;
+            var sinceRest = new Stopwatch();
+            RegenStep(run, steps, "manualRest", SafeCell, SafePad, seconds, untilFull: true, () =>
+            {
+                if (!OutOfCombat())
+                    return false;
+                if (!sinceRest.IsRunning || sinceRest.Elapsed.TotalSeconds >= 5)
+                {
+                    Bot.Player.Rest();
+                    rests++;
+                    sinceRest.Restart();
+                }
+                return true;
+            });
+            steps["manualRest"]!["restRequests"] = rests;
+
+            Spend(name, spend, NearlyFull, NearlyFull);
+            LeaveCombat();
+            Bot.Options.RestPackets = true;
+            RegenStep(run, steps, "restPackets", SafeCell, SafePad, seconds, untilFull: true, OutOfCombat);
+            finished = !Bot.ShouldExit;
         }
         finally
         {
-            result["deaths"] = deaths;
-            if (_progress["entries"]?[key] is JObject entry)
-            {
-                entry["mana"] = result;
-                WriteProgress();
-            }
-            Bot.Log($"[ClassSample] {name} (rank {rank}): mana phase {result["status"]}.");
+            Bot.Options.RestPackets = false;
+            run.Clock.Stop();
+            var capped = steps.Properties().Any(p => (string?)p.Value["end"] == "cap");
+            SavePhase(name, rank, RegenKey, "HP and mana return", record, run, start,
+                !finished ? ("partial", Stopped) : capped ? ("partial", CapReached) : ("done", null));
         }
     }
 
-    /// <summary>The class fought again with each chosen weapon; the class's rotation runs as in the main sample.</summary>
-    private void WeaponPass(string name, int rank, TimeSpan cap)
+    private static bool OutOfCombat()
     {
-        foreach (var weapon in _weapons)
-        {
-            var key = WeaponKey(name, rank, weapon.Id);
-            if (Bot.ShouldExit)
-                return;
-            if (IsDone(key))
-                continue;
-            var start = DateTime.UtcNow;
-            var extra = new JObject { ["weaponId"] = weapon.Id, ["weaponName"] = weapon.Name, ["weaponRange"] = weapon.Range };
-            if (!Bot.Inventory.Contains(weapon.Id))
-            {
-                SaveEntry(key, name, rank, "skipped", 0, 0, start, "weapon not in the inventory", extra);
-                continue;
-            }
-            Core.Equip(weapon.Name);
-            if (!Bot.Inventory.Items.Any(i => i.ID == weapon.Id && i.Equipped))
-            {
-                SaveEntry(key, name, rank, "skipped", 0, 0, start, "weapon equip failed", extra);
-                continue;
-            }
-            Core.EquipClass(ClassType.Solo); // restarts the rotation if the mana phase stopped it
-            Bot.Map.Jump(Cell, Pad);
-            Bot.Sleep(3000); // the Collector reads the equipped weapon in a 2 s window
-
-            var active = TimeSpan.FromMinutes(_weaponMinutes);
-            var clock = new Stopwatch();
-            var deaths = 0;
-            Bot.Log($"[ClassSample] {name} (rank {rank}): weapon pass with {weapon.Name} (range {weapon.Range?.ToString() ?? "unknown"}), {_weaponMinutes} min.");
-            try
-            {
-                RunPhase(clock, Stopwatch.StartNew(), active, cap, fight: true, ref deaths);
-            }
-            finally
-            {
-                clock.Stop();
-                var seconds = (int)clock.Elapsed.TotalSeconds;
-                if (clock.Elapsed >= active)
-                    SaveEntry(key, name, rank, "done", seconds, deaths, start, null, extra);
-                else
-                    SaveEntry(key, name, rank, "partial", seconds, deaths, start, Bot.ShouldExit ? "script stopped" : "time cap reached", extra);
-            }
-        }
+        if (Bot.Player.HasTarget)
+            Bot.Combat.CancelTarget();
+        return !Bot.Player.InCombat;
     }
 
     /// <summary>
-    /// Counts active time until <paramref name="active"/>, the wall cap, <paramref name="stopWhen"/> or a stop. Fighting:
-    /// alive, in /classhall alone, in the dummy's cell with the dummy present, attacking it. Idle: alive and away from the
-    /// dummy's cell (the Enter cell), nothing targeted.
+    /// One measured step: <paramref name="tick"/> keeps the condition and says whether the time counts. With
+    /// <paramref name="untilFull"/> the step ends 3 s after HP and mana are full (nothing more to see).
     /// </summary>
-    private void RunPhase(Stopwatch clock, Stopwatch wall, TimeSpan active, TimeSpan cap, bool fight, ref int deaths, Func<bool>? stopWhen = null)
+    private void RegenStep(PhaseRun total, JObject steps, string key, string cell, string pad, int seconds, bool untilFull, Func<bool> tick)
     {
-        var wasAlive = true;
-        while (!Bot.ShouldExit && clock.Elapsed < active && wall.Elapsed < cap && (stopWhen == null || !stopWhen()))
+        var run = new PhaseRun();
+        var cap = TimeSpan.FromSeconds(seconds + _extraSeconds);
+        while (!Bot.ShouldExit && run.Wall.Elapsed < cap && !Ready(run, cell, pad)) { }
+        int hp = Bot.Player.Health, mp = Bot.Player.Mana, maxHp = Bot.Player.MaxHealth, maxMp = Bot.Player.MaxMana;
+        var step = new JObject
         {
-            if (!Bot.Player.Alive)
+            ["hpStart"] = hp, ["mpStart"] = mp, ["hpMax"] = maxHp, ["mpMax"] = maxMp,
+            ["hpBelowMax"] = hp < maxHp, ["mpBelowMax"] = mp < maxMp, ["end"] = "stopped"
+        };
+        steps[key] = step;
+        var full = new Stopwatch();
+        var end = "time";
+        while (!Bot.ShouldExit && run.Clock.Elapsed.TotalSeconds < seconds)
+        {
+            if (run.Wall.Elapsed >= cap)
             {
-                clock.Stop();
-                if (wasAlive)
-                    deaths++;
-                wasAlive = false;
-                Bot.Sleep(500);
+                end = "cap";
+                break;
+            }
+            if (!Ready(run, cell, pad))
+                continue;
+            if (!tick())
+            {
+                run.Clock.Stop();
+                Bot.Sleep(250);
                 continue;
             }
-            wasAlive = true;
-            if (!string.Equals(Bot.Map.Name, Map, StringComparison.OrdinalIgnoreCase) || Bot.Map.PlayerCount > 1)
+            run.Clock.Start();
+            if (untilFull && Bot.Player.Health >= Bot.Player.MaxHealth && Bot.Player.Mana >= Bot.Player.MaxMana)
             {
-                clock.Stop();
-                JoinSoloRoom();
-                if (fight)
-                    Bot.Map.Jump(Cell, Pad);
-                else
-                    Bot.Map.Jump(IdleCell, IdlePad);
-                continue;
-            }
-            if (!fight)
-            {
-                if (string.Equals(Bot.Player.Cell, Cell, StringComparison.OrdinalIgnoreCase) || Bot.Player.HasTarget)
+                full.Start();
+                if (full.Elapsed.TotalSeconds >= 3)
                 {
-                    clock.Stop();
-                    Bot.Combat.CancelTarget();
-                    Bot.Map.Jump(IdleCell, IdlePad);
-                    Bot.Sleep(500);
-                    continue;
+                    end = "full";
+                    break;
                 }
-                clock.Start();
-                Bot.Sleep(500);
-                continue;
             }
-            if (!string.Equals(Bot.Player.Cell, Cell, StringComparison.OrdinalIgnoreCase))
-            {
-                clock.Stop();
-                Bot.Map.Jump(Cell, Pad);
-                Bot.Sleep(500);
-                continue;
-            }
-            if (!Bot.Monsters.CurrentAvailableMonsters.Any(m => m.Name == Target))
-            {
-                clock.Stop();
-                Bot.Sleep(500);
-                continue;
-            }
-            if (!Bot.Player.HasTarget)
-                Bot.Combat.Attack(Target);
-            clock.Start();
-            Bot.Sleep(500);
+            else
+                full.Reset();
+            Bot.Sleep(250);
         }
-        clock.Stop();
+        run.Clock.Stop();
+        total.Deaths += run.Deaths;
+        if (!Bot.ShouldExit)
+            step["end"] = end;
+        step["seconds"] = run.Seconds;
+        step["deaths"] = run.Deaths;
+        step["hpEnd"] = Bot.Player.Health;
+        step["mpEnd"] = Bot.Player.Mana;
+    }
+
+    /// <summary>
+    /// Brings mana (by fighting with the farm rotation) and then HP (skills stopped, still being hit) below the given
+    /// shares. Does nothing for a resource already below its share, or one this class could not get down before (a class
+    /// that refunds its mana or heals itself). Limited per class; the rotation stops when HP gets low.
+    /// </summary>
+    private void Spend(string name, SpendState state, double mpBelow, double hpBelow)
+    {
+        bool MpLow(double share) => Bot.Player.Mana < Math.Max(1, Bot.Player.MaxMana) * share;
+        bool HpLow(double share) => Bot.Player.Health < Math.Max(1, Bot.Player.MaxHealth) * share;
+        if (!Bot.ShouldExit && state.SecondsLeft >= 3 && !state.MpHopeless && !MpLow(mpBelow))
+        {
+            StartRotation(name, ClassType.Farm);
+            var run = new PhaseRun();
+            Fight(run, SpendRoom, Math.Min(15, state.SecondsLeft), () => run.Deaths > 0 || MpLow(SpendMpBelow) || HpLow(LeaveHpBelow));
+            state.SecondsLeft -= run.Clock.Elapsed.TotalSeconds;
+            state.MpHopeless = !MpLow(NearlyFull);
+        }
+        Bot.Skills.Stop();
+        if (!Bot.ShouldExit && state.SecondsLeft >= 3 && !state.HpHopeless && !HpLow(hpBelow))
+        {
+            var run = new PhaseRun();
+            Fight(run, SpendRoom, Math.Min(15, state.SecondsLeft), () => run.Deaths > 0 || HpLow(SpendHpBelow));
+            state.SecondsLeft -= run.Clock.Elapsed.TotalSeconds;
+            state.HpHopeless = !HpLow(NearlyFull);
+        }
     }
 
     // ------------------------------------------------------------------ weapons
 
+    /// <summary>The class fought again with each chosen weapon, in the single-target room with the solo rotation.</summary>
+    private void WeaponPass(string name, int rank)
+    {
+        var (requested, used) = RotationMode(name, ClassType.Solo);
+        foreach (var weapon in WeaponsLeft(name, rank))
+        {
+            if (Bot.ShouldExit)
+                return;
+            var start = DateTime.UtcNow;
+            var before = SecondsDone(Entries[WeaponKey(name, rank, weapon.Id)]);
+            var record = new JObject
+            {
+                ["weaponId"] = weapon.Id, ["weaponName"] = weapon.Name, ["weaponRange"] = weapon.Range, ["cell"] = MainRoom.Cell,
+                ["modeRequested"] = requested, ["modeUsed"] = used
+            };
+            LeaveCombat();
+            if (!Bot.Inventory.Contains(weapon.Id))
+            {
+                var banked = Bot.Bank.Items.FirstOrDefault(i => i.ID == weapon.Id);
+                if (banked == null || !TakeWeaponFromBank(banked))
+                {
+                    SaveWeapon(name, rank, weapon, record, new PhaseRun { Before = before }, start, ("skipped", "weapon not in the inventory"));
+                    continue;
+                }
+            }
+            Core.Equip(weapon.Id);
+            if (!Bot.Inventory.Items.Any(i => i.ID == weapon.Id && i.Equipped))
+            {
+                SaveWeapon(name, rank, weapon, record, new PhaseRun { Before = before }, start, ("skipped", "weapon equip failed"));
+                continue;
+            }
+            StartRotation(name, ClassType.Solo);
+            Bot.Sleep(3000); // the Collector reads the equipped weapon in a 2 s window
+            Bot.Log($"[ClassSample] {name} (rank {rank}): weapon {weapon.Name} (range {RangeText(weapon)}), {_phaseSeconds - before} s.");
+            var run = new PhaseRun { Before = before };
+            try
+            {
+                Fight(run, MainRoom, _phaseSeconds - before);
+            }
+            finally
+            {
+                run.Clock.Stop();
+                SaveWeapon(name, rank, weapon, record, run, start, FightResult(run));
+            }
+        }
+    }
+
+    private static string RangeText(WeaponChoice weapon) => weapon.Range?.ToString() ?? "unknown";
+
+    /// <summary>The weapons the class still has to fight with: none once it has its number of done weapons.</summary>
+    private List<WeaponChoice> WeaponsLeft(string name, int rank)
+    {
+        var left = _weapons.Where(w => !IsDone(Entries[WeaponKey(name, rank, w.Id)])).ToList();
+        return _weaponsNamed ? left : left.Take(Math.Max(0, _weaponMax - WeaponsDone(name, rank))).ToList();
+    }
+
+    private int WeaponsDone(string name, int rank) =>
+        Entries.Properties().Count(p => p.Name.StartsWith($"{Key(name, rank)}|w", StringComparison.Ordinal) && IsDone(p.Value));
+
     private static bool IsWeapon(InventoryItem item) =>
         string.Equals(item.ItemGroup, "Weapon", StringComparison.OrdinalIgnoreCase);
 
+    private static bool Usable(InventoryItem i) => IsWeapon(i) && !i.Temp && (!i.Upgrade || Bot.Player.IsMember);
+
     /// <summary>
-    /// The weapons of the pass: the ones named in <paramref name="names"/> (inventory, else taken out of the bank when
-    /// <paramref name="bankScan"/> &gt; 0), else one weapon per distinct <c>iRng</c> of the client's item object
-    /// (<c>world.myAvatar.items</c>, read only; the lowest ItemID of each value), skipping the value of the weapon worn now
-    /// (the main sample already used it). With <paramref name="bankScan"/> &gt; 0, up to that many bank weapons are then
-    /// taken out one at a time (the client only knows the range of inventory items): one with a new range is kept for the
-    /// pass, the others go straight back. Weapons the character cannot use (temporary, member-only without membership)
-    /// are left out.
+    /// The weapons of the pass: the ones named in <paramref name="names"/>, else the lowest and the highest damage range
+    /// (<c>iRng</c> of the client's item object <c>world.myAvatar.items</c>, read only; the lowest ItemID of each value)
+    /// and then, if more are allowed, the ones between. The range of the weapon worn now is left out: the main phase
+    /// already used it. The client only knows the range of inventory items, so up to <paramref name="bankScan"/> bank
+    /// weapons are taken out one at a time, read and banked again; the ranges are kept in the progress file, so a weapon
+    /// is checked once. Weapons the character cannot use (member-only without membership) are left out.
     /// </summary>
-    private List<WeaponChoice> ChooseWeapons(int max, string names, int bankScan)
+    private List<WeaponChoice> ChooseWeapons(string names, int bankScan)
     {
-        bool Usable(InventoryItem i) => IsWeapon(i) && !i.Temp && (!i.Upgrade || Bot.Player.IsMember);
-        var owned = Bot.Inventory.Items.Where(Usable).ToList();
-        var ranges = ReadWeaponRanges();
         var baseId = _baseWeapon?.ID ?? 0;
-        List<WeaponChoice> chosen;
+        var owned = Bot.Inventory.Items.Where(Usable).ToList();
+        var banked = bankScan > 0 ? Bot.Bank.Items.Where(Usable).OrderBy(i => i.ID).ToList() : new List<InventoryItem>();
+        var ranges = ReadWeaponRanges();
         var wanted = names.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (wanted.Length > 0)
+        _weaponsNamed = wanted.Length > 0;
+        WeaponChoice Choice(InventoryItem i) => new(i.ID, i.Name, ranges.TryGetValue(i.ID, out var r) ? r : KnownRange(i.ID));
+        var chosen = new List<WeaponChoice>();
+        if (_weaponsNamed)
         {
-            chosen = new List<WeaponChoice>();
             foreach (var n in wanted)
             {
-                var item = owned.FirstOrDefault(i => string.Equals(i.Name, n, StringComparison.OrdinalIgnoreCase));
-                if (item == null && bankScan > 0)
-                {
-                    var banked = Bot.Bank.Items.FirstOrDefault(i => Usable(i) && string.Equals(i.Name, n, StringComparison.OrdinalIgnoreCase));
-                    if (banked != null && TakeWeaponFromBank(banked))
-                    {
-                        item = banked;
-                        ranges = ReadWeaponRanges();
-                    }
-                }
+                var item = owned.Concat(banked).FirstOrDefault(i => string.Equals(i.Name, n, StringComparison.OrdinalIgnoreCase));
                 if (item == null)
                     Bot.Log($"[ClassSample] Weapon \"{n}\" is not a usable weapon in the inventory{(bankScan > 0 ? " or the bank" : "")}; left out.");
                 else if (item.ID != baseId && chosen.All(c => c.Id != item.ID))
-                    chosen.Add(new WeaponChoice(item.ID, item.Name, ranges.TryGetValue(item.ID, out var r) ? r : null));
+                    chosen.Add(Choice(item));
             }
         }
         else
         {
-            int? baseRange = ranges.TryGetValue(baseId, out var br) ? br : null;
-            chosen = owned
-                .Where(i => i.ID != baseId && ranges.ContainsKey(i.ID) && ranges[i.ID] != baseRange)
-                .GroupBy(i => ranges[i.ID])
-                .OrderBy(g => g.Key)
-                .Select(g => g.OrderBy(i => i.ID).First())
-                .Select(i => new WeaponChoice(i.ID, i.Name, ranges[i.ID]))
-                .ToList();
             if (owned.Count > 0 && ranges.Count == 0)
-                Bot.Log("[ClassSample] The client's items carry no weapon range (iRng): name weapons in \"Weapons to use\" for the weapon pass.");
-            else if (bankScan > 0 && chosen.Count < max)
-            {
-                // Bank weapons: the range is only known once the item is in the inventory.
-                var seen = new HashSet<int>(chosen.Select(c => c.Range!.Value));
-                if (baseRange != null)
-                    seen.Add(baseRange.Value);
-                var checkedCount = 0;
-                foreach (var banked in Bot.Bank.Items.Where(Usable).OrderBy(i => i.ID).ToList())
-                {
-                    if (Bot.ShouldExit || chosen.Count >= max || checkedCount >= bankScan)
-                        break;
-                    if (Bot.Inventory.FreeSlots < 2)
-                    {
-                        Bot.Log("[ClassSample] Fewer than 2 free inventory slots: no more bank weapons checked.");
-                        break;
-                    }
-                    checkedCount++;
-                    if (!TakeWeaponFromBank(banked))
-                        continue;
-                    if (ReadWeaponRanges().TryGetValue(banked.ID, out var range) && seen.Add(range))
-                        chosen.Add(new WeaponChoice(banked.ID, banked.Name, range));
-                    else
-                        BankWeapon(banked.ID);
-                }
-                Bot.Log($"[ClassSample] Checked {checkedCount} bank weapon(s) for new damage ranges.");
-            }
+                Bot.Log("[ClassSample] The client's items carry no weapon range (iRng): write weapon names in \"Other weapons: names\" to use them.");
+            else
+                ScanBank(banked, bankScan);
+            int? baseRange = ranges.TryGetValue(baseId, out var br) ? br : null;
+            var byRange = owned.Concat(banked).Select(Choice)
+                .Where(w => w.Id != baseId && w.Range != null && w.Range != baseRange)
+                .GroupBy(w => w.Range!.Value).OrderBy(g => g.Key)
+                .Select(g => g.OrderBy(w => w.Id).First()).ToList();
+            if (byRange.Count > 0)
+                chosen.Add(byRange[0]);
+            if (byRange.Count > 1)
+                chosen.Add(byRange[^1]);
+            chosen.AddRange(byRange.Skip(1).SkipLast(1));
         }
-        chosen = chosen.Take(max).ToList();
-        Bot.Log($"[ClassSample] Weapon pass: {chosen.Count} weapon(s){(chosen.Count == 0 ? "" : ": " + string.Join(", ", chosen.Select(c => $"{c.Name} (range {c.Range?.ToString() ?? "unknown"})")))}.");
+        chosen = chosen.Take(_weaponMax).ToList();
+        Bot.Log($"[ClassSample] Other weapons: {chosen.Count}{(chosen.Count == 0 ? "" : " (" + string.Join("; ", chosen.Select(c => $"{c.Name}, range {RangeText(c)}")) + ")")}.");
         return chosen;
     }
+
+    /// <summary>Reads the range of bank weapons not checked yet; -1 = the client gave no range for it.</summary>
+    private void ScanBank(List<InventoryItem> banked, int limit)
+    {
+        var left = banked.Where(i => KnownRanges[i.ID.ToString()] == null).ToList();
+        left = left.Take(Math.Max(0, limit - (banked.Count - left.Count))).ToList();
+        if (left.Count == 0)
+            return;
+        LeaveCombat();
+        Bot.Log($"[ClassSample] Checking the damage range of {left.Count} bank weapon(s); this is done only once.");
+        var done = 0;
+        foreach (var item in left)
+        {
+            if (Bot.ShouldExit)
+                return;
+            if (Bot.Inventory.FreeSlots < 2)
+            {
+                Bot.Log("[ClassSample] Fewer than 2 free inventory slots: no more bank weapons checked.");
+                break;
+            }
+            if (!TakeWeaponFromBank(item))
+                continue;
+            KnownRanges[item.ID.ToString()] = ReadWeaponRanges().TryGetValue(item.ID, out var range) ? range : -1;
+            BankWeapon(item.ID); // also writes the progress file
+            done++;
+        }
+        Bot.Log($"[ClassSample] Checked {done} bank weapon(s).");
+    }
+
+    private JObject KnownRanges => Section("weaponRanges");
+
+    private int? KnownRange(int id) => (int?)KnownRanges[id.ToString()] is int range && range >= 0 ? range : null;
 
     /// <summary>ItemID → <c>iRng</c> of the owned items, from the client object Skua's Inventory.Items is bound to.</summary>
     private static Dictionary<int, int> ReadWeaponRanges()
@@ -532,35 +831,49 @@ public class SkuaSimClassSample
         return ranges;
     }
 
+    /// <summary>The weapons this script took out of the bank (by ItemID), saved so a stopped run's are banked by the next one.</summary>
+    private JObject WeaponsOut => Section("weaponsOutOfBank");
+
     /// <summary>Takes a weapon out of the bank and remembers it so it is banked again at the end.</summary>
     private bool TakeWeaponFromBank(InventoryItem item)
     {
         if (Bot.Inventory.FreeSlots < 1)
             return false;
+        WeaponsOut[item.ID.ToString()] = item.Name; // written first: a stop during the move must not lose it
+        WriteProgress();
         Core.Unbank(item.ID);
-        if (!Bot.Inventory.Contains(item.ID))
+        if (Bot.Inventory.Contains(item.ID))
+            return true;
+        if (!Bot.ShouldExit)
         {
             Bot.Log($"[ClassSample] Could not take weapon \"{item.Name}\" out of the bank.");
-            return false;
+            WeaponsOut.Remove(item.ID.ToString());
+            WriteProgress();
         }
-        _weaponsFromBank.Add(item.ID);
-        return true;
+        return false;
     }
 
+    /// <summary>
+    /// Banks a weapon this script took out (not while worn). Through Skua itself: CoreBots' ToBank refuses weapons that
+    /// are not AC items, which would leave every checked weapon in the inventory.
+    /// </summary>
     private void BankWeapon(int id)
     {
         if (Bot.Inventory.Items.Any(i => i.ID == id && i.Equipped))
             return;
-        Core.ToBank(id);
-        if (!Bot.Inventory.Contains(id))
-            _weaponsFromBank.Remove(id);
-        else
+        if (Bot.Inventory.Contains(id))
+            Bot.Inventory.EnsureToBank(id);
+        if (Bot.ShouldExit)
+            return;
+        if (Bot.Inventory.Contains(id))
             Bot.Log($"[ClassSample] Weapon #{id} was taken from the bank and stays in the inventory.");
+        WeaponsOut.Remove(id.ToString());
+        WriteProgress();
     }
 
     private void ReturnWeaponsToBank()
     {
-        foreach (var id in _weaponsFromBank.ToList())
+        foreach (var id in WeaponsOut.Properties().Select(p => int.Parse(p.Name)).ToList())
             BankWeapon(id);
     }
 
@@ -569,23 +882,7 @@ public class SkuaSimClassSample
         if (_baseWeapon == null || Bot.Inventory.Items.Any(i => i.ID == _baseWeapon.ID && i.Equipped))
             return;
         if (Bot.Inventory.Contains(_baseWeapon.ID))
-            Core.Equip(_baseWeapon.Name);
-    }
-
-    /// <summary>Joins a new private /classhall room (random number) and retries while someone else is there.</summary>
-    private void JoinSoloRoom()
-    {
-        for (var i = 0; i < 10 && !Bot.ShouldExit; i++)
-        {
-            Core.PrivateRoomNumber = _rng.Next(100000, 1000000);
-            Core.Join($"{Map}-{Core.PrivateRoomNumber}", "Enter", "Spawn", ignoreCheck: true);
-            if (string.Equals(Bot.Map.Name, Map, StringComparison.OrdinalIgnoreCase) && Bot.Map.PlayerCount <= 1)
-            {
-                Bot.Log($"[ClassSample] Joined {Map}-{Core.PrivateRoomNumber}.");
-                return;
-            }
-        }
-        Bot.Log("[ClassSample] Could not find an empty /classhall room after 10 tries.");
+            Core.Equip(_baseWeapon.ID);
     }
 
     /// <summary>
@@ -607,55 +904,138 @@ public class SkuaSimClassSample
 
     // ------------------------------------------------------------------ progress
 
+    private JObject Entries => Section("entries");
+
+    private JObject Section(string name)
+    {
+        if (_progress[name] is JObject section)
+            return section;
+        section = new JObject();
+        _progress[name] = section;
+        return section;
+    }
+
+    private static string Key(string name, int rank) => $"{name}|{rank}";
+    private static string WeaponKey(string name, int rank, int weaponId) => $"{name}|{rank}|w{weaponId}";
+
+    private JToken? PhaseRecord(string name, int rank, string phase) => (Entries[Key(name, rank)] as JObject)?["phases"]?[phase];
+
+    private static bool IsDone(JToken? record) =>
+        record is JObject r && ((string?)r["status"] == "done" || ((int?)r["capTries"] ?? 0) >= MaxCapTries);
+
+    private bool IsPhaseDone(string name, int rank, string phase) => IsDone(PhaseRecord(name, rank, phase));
+
+    /// <summary>Fighting time a stopped version 3 phase already has; less than the phase length of this run.</summary>
+    private int SecondsDone(JToken? record) => Math.Clamp((int?)(record as JObject)?["seconds"] ?? 0, 0, _phaseSeconds - 1);
+
+    /// <summary>Whether the class still has a step to do: a fight phase, the regeneration phase or a weapon.</summary>
+    private bool NeedsWork(string name, int rank) =>
+        _phases.Any(p => !IsPhaseDone(name, rank, p.Key)) ||
+        (_regen && !IsPhaseDone(name, rank, RegenKey)) ||
+        WeaponsLeft(name, rank).Count > 0;
+
     private void LoadProgress(bool reset)
     {
         _progress = new JObject { ["entries"] = new JObject() };
-        if (reset || !File.Exists(_progressPath))
+        if (!File.Exists(_progressPath))
             return;
         try
         {
             var loaded = JObject.Parse(File.ReadAllText(_progressPath));
-            if (loaded["entries"] is JObject)
+            if (!reset)
                 _progress = loaded;
+            else if (loaded["weaponsOutOfBank"] is JObject weaponsOut)
+                _progress["weaponsOutOfBank"] = weaponsOut; // still has to go back to the bank
         }
         catch (Exception ex)
         {
             Bot.Log($"[ClassSample] Progress file unreadable ({ex.Message}); starting over.");
         }
+        foreach (var entry in Entries.Properties().Select(p => p.Value).OfType<JObject>())
+        {
+            // Versions 1 and 2 kept only the main sample, in the entry itself.
+            if (entry["phases"] != null || entry["weaponId"] != null || ((int?)entry["activeSeconds"] ?? 0) < _phaseSeconds)
+                continue;
+            entry["phases"] = new JObject
+            {
+                [MainKey] = new JObject
+                {
+                    ["status"] = "done", ["reason"] = $"from version {(string?)entry["scriptVersion"] ?? "1"}",
+                    ["seconds"] = entry["activeSeconds"], ["deaths"] = entry["deaths"]
+                }
+            };
+        }
     }
 
-    private bool IsDone(string key) => (string?)_progress["entries"]?[key]?["status"] == "done";
-
-    private bool IsManaDone(string key) => (string?)_progress["entries"]?[key]?["mana"]?["status"] == "done";
-
-    private void Save(string name, int rank, string status, int activeSeconds, int deaths, DateTime start, string? reason) =>
-        SaveEntry(Key(name, rank), name, rank, status, activeSeconds, deaths, start, reason, null);
-
-    private void SaveEntry(string key, string name, int rank, string status, int activeSeconds, int deaths, DateTime start, string? reason, JObject? extra)
+    /// <summary>A class that could not be sampled at all; tried again by the next run.</summary>
+    private void Skip(string name, int rank, string reason)
     {
-        var entry = new JObject
-        {
-            ["class"] = name,
-            ["rank"] = rank,
-            ["status"] = status,
-            ["activeSeconds"] = activeSeconds,
-            ["deaths"] = deaths,
-            ["rotationSource"] = RotationSource(name),
-            ["mode"] = Mode,
-            ["reason"] = reason,
-            ["scriptVersion"] = Version,
-            ["startUtc"] = start.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
-            ["endUtc"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
-        };
-        foreach (var prop in extra?.Properties() ?? Enumerable.Empty<JProperty>())
-            entry[prop.Name] = prop.Value.DeepClone();
-        // A redone main sample keeps the mana phase already recorded for the class.
-        if (_progress["entries"]?[key]?["mana"] is JObject mana)
-            entry["mana"] = mana;
-        ((JObject)_progress["entries"]!)[key] = entry;
+        Touch(name, rank, "skipped", reason);
         WriteProgress();
-        var with = extra?["weaponName"] is JToken weapon ? $" with {weapon}" : "";
-        Bot.Log($"[ClassSample] {name} (rank {rank}){with}: {status}, {activeSeconds} s active, {deaths} deaths{(reason == null ? "" : $" ({reason})")}.");
+        Bot.Log($"[ClassSample] {name} (rank {rank}): skipped ({reason}).");
+    }
+
+    private void SavePhase(string name, int rank, string key, string label, JObject record, PhaseRun run, DateTime start, (string Status, string? Reason) result)
+    {
+        var entry = Touch(name, rank, "partial", null);
+        if (entry["phases"] is not JObject)
+            entry["phases"] = new JObject();
+        var phases = (JObject)entry["phases"]!;
+        Fill(record, phases[key], run, start, result);
+        phases[key] = record;
+        // The entry is done when its phases are; the weapons have their own entries.
+        if (_phases.All(p => IsPhaseDone(name, rank, p.Key)) && (!_regen || IsPhaseDone(name, rank, RegenKey)))
+            entry["status"] = "done";
+        WriteProgress();
+        LogResult($"{name} (rank {rank}): {label}", record);
+    }
+
+    private void SaveWeapon(string name, int rank, WeaponChoice weapon, JObject record, PhaseRun run, DateTime start, (string Status, string? Reason) result)
+    {
+        var key = WeaponKey(name, rank, weapon.Id);
+        record["class"] = name;
+        record["rank"] = rank;
+        record["scriptVersion"] = Version;
+        Fill(record, Entries[key], run, start, result);
+        Entries[key] = record;
+        WriteProgress();
+        LogResult($"{name} (rank {rank}): weapon {weapon.Name}", record);
+    }
+
+    private static void Fill(JObject record, JToken? previous, PhaseRun run, DateTime start, (string Status, string? Reason) result)
+    {
+        record["status"] = result.Status;
+        record["reason"] = result.Reason;
+        // The regeneration steps have their own times.
+        record["seconds"] = record["steps"] is JObject steps ? steps.Properties().Sum(p => (int?)p.Value["seconds"] ?? 0) : run.Seconds;
+        record["wallSeconds"] = (int)run.Wall.Elapsed.TotalSeconds;
+        record["deaths"] = run.Deaths;
+        record["capTries"] = ((int?)(previous as JObject)?["capTries"] ?? 0) + (result.Reason == CapReached ? 1 : 0);
+        record["startUtc"] = Utc(start);
+        record["endUtc"] = Utc(DateTime.UtcNow);
+    }
+
+    private static void LogResult(string what, JObject record)
+    {
+        var reason = (string?)record["reason"];
+        Bot.Log($"[ClassSample] {what}: {record["status"]}, {record["seconds"]} s, {record["deaths"]} deaths{(reason == null ? "" : $" ({reason})")}.");
+    }
+
+    private static string Utc(DateTime time) => time.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+
+    /// <summary>The class's entry (created when missing), stamped with this version and time; older fields are kept.</summary>
+    private JObject Touch(string name, int rank, string status, string? reason)
+    {
+        var key = Key(name, rank);
+        if (Entries[key] is not JObject)
+            Entries[key] = new JObject { ["class"] = name, ["rank"] = rank, ["startUtc"] = Utc(DateTime.UtcNow) };
+        var entry = (JObject)Entries[key]!;
+        entry["status"] = status;
+        entry["reason"] = reason;
+        entry["rotationSource"] = RotationSource(name);
+        entry["scriptVersion"] = Version;
+        entry["endUtc"] = Utc(DateTime.UtcNow);
+        return entry;
     }
 
     private void WriteProgress()
@@ -667,31 +1047,43 @@ public class SkuaSimClassSample
         File.Move(tmp, _progressPath, overwrite: true);
     }
 
+    // ------------------------------------------------------------------ Skua's skill files (read only, for the report)
+
+    private static string UserSkillsFile => Path.Combine(ClientFileSources.SkuaDIR, "UserAdvancedSkills.json");
+
     /// <summary>
     /// Which Skua skill file has a rotation for the class (only reported; Skua's own skill loader picks the skills):
     /// "UserAdvancedSkills", "AdvancedSkills" or "none".
     /// </summary>
-    private static string RotationSource(string className)
+    private static string RotationSource(string className) =>
+        ClassModes(UserSkillsFile, className) != null ? "UserAdvancedSkills"
+        : ClassModes(ClientFileSources.SkuaAdvancedSkillsFile, className) != null ? "AdvancedSkills" : "none";
+
+    /// <summary>
+    /// The mode asked for and the one Skua's loader uses: the asked one when the class has it, else its first listed mode,
+    /// else "generic" (Skua's 0-1-2-3-4 for a class without a rotation). Skua loads only the user's file, which it
+    /// creates from the default one.
+    /// </summary>
+    private static (string Requested, string Used) RotationMode(string className, ClassType type)
     {
-        if (HasClass(Path.Combine(ClientFileSources.SkuaDIR, "UserAdvancedSkills.json"), className))
-            return "UserAdvancedSkills";
-        if (HasClass(ClientFileSources.SkuaAdvancedSkillsFile, className))
-            return "AdvancedSkills";
-        return "none";
+        var requested = type == ClassType.Farm ? "Farm" : "Base";
+        var modes = ClassModes(File.Exists(UserSkillsFile) ? UserSkillsFile : ClientFileSources.SkuaAdvancedSkillsFile, className);
+        return (requested, modes == null || modes.Count == 0 ? "generic"
+            : modes.FirstOrDefault(m => string.Equals(m, requested, StringComparison.OrdinalIgnoreCase)) ?? modes[0]);
     }
 
-    private static bool HasClass(string path, string className)
+    private static List<string>? ClassModes(string path, string className)
     {
         try
         {
-            if (!File.Exists(path))
-                return false;
-            var skills = JObject.Parse(File.ReadAllText(path));
-            return skills.Properties().Any(p => string.Equals(p.Name, className, StringComparison.OrdinalIgnoreCase));
+            return File.Exists(path) &&
+                   JObject.Parse(File.ReadAllText(path)).GetValue(className, StringComparison.OrdinalIgnoreCase) is JObject modes
+                ? modes.Properties().Select(p => p.Name).ToList()
+                : null;
         }
         catch
         {
-            return false;
+            return null;
         }
     }
 
