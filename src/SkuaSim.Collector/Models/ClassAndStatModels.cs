@@ -77,6 +77,15 @@ public sealed class CapturedClassProfile
     /// <summary>v7 (C2 aura timeline): own auras per "name@casterKind" (<see cref="AuraCasterKinds"/>), bounded.</summary>
     public Dictionary<string, CapturedOwnAuraStat> OwnAuras { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Own HP by cause and the timeline of HP/MP values with no own cause (additive, schema 7). Null in older files and
+    /// for a class with none.
+    /// </summary>
+    public CapturedVitals? Vitals { get; set; }
+
+    /// <summary>Own results per room of the class test map, key "cell|MonID" (additive, schema 7; null when never there).</summary>
+    public Dictionary<string, CapturedBenchRoom>? BenchRooms { get; set; }
+
     /// <summary>Distinct own-aura keys kept per class.</summary>
     public const int MaxOwnAuraKeys = 96;
 

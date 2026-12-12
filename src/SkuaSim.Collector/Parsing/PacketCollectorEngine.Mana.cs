@@ -32,7 +32,11 @@ public sealed partial class PacketCollectorEngine
     }
 
     /// <summary>Forgets the last own mana value (class change, death, map change, login). Under <c>_sync</c>.</summary>
-    private void ResetManaSeriesLocked() => _lastSelfMp = -1;
+    private void ResetManaSeriesLocked()
+    {
+        _lastSelfMp = -1;
+        ResetVitalsSeriesLocked();
+    }
 
     /// <summary>The own entry of a <c>ct.p</c> object (keys are player names; compared with the own name held in RAM).</summary>
     private JObject? FindSelfPlayerState(JObject dataObj)
@@ -76,7 +80,9 @@ public sealed partial class PacketCollectorEngine
                 ResetManaSeriesLocked();
                 return;
             }
-            RecordOwnManaValue(o, GetOrCreateClassDelta(_currentClassName), () => ManaClassification.Single(ManaCauses.Uotls));
+            var cls = GetOrCreateClassDelta(_currentClassName);
+            RecordOwnManaValue(o, cls, () => ManaClassification.Single(ManaCauses.Uotls));
+            RecordOwnVitals(o, cls, HpCauses.Uotls, quiet: false);
         }
     }
 

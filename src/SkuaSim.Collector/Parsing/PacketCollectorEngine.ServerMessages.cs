@@ -45,6 +45,8 @@ public sealed partial class PacketCollectorEngine
             : string.Empty;
         _lastClientCommand = cmd;
         _lastClientCommandUtc = DateTime.UtcNow;
+        if (string.Equals(cmd, "restRequest", StringComparison.Ordinal))
+            NoteRestRequestLocked();
     }
 
     private static bool IsCommandWord(string s) => s.Length is > 0 and <= 24 && s.All(char.IsLetterOrDigit);

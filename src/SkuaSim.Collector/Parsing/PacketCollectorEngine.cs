@@ -724,6 +724,7 @@ public sealed partial class PacketCollectorEngine
         _lastSelfHp = -1;
         ResetManaSeriesLocked();
         ResetBenchRoomStateLocked();
+        _roomPlayers = Unknown;
 
         var map = GetOrCreateMap(normMap);
         map.Visits++;
@@ -1796,6 +1797,8 @@ public sealed partial class PacketCollectorEngine
         {
             var map = GetOrCreateMap(normMap);
             map.PlayerCountSamples++;
+            if (string.Equals(normMap, _currentMapName, StringComparison.OrdinalIgnoreCase))
+                _roomPlayers = playerCount;
             if (playerCount > map.PeakPlayersObserved)
             {
                 map.PeakPlayersObserved = playerCount;

@@ -202,6 +202,23 @@ public sealed class CapturedSkillUseStats
         public const string TargetAndHaste = "target+haste";
     }
 
+    /// <summary>
+    /// Uses with a result on a monster, by the number of different monsters reached (more than <see cref="MaxTargetCount"/>
+    /// share the last key). Additive in schema 7; null in older files.
+    /// </summary>
+    public SortedDictionary<int, CapturedTargetCountCell>? ByTargetCount { get; set; }
+
+    public const int MaxTargetCount = 16;
+
+    public CapturedTargetCountCell TargetCountCell(int targets)
+    {
+        ByTargetCount ??= new SortedDictionary<int, CapturedTargetCountCell>();
+        var key = Math.Clamp(targets, 1, MaxTargetCount);
+        if (!ByTargetCount.TryGetValue(key, out var cell))
+            ByTargetCount[key] = cell = new CapturedTargetCountCell();
+        return cell;
+    }
+
     public const int MaxIntervalBins = 200;
 
     /// <summary>
@@ -287,6 +304,11 @@ public sealed class CapturedSkillUseStats
                 dst.Add(src);
             }
         }
+        foreach (var (targets, cell) in o.ByTargetCount ?? new())
+        {
+            if (cell != null)
+                TargetCountCell(targets).Add(cell);
+        }
         var overflow = IntervalHistogramOverflow + o.IntervalHistogramOverflow;
         if (o.IntervalHistograms != null)
         {
@@ -314,13 +336,14 @@ public sealed class CapturedSkillUseStats
     /// <summary>Re-bounds the v7 maps of a loaded record (they pass through the same adders).</summary>
     internal void NormalizeV7()
     {
-        if (CritByChance == null && CritByOwnAuras == null && IntervalHistograms == null)
+        if (CritByChance == null && CritByOwnAuras == null && IntervalHistograms == null && ByTargetCount == null)
             return;
         var copy = new CapturedSkillUseStats();
         copy.AddV7(this);
         CritByChance = copy.CritByChance;
         CritByOwnAuras = copy.CritByOwnAuras;
         IntervalHistograms = copy.IntervalHistograms;
+        ByTargetCount = copy.ByTargetCount;
         IntervalHistogramOverflow = copy.IntervalHistogramOverflow;
         CritChanceUnknown = copy.CritChanceUnknown;
     }

@@ -2698,6 +2698,238 @@ try
         Console.WriteLine("   OK: sClassCat + class-sync guard, stat gate, sAct ranges, own auras, crit/interval context, fights + 10-s windows, DoT by aura, unfloored respawn, group receipts, merge, privacy, v6->v7");
     }
 
+    Console.WriteLine("22. Testing own HP by cause, the quiet HP/MP timeline (casts, hits, allies, restRequest, players) and the class test rooms...");
+    {
+        // Real anonymized ct packets (packet_schemas.json, 2026-11-19 .. 12-11); "<SELF>" becomes this test's player (entity 4242,
+        // "selfname"), an ally's entity 777. The quiet packet is the real "cmd,p" shape of ct_player_hp_update (sandsea
+        // {intHP 1665, intSP 100, intMP 84}); only its numbers change here, to write a series with a known answer.
+        static string Self(string dataObj) =>
+            "{\"params\":{\"type\":\"json\",\"dataObj\":" + dataObj.Replace("p:<SELF>", "p:4242").Replace("p:<ALLY_2>", "p:777")
+                .Replace("\"<SELF>\"", "\"selfname\"").Replace("\"<SELF_ID>\"", "4242") + "}}";
+        static string Quiet(int hp, int mp, int? state = null) =>
+            "{\"p\":{\"<SELF>\":{\"intHP\":" + hp + ",\"intSP\":100,\"intMP\":" + mp + (state is { } s ? ",\"intState\":" + s : "") + "}},\"cmd\":\"ct\"}";
+        // eridanipast, consecutive: three hits (317); three hits (103) with an own HoT tick (125); an own HoT tick (86).
+        const string threeHits = """{"p":{"<SELF>":{"intHP":3348}},"sara":[{"iRes":1,"actionResult":{"hp":117,"cInf":"m:4","type":"hit","tInf":"p:<SELF>"}},{"iRes":1,"actionResult":{"hp":110,"cInf":"m:6","type":"hit","tInf":"p:<SELF>"}},{"iRes":1,"actionResult":{"hp":90,"cInf":"m:5","type":"hit","tInf":"p:<SELF>"}}],"cmd":"ct"}""";
+        const string hitsAndHot = """{"p":{"<SELF>":{"intHP":3370}},"sara":[{"iRes":1,"actionResult":{"hp":37,"cInf":"m:4","type":"hit","tInf":"p:<SELF>"}},{"iRes":1,"actionResult":{"hp":35,"cInf":"m:6","type":"hit","tInf":"p:<SELF>"}},{"iRes":1,"actionResult":{"hp":31,"cInf":"m:5","type":"hit","tInf":"p:<SELF>"}},{"iRes":1,"actionResult":{"cInf":"p:<SELF>","hp":-125,"typ":"d","tInf":"p:<SELF>"}}],"cmd":"ct"}""";
+        const string hotTick = """{"p":{"<SELF>":{"intHP":3456}},"sara":[{"iRes":1,"actionResult":{"cInf":"p:<SELF>","hp":-86,"typ":"d","tInf":"p:<SELF>"}}],"cmd":"ct"}""";
+        // eridanipast: own auto attack on three monsters (no own HP or MP, intState 2).
+        const string aaThree = """{"sarsa":[{"cInf":"p:<SELF>","actID":0,"iRes":1,"a":[{"hp":212,"type":"hit","tInf":"m:4","actRef":"aa"},{"hp":828,"type":"crit","tInf":"m:6","actRef":"aa"},{"hp":296,"type":"hit","tInf":"m:5","actRef":"aa"}]}],"cmd":"ct","p":{"<SELF>":{"intState":2}},"m":{"4":{"intHP":5788,"intState":2},"5":{"intHP":6704,"intState":2},"6":{"intHP":5172,"intState":2}}}""";
+        // somnia: own a1 on three monsters, one dodged.
+        const string a1Three = """{"sarsa":[{"iRes":1,"actID":85,"cInf":"p:<SELF>","a":[{"tInf":"m:9","hp":744,"type":"hit","actRef":"a1"},{"tInf":"m:7","hp":554,"type":"hit","actRef":"a1"},{"tInf":"m:8","hp":0,"type":"dodge","actRef":"a1"}]}],"cmd":"ct","p":{"<SELF>":{"intHP":1421,"intMP":99}},"m":{"8":{},"9":{"intHP":1882},"7":{"intHP":1903}}}""";
+        // escherion: an a2 party heal, here cast by the ally (the caster entity is swapped; everything else as sampled).
+        const string allyHeal = """{"p":{"<SELF>":{"intHP":3823,"intMP":55}},"sarsa":[{"cInf":"p:<ALLY_2>","actID":154,"iRes":1,"a":[{"hp":-2806,"type":"crit","actRef":"a2","tInf":"p:<SELF>"},{"hp":-2806,"type":"crit","actRef":"a2","tInf":"p:<ALLY_2>"}]}],"cmd":"ct"}""";
+        const string rest = "%xt%zm%restRequest%1%%"; // the packet Skua's RestPackets sends (Skua.Core ScriptInterface)
+
+        var clock = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var segments = 100;
+        PacketCollectorEngine NewEngine(string className = "Regen Sample")
+        {
+            var e = new PacketCollectorEngine();
+            e.SetPlayerCombatContext(selfEntityId: 4242, className: className, level: 50, maxHealth: 4500, selfUsername: "selfname");
+            e.SetSelfMaxMana(100);
+            e.CombatClockUtc = () => clock;
+            e.TimelineSegmentId = () => ++segments;
+            return e;
+        }
+        int Col(string name) => Array.IndexOf(CapturedVitals.TimelineColumns, name);
+
+        // A. HP by cause: every change that the packet's own actions explain leaves nothing unexplained.
+        var eng = NewEngine();
+        void At(double seconds, string packet) { clock = clock.AddSeconds(seconds); eng.ProcessExtensionPacketJson(Self(packet)); }
+        At(0, Quiet(3665, 50, 2));
+        At(1, threeHits);               // taken, 3665 -> 3348 = -317
+        At(1, hitsAndHot);              // mixed, +22 = 125 - 103
+        At(1, hotTick);                 // hot, +86
+        At(1, Quiet(3500, 53));         // quiet:combat, +44: nothing explains it
+        At(1, a1Three);                 // cast (no HP result on self), 3500 -> 1421
+        At(1, allyHeal);                // ally, +2402 of a 2806 heal
+        At(1, Quiet(4500, 60, 1));      // at the max: in no bucket
+        var v = eng.TakeDeltaSnapshot().Classes["Regen Sample"].Vitals!;
+        CapturedHpBucket Hp(string cause) => v.HpByCause.GetValueOrDefault(cause) ?? new CapturedHpBucket();
+        Assert(v is { HpObservations: 8, HpUnpaired: 1, HpEndedAtMax: 1, MaxHpSeen: 4500, RestRequests: 0 } && v.HpByCause.Count == 6 &&
+               v.HpByCause.Values.Sum(b => b.Samples) == 6,
+            $"8 values: 1 first, 1 at the maximum, 6 in one bucket each; got {v.HpObservations}/{v.HpUnpaired}/{v.HpEndedAtMax} [{string.Join(", ", v.HpByCause.Keys)}]");
+        Assert(Hp(HpCauses.Taken) is { DeltaSum: -317, Unexplained: 0, Losses: 1, Histogram: null } && Hp(HpCauses.Mixed) is { DeltaSum: 22, Unexplained: 0 } &&
+               Hp(HpCauses.Hot) is { DeltaSum: 86, Unexplained: 0, GainSum: 86 } && Hp(HpCauses.Ally) is { DeltaSum: 2402, UnexplainedLosses: 1 } &&
+               Hp(HpCauses.Cast) is { DeltaSum: -2079, Unexplained: -2079 },
+            "Hits taken, a hit with a HoT tick, a HoT tick and an ally's heal are separate and add up with the packet's own numbers");
+        var quietHp = Hp(HpCauses.QuietCombat);
+        Assert(quietHp is { Samples: 1, DeltaSum: 44, Unexplained: 44, UnexplainedGains: 1, ElapsedMs: 1000 } && quietHp.Histogram![44] == 1 &&
+               quietHp.PermilleHistogram.Keys.SequenceEqual(new[] { 5 }),
+            "A gain with no cause stands alone in quiet:combat with its exact size and its share of the max HP (44 / 4500 = 9 per mille, cell 5)");
+        // A hit seen in a packet without the own HP is still explained when the next value arrives.
+        At(1, Quiet(4000, 60, 2));
+        At(1, threeHits.Replace("\"intHP\":3348", "\"intSP\":100"));
+        At(1, Quiet(3690, 60));
+        v = eng.TakeDeltaSnapshot().Classes["Regen Sample"].Vitals!;
+        Assert(Hp(HpCauses.QuietCombat) is { Samples: 2, DeltaSum: -500 - 310, Unexplained: -500 + 7 },
+            $"The 317 damage of a packet with no own HP explains the next change (-310, so +7 is left); got {Hp(HpCauses.QuietCombat).Unexplained}");
+
+        // B. The quiet timeline gives the period of a step: +3 MP every 10 s in combat, with casts, hits and an ally in between.
+        eng = NewEngine();
+        eng.ProcessExtensionPacketJson("""{"params":{"type":"json","dataObj":{"cmd":"moveToArea","strMapName":"somnia","areaName":"somnia-123456"}}}""");
+        eng.RecordPlayerCount("otherroom", 9);   // another map's count is never used
+        At(0, Quiet(4000, 40, 2));
+        eng.RecordPlayerCount("somnia", 1);
+        At(10, Quiet(4000, 43));
+        At(4, aaThree);
+        At(6, Quiet(4000, 46));
+        At(3, threeHits);
+        At(7, Quiet(3348, 49));
+        At(10, Quiet(3348, 52));
+        v = eng.TakeDeltaSnapshot().Classes["Regen Sample"].Vitals!;
+        Assert(v.SoloTimeline.Count == 4 && v.GroupTimeline.Count == 1 && v.SoloTimeline.Concat(v.GroupTimeline).All(r => r.Length == CapturedVitals.TimelineColumns.Length),
+            $"One row per quiet packet; the one before the room was counted is not solo; got {v.SoloTimeline.Count}/{v.GroupTimeline.Count}");
+        int[] C(string name) => v.SoloTimeline.Select(r => r[Col(name)]).ToArray();
+        Assert(v.GroupTimeline[0][Col("players")] == -1 && v.GroupTimeline[0][Col("sinceMp")] == -1 && v.GroupTimeline[0][Col("dMp")] == 0 &&
+               v.GroupTimeline[0][Col("sinceCast")] == -1 && C("players").All(p => p == 1) && C("seg").Distinct().Count() == 1,
+            "Unknown values are -1 and the rows of one stretch share its number");
+        Assert(C("t").SequenceEqual(new[] { 10_000, 20_000, 30_000, 40_000 }) && C("dMp").All(d => d == 3) && C("mp").SequenceEqual(new[] { 43, 46, 49, 52 }) &&
+               C("sinceCast").SequenceEqual(new[] { -1, 6_000, 16_000, 26_000 }) && C("sinceHit").SequenceEqual(new[] { -1, -1, 7_000, 17_000 }) &&
+               C("sinceAlly").All(a => a == -1) && C("sinceRest").All(r => r == -1) && C("state").All(s => s == 2) && C("hpMax").All(h => h == 4500),
+            $"t, deltas and the time since the last cast / hit; got cast [{string.Join(",", C("sinceCast"))}], hit [{string.Join(",", C("sinceHit"))}]");
+        Assert(v.StepGaps.Count == 1 && v.StepGaps["mp+3|combat|solo|norest"] is { Count: 1 } gaps && gaps[10_000] == 3,
+            $"Three gaps of 10 s between the +3 steps; got {string.Join("; ", v.StepGaps.Select(g => g.Key + " " + string.Join(",", g.Value)))}");
+
+        // C. restRequest: only an own one inside the window flags a step; the mana and HP steps after it stay apart.
+        eng = NewEngine();
+        eng.ProcessExtensionPacketJson("""{"params":{"type":"json","dataObj":{"cmd":"moveToArea","strMapName":"somnia","areaName":"somnia-123456"}}}""");
+        eng.RecordPlayerCount("somnia", 2);
+        At(0, Quiet(2000, 40, 1));
+        At(10, Quiet(2000, 43));
+        clock = clock.AddSeconds(5);
+        eng.ProcessClientPacket(rest);
+        At(0.4, Quiet(2300, 58));
+        clock = clock.AddSeconds(0.6);
+        eng.ProcessClientPacket("%xt%zm%moveToCell%1%Enter%Spawn%");
+        At(4, Quiet(2300, 61));
+        v = eng.TakeDeltaSnapshot().Classes["Regen Sample"].Vitals!;
+        Assert(v.RestRequests == 1 && v.SoloTimeline.Count == 0 && v.GroupTimeline.Select(r => r[Col("sinceRest")]).SequenceEqual(new[] { -1, -1, 400, 5_000 }) &&
+               v.GroupTimeline.All(r => r[Col("players")] == 2),
+            $"ms since the own restRequest; got [{string.Join(",", v.GroupTimeline.Select(r => r[Col("sinceRest")]))}]");
+        Assert(v.QuietManaByRest["idle|rest"] is { Samples: 1, DeltaSum: 15 } && v.QuietManaByRest["idle|norest"] is { Samples: 2, DeltaSum: 6 } &&
+               Hp(HpCauses.QuietIdle + HpCauses.RestSuffix) is { Samples: 1, DeltaSum: 300 } && Hp(HpCauses.QuietIdle) is { Samples: 2, Unchanged: 2 },
+            "The +15 MP / +300 HP step right after a restRequest is apart from the idle steps without one");
+
+        // D. Death, a map change and a class change end the stretch; the collector never turns a respawn into a gain.
+        eng = NewEngine();
+        At(0, Quiet(2000, 40, 2));
+        At(1, """{"p":{"<SELF>":{"intHP":0,"intMP":0,"intState":0}},"cmd":"ct"}""");
+        At(5, Quiet(4400, 90, 1));
+        eng.ProcessExtensionPacketJson("""{"params":{"type":"json","dataObj":{"cmd":"moveToArea","strMapName":"somnia","areaName":"somnia-123456"}}}""");
+        At(1, Quiet(4450, 95));
+        eng.SetPlayerCombatContext(selfEntityId: 4242, className: "Other Sample", level: 50, maxHealth: 3000, selfUsername: "selfname");
+        At(1, Quiet(2900, 99));
+        var breaks = eng.TakeDeltaSnapshot();
+        v = breaks.Classes["Regen Sample"].Vitals!;
+        Assert(v is { HpObservations: 3, HpUnpaired: 3 } && v.HpByCause.Count == 0 && v.StepGaps.Count == 0 &&
+               v.GroupTimeline.Select(r => r[Col("seg")]).Distinct().Count() == 3 && v.GroupTimeline.All(r => r[Col("dHp")] == 0 && r[Col("t")] == 0) &&
+               breaks.Classes["Other Sample"].Vitals is { HpUnpaired: 1, MaxHpSeen: 3000 },
+            "No interval across a death, a map or a class");
+
+        // E. Targets per use, damage per target, and the rooms of /classhall. Room, monster and HP values are those the
+        // collector stored from the real moveToArea (gamedata.json Maps/classhall: r4e, Mob Dummy 5139, level 30, 4,000 HP); the
+        // two real AoE packets above hit its MonMapIDs 7-9 and 10-12 instead of their own.
+        string hall = "{\"params\":{\"type\":\"json\",\"dataObj\":{\"cmd\":\"moveToArea\",\"strMapName\":\"classhall\",\"areaName\":\"classhall-123456\"," +
+            "\"mondef\":[{\"sRace\":\"Chaos\",\"strMonName\":\"Mob Dummy\",\"intLevel\":30,\"MonID\":5139}]," +
+            "\"monmap\":[" + string.Join(",", Enumerable.Range(7, 6).Select(i => "{\"MonID\":5139,\"strFrame\":\"r4e\",\"MonMapID\":" + i + "}")) + "]," +
+            "\"monBranch\":[" + string.Join(",", Enumerable.Range(7, 6).Select(i => "{\"intHP\":4000,\"intHPMax\":4000,\"iLvl\":30,\"wDPS\":4,\"MonMapID\":" + i + ",\"MonID\":5139}")) + "]}}}";
+        var aaHall = aaThree.Replace("m:4", "m:10").Replace("m:5", "m:11").Replace("m:6", "m:12").Replace("\"4\":", "\"10\":").Replace("\"5\":", "\"11\":").Replace("\"6\":", "\"12\":");
+        CapturedClassProfile RunHall()
+        {
+            eng = NewEngine("Room Sample");
+            eng.ProcessExtensionPacketJson(hall);
+            At(1, a1Three);
+            At(4, aaHall);
+            At(7, aaHall);       // closes the first 10-s window
+            At(1, a1Three.Replace("\"9\":{\"intHP\":1882}", "\"9\":{\"intHP\":0,\"intState\":0}")); // m:9 dies: one fight
+            return eng.TakeDeltaSnapshot().Classes["Room Sample"];
+        }
+        var cls = RunHall();
+        Assert(cls.SkillCombat.ByActRef["a1"].ByTargetCount is { Count: 1 } a1n && a1n[3] is { Uses: 2, Hits: 4, HitDamageSum: 2596, Crits: 0, Avoided: 2, FirstHits: 2, FirstHitDamageSum: 1488 } &&
+               cls.SkillCombat.ByActRef["aa"].ByTargetCount![3] is { Uses: 2, Hits: 4, HitDamageSum: 1016, Crits: 2, CritDamageSum: 1656, FirstHitDamageSum: 424 } &&
+               cls.SkillCombatByProfile.Values.SelectMany(p => p.ByActRef.Values).All(s => s.ByTargetCount == null),
+            "Uses per number of monsters reached, with hits, crits and avoided results and the first target apart (class aggregate only)");
+        var room = cls.BenchRooms!["r4e|5139"];
+        Assert(cls.BenchRooms.Count == 1 && room is { MonsterName: "Mob Dummy", MonsterLevel: 30, MonsterMaxHP: 4000, Hits: 8, HitDamageSum: 3612, Crits: 2, CritDamageSum: 1656, Dodges: 2, Misses: 0 } &&
+               room.Fights is { Windows: 1, WindowDamageSum: 1298 + 1336, Fights: 1, OwnDamageSum: 1488, DurationMsSum: 12_000 },
+            $"The room has its own results, 10-s window and fight; got {Newtonsoft.Json.JsonConvert.SerializeObject(room)}");
+        eng = NewEngine();
+        At(1, a1Three);
+        Assert(eng.TakeDeltaSnapshot().Classes["Regen Sample"].BenchRooms == null, "Outside the test map nothing is split by room");
+
+        // F. Merge across flushes and clients, class-only shared export, import, bounds, older files.
+        GameDatabase RunAll()
+        {
+            var hallClass = RunHall();
+            eng = NewEngine("Room Sample");
+            eng.RecordPlayerCount("somnia", 1);
+            At(0, Quiet(4000, 40, 2));
+            At(10, Quiet(4040, 43));
+            eng.ProcessClientPacket(rest);
+            At(10, Quiet(4080, 46));
+            var delta = eng.TakeDeltaSnapshot();
+            delta.Classes["Room Sample"].BenchRooms = hallClass.BenchRooms;
+            delta.Classes["Room Sample"].SkillCombat = hallClass.SkillCombat;
+            delta.Maps.Clear(); // class data only
+            return delta;
+        }
+        var dir = Path.Combine(tempDir, "vitals");
+        Directory.CreateDirectory(dir);
+        var storePath = Path.Combine(dir, "gamedata.json");
+        new GameDatabaseStore(storePath).FlushDelta(RunAll());
+        var secondClient = new GameDatabaseStore(storePath);
+        secondClient.FlushDelta(RunAll());
+        var zip = secondClient.ExportForSharing(Path.Combine(dir, "exports"));
+        var sharedVitals = GameDatabaseStore.ReadSharedFile(zip);
+        var target = new GameDatabase();
+        GameDatabaseStore.MergeInto(target, sharedVitals);
+        foreach (var db in new[] { GameDatabaseStore.ReadSharedFile(storePath), sharedVitals, target })
+        {
+            var c = db.Classes["Room Sample"];
+            Assert(db.Maps.Count == 0 && c.Vitals is { HpObservations: 6, RestRequests: 2 } cv && cv.GroupTimeline.Count + cv.SoloTimeline.Count == 6 &&
+                   cv.GroupTimeline.Select(r => r[Col("seg")]).Distinct().Count() == 2 && cv.HpByCause[HpCauses.QuietCombat] is { Samples: 4, GainSum: 160 } qb && qb.Histogram![40] == 4 &&
+                   cv.QuietManaByRest["combat|norest"].Samples == 4 && cv.StepGaps["mp+3|combat|other|norest"][10_000] == 2 &&
+                   c.BenchRooms!["r4e|5139"] is { Hits: 16, Fights.Windows: 2 } && c.SkillCombat.ByActRef["a1"].ByTargetCount![3].Uses == 4,
+                $"Two clients' data add up and survive the file, the class-only export and the import; got {Newtonsoft.Json.JsonConvert.SerializeObject(c.Vitals)}");
+        }
+        var text = File.ReadAllText(storePath);
+        Assert(!text.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(text, @"(?<![0-9.])(4242|777)(?![0-9])"), "No player name or entity ID is written");
+
+        var old = JObject.Parse(text);
+        foreach (var c in ((JObject)old["Classes"]!).Properties().Select(p => (JObject)p.Value))
+        {
+            c.Remove("Vitals");
+            c.Remove("BenchRooms");
+            foreach (var s in c.SelectTokens("SkillCombat.ByActRef.*").OfType<JObject>())
+                s.Remove("ByTargetCount");
+        }
+        var oldPath = Path.Combine(dir, "v190.json");
+        File.WriteAllText(oldPath, old.ToString());
+        var oldDb = GameDatabaseStore.ReadSharedFile(oldPath);
+        Assert(oldDb.SchemaVersion == 7 && oldDb.Classes["Room Sample"] is { Vitals: null, BenchRooms: null }, "A 1.9.0 file loads as it is (additive, no schema change)");
+        GameDatabaseStore.MergeInto(oldDb, sharedVitals);
+        Assert(oldDb.Classes["Room Sample"].Vitals!.HpObservations == 6 && oldDb.Classes["Room Sample"].BenchRooms!.Count == 1, "New data merges into a 1.9.0 file");
+
+        var big = new CapturedVitals();
+        for (var i = 0; i < 2000; i++)
+        {
+            big.AddRow(Enumerable.Repeat(i, CapturedVitals.TimelineColumns.Length).ToArray(), solo: i % 2 == 0);
+            big.RecordStepGap("k" + i, i);
+            big.QuietManaCell("q" + i)?.Record(i, null);
+            big.HpBucket("made-up" + i).Record(i, 1, 0, 4500, exact: true);
+        }
+        big.Add(big.Normalized());
+        Assert(big.SoloTimeline.Count == CapturedVitals.MaxSoloRows && big.GroupTimeline.Count == CapturedVitals.MaxGroupRows && big.SoloTimeline[^1][0] == 1998 &&
+               big.StepGaps.Count == CapturedVitals.MaxStepGapKeys && big.StepGapOverflow > 0 && big.QuietManaByRest.Count == CapturedVitals.MaxQuietManaKeys &&
+               big.HpByCause.Keys.SequenceEqual(new[] { HpCauses.Mixed }) && big.HpByCause[HpCauses.Mixed].Histogram!.Count == CapturedHpBucket.MaxHistogramValues &&
+               big.HpByCause[HpCauses.Mixed].PermilleHistogram.Count <= CapturedHpBucket.MaxHistogramValues,
+            "Every list and map is bounded and the timeline keeps the newest rows");
+        var rooms = Enumerable.Range(0, 40).ToDictionary(i => "r" + i + "|1", _ => new CapturedBenchRoom());
+        Assert(CapturedBenchRoom.Merge(null, rooms).Count == CapturedBenchRoom.MaxRooms, "At most 16 rooms per class");
+        Console.WriteLine("   OK: HP by cause with the unexplained part, +3 step period from the timeline, rest flag, breaks, targets per use, test rooms, merge/export/import, bounds");
+    }
+
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }
 finally
