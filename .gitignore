@@ -24,3 +24,6 @@ Thumbs.db
 
 # Developer agent worktrees
 .claude/worktrees/
+
+# graphify knowledge graph output (local, rebuilt with /graphify)
+graphify-out/

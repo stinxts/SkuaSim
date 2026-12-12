@@ -101,6 +101,11 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    Knight (auto attack drives DoT stacks and stuns), ShadowStalker of Time (recorded damage echo), one plain and one
    mana-heavy captured class, each compared with captured fights. Then the rest of the classes as data.
 7. **Golden spec + ratchet tests C4 (Calamitas):** no Roslyn, under 2 s.
+8. **Skua wait timing (MoonLord; added by the user 2026-12-11).** `Wait.ForTrue` timeouts count iterations ×
+   WAIT_SLEEP like Skua.Core (not seconds), and WAIT_SLEEP = 100 ms as in Skua.Core (the simulator used 250).
+9. **HP and MP regen research (Skeletron; added by the user 2026-12-11).** How (or whether) health and mana
+   regenerate in AQW, in and out of combat. The user's understanding: neither exists as a passive regen. Today the
+   simulator heals ~6 %/s out of combat (no source, reported) and rest is synthesized at 15 %.
 
 ### 3.3 Open questions of this stage
 - Mana: HPREL formula; the +2 step (party aura?); whether a missed cast costs mana (waits for a `ct_self_cast_avoided` sample). Needs the solo session.
@@ -108,6 +113,26 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
 - Skua rotation: what counts as an "invalid mode"; WaitForCooldown mode and `ResetComboOnTargetChange` not modeled.
 - Chrono ShadowHunter: a live capture must confirm slot 0 arrives with `auto: false`.
 - Haste "first source only" and other party-aura stacking wait for captured values.
+
+### 3.4 Code-health fixes from the graphify graph (2026-12-11, noted, not started)
+
+Found with `/graphify .` (graph in `graphify-out/`, git-ignored) and checked in the code. Start only after the §3.2 branches are merged.
+
+1. **World.Sync invariant (correctness, high).** Api writes to `SimWorld` without `lock (World.Sync)`: `World.PickupNames.Add` in
+   `Api/CombatKillHuntApis.cs` (~L133, ~L280, a `HashSet` read under lock by the drop code); scalar setters `PositionX/Y` (`WalkTo`),
+   `AccessLevel`, `LastMap` (PlayerMapApis), `SkillIntervalMs` (CombatKillHuntApis), `BankLoaded`, `DropInterval`, `RejectElse`
+   (InventoryBankDropsApis), `RegisterCompleteInterval`, `ForBankLoad` (QuestsShopsWaitApis), `Deaths/Drops/Kills` (SystemSupportApis).
+   Fix: locked `SimWorld` methods (e.g. `RegisterPickups`, `SetPosition`) called by the Apis; merge the two duplicated `ForItems`
+   bodies (Hunt/Kill); add a Core test that scans `Api/` with Roslyn and fails on a `World.*` write outside the lock. MoonLord, Calamitas reviews.
+2. **Split `World/SimWorld.cs` (2,675 lines; organization, medium).** Pure move into partials by its existing sections: Maps+Progress+Monsters,
+   Quests, Shops, Drops+Map items, Items+Equipment+Bank, Server resets/reputation; fields, init, Combat, Session, Snapshots stay.
+   Verify: 0 warnings, both test runners, `skuasim test scenarios` unchanged, Core test 13. MoonLord, after item 1.
+3. **Split `Collector/Parsing/PacketCollectorEngine.cs` (2,224 lines, medium)** by packet family (drops/monsters, PvP, server messages,
+   redaction). Verify: Collector tests and byte-identical `gamedata.json` from the same samples. Calamitas.
+4. **Optional (low):** move the boosts/Forge selection out of `ScenarioEditorViewModel` (1,238 lines) into a sub-ViewModel, only when that screen is touched again.
+
+Not fixes (graphify artifacts): the 2,191 weakly connected nodes (DTO properties, csproj items), the low cohesion scores of data-model
+communities, and the 243 dangling / 25 self-loop edges from extraction.
 
 ## 4. Data and collection backlog
 - **Data merger (proposal, to agree with the user):** accept raw `gamedata.json` and class-only files in `import-data`
