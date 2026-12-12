@@ -122,6 +122,15 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    - Sampler: new modes in `/classhall`: AoE farm on groups (r4d 3 and r4e 6 Mob Dummy, r4f 3 Elite, r4g 3 Mini Boss) with the
      class's Farm rotation, single targets of other levels (r4c Boss, r4h Ultra), and the regen steps (in combat without
      attacks, idle with RestPackets off, manual rest, RestPackets on).
+11. **Passive regen in the simulator (MoonLord; approved by the user 2026-12-12). Merged 2026-12-12.** Measured with Collector 1.10.0 in solo
+   rooms (`Classes[*].Vitals`): out of combat +15 % max HP and +15 mana every ~6 s with no `restRequest`; after a
+   `restRequest` the same step every ~1 s until full; in combat +3 mana every ~9 s and no HP. Replaces the synthesized rest.
+12. **Class sampler: several clients at once (Calamitas; approved by the user 2026-12-12). Merged and installed 2026-12-12; not yet seen in the real game.** Clients share one progress file and
+   overwrite each other (also the list of weapons out of the bank). Merge on write under a lock, keep each account's weapons
+   apart without storing a name, and let clients split the classes instead of repeating them.
+13. **Leaving combat (MoonLord; approved by the user 2026-12-12). Merged 2026-12-12: in combat while a living monster has aggro
+   ([docs/research/2026-12-12_combat_exit.md](docs/research/2026-12-12_combat_exit.md)); the delay after a move is still unmeasured.** The simulator keeps the player in combat for a fixed 2 s after
+   every hit (no source); in the collected data half of the out-of-combat gains came sooner. Find the real rule and replace it.
 
 ### 3.3 Open questions of this stage
 - Mana: HPREL formula; the +2 step (party aura?); whether a missed cast costs mana (waits for a `ct_self_cast_avoided` sample). Needs the solo session.
