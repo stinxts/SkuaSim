@@ -610,7 +610,8 @@ try
         "packet_schemas.json missing expected redacted markers or categories");
 
     var dbTextAfterBoss = File.ReadAllText(primaryPath);
-    Assert(!dbTextAfterBoss.Contains("SecretHero") && !dbTextAfterBoss.Contains("AllyTwo") && !dbTextAfterBoss.Contains("5050"),
+    Assert(!dbTextAfterBoss.Contains("SecretHero") && !dbTextAfterBoss.Contains("AllyTwo") &&
+           !System.Text.RegularExpressions.Regex.IsMatch(dbTextAfterBoss, @"(?<![0-9.])5050(?![0-9])"), // not a timestamp's fraction
         "gamedata.json must never leak player names or UIDs");
 
     Console.WriteLine("6. Testing live AQW protocol fixes (sara actionResult, typ=d HoT, VHL self-dmg guard, stk stacks, updateClass sync, Attack1,Attack2 filter, casterId redaction)...");
