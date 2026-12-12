@@ -89,6 +89,8 @@ public sealed partial class PacketCollectorEngine
             if (maxHealth > 0)
                 _currentMaxHealth = maxHealth;
 
+            var signatureBefore = CurrentEnhancementSignature();
+            var weaponBefore = _weaponItemId;
             _weaponEnhPattern = Math.Max(0, weaponEnhPattern);
             _weaponEnhLevel = Math.Max(0, weaponEnhLevel);
             _weaponProcId = Math.Max(0, weaponProcId);
@@ -104,6 +106,8 @@ public sealed partial class PacketCollectorEngine
                 _weaponItemId = Math.Max(0, weaponItemId.Value);
                 _weaponType = weaponType?.Trim() ?? string.Empty;
             }
+            NoteGearContextLocked(!string.Equals(signatureBefore, CurrentEnhancementSignature(), StringComparison.Ordinal) ||
+                                  weaponBefore != _weaponItemId);
         }
     }
 
@@ -183,7 +187,9 @@ public sealed partial class PacketCollectorEngine
                 if (capturedSkills.Count > 0)
                 {
                     // Skua's SkillInfo has no ref/dsrc/tgt/fx/forceResult: keep those from the last sAct packet.
-                    CapturedClassSkill.CarryPacketFields(capturedSkills, cls.Skills);
+                    // v7: Skua reports every range as 20000 (infiniteRange); the sAct range is kept (RAM copy after a flush).
+                    CapturedClassSkill.CarryPacketFields(capturedSkills,
+                        cls.Skills is { Count: > 0 } ? cls.Skills : _lastSActSkills.GetValueOrDefault(cls.Name));
                     cls.Skills = capturedSkills;
                 }
             }
@@ -237,6 +243,7 @@ public sealed partial class PacketCollectorEngine
         var classCp = ParseInt(dataObj["iCP"], -1);
         if (classCp >= 0)
             _currentClassCp = classCp;
+        RecordClassCategoryLocked(dataObj, className);
 
         SchemaSampler.TryCapture("updateClass_sample", "updateClass", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
     }
@@ -288,6 +295,7 @@ public sealed partial class PacketCollectorEngine
         _lastSkillUseUtc.Clear();
         _weaponItemId = 0;
         _weaponType = string.Empty;
+        ResetBenchCharacterStateLocked();
         // Drops after a login never belong to the previous character's kills.
         FinalizeDueCreditedKillsLocked(DateTime.UtcNow, all: true);
         _lastCreditedKill = null;
@@ -309,6 +317,9 @@ public sealed partial class PacketCollectorEngine
         var enhPat = ParseInt(dataObj["EnhPatternID"], -1);
         var enhLvl = ParseInt(dataObj["iLvl"], -1);
         var procId = ParseInt(dataObj["ProcID"], -1);
+        // v7: only the player's own equip (real samples carry uid = own ID) closes the stat gate.
+        if (uid > 0 && uid == _selfPlayerEntityId)
+            NoteOwnGearEquipLocked(slot, dataObj);
 
         if (slot.Equals("ar", StringComparison.OrdinalIgnoreCase))
         {
@@ -354,6 +365,9 @@ public sealed partial class PacketCollectorEngine
 
         SchemaSampler.TryCapture("equipItem_sample", "equipItem", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
     }
+
+    // v7: the last sAct skill list per class (RAM only), so Skua's skill list keeps the real ranges after a flush.
+    private readonly Dictionary<string, List<CapturedClassSkill>> _lastSActSkills = new(StringComparer.OrdinalIgnoreCase);
 
     internal void HandleSkillActionsPacket(JObject dataObj)
     {
@@ -418,7 +432,11 @@ public sealed partial class PacketCollectorEngine
                 }
 
                 if (skills.Count > 0)
+                {
                     cls.Skills = skills;
+                    if (_lastSActSkills.Count < 512 || _lastSActSkills.ContainsKey(cls.Name))
+                        _lastSActSkills[cls.Name] = skills.ToList();
+                }
             }
 
             if (actions["passive"] is JArray passiveArr && passiveArr.Count > 0)
@@ -492,12 +510,38 @@ public sealed partial class PacketCollectorEngine
                     StringComparer.Ordinal);
             if (dataObj["wDPS"] is { Type: JTokenType.Integer or JTokenType.Float } wdps)
                 _wDps = (int)Math.Round(wdps.Value<double>());
+            // v7: a stat packet after a gear change that carries every core stat (the full stu, or the partial one with all
+            // primaries + AP/SP): the stats in RAM are current again. wDPS stays unknown until a packet sends it.
+            if (CoreStatKeys.All(k => sta[k] is { Type: JTokenType.Integer or JTokenType.Float }))
+                _awaitingStatPacket = false;
+            if (sta["$tha"] != null)
+                _hasteUpdates++;
+            if (_stuAfterEquipSamplePending)
+            {
+                _stuAfterEquipSamplePending = false;
+                SchemaSampler.TryCapture(StuAfterEquipCategory, "stu", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
+            }
 
             // A snapshot when the primary stats / AP / SP changed (gear, level, class) and every one of them is known.
-            if (!carriesCore || CoreStatKeys.Any(k => !_sta.ContainsKey(k)))
+            if (!carriesCore)
                 return;
+            if (TryRecordStatSnapshotLocked())
+                SchemaSampler.TryCapture("stu_sample", "stu", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
+        }
+    }
+
+    /// <summary>
+    /// A stat snapshot from the merged stu state; false when a core stat, the class or the level is unknown (a snapshot
+    /// held back by the gear-change gate counts as attempted: true).
+    /// </summary>
+    private bool TryRecordStatSnapshotLocked()
+    {
+        lock (_sync)
+        {
+            if (CoreStatKeys.Any(k => !_sta.ContainsKey(k)))
+                return false;
             if (IsClassSyncPending() || string.IsNullOrWhiteSpace(_currentClassName) || _currentLevel <= 0)
-                return;
+                return false;
 
             int Stat(string key) => (int)Math.Round(_sta.GetValueOrDefault(key));
             double Total(string key, double fallback) => _sta.TryGetValue(key, out var v) ? v : fallback;
@@ -519,8 +563,7 @@ public sealed partial class PacketCollectorEngine
                 critMult: Total("$scm", 1.5),
                 evasionChance: Total("$tdo", 0),
                 extras: CurrentStatExtras());
-
-            SchemaSampler.TryCapture("stu_sample", "stu", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
+            return true;
         }
     }
 
@@ -693,12 +736,18 @@ public sealed partial class PacketCollectorEngine
         if (!string.Equals(_lastSkillUseClass, cls.Name, StringComparison.OrdinalIgnoreCase))
         {
             _lastSkillUseUtc.Clear();
+            _lastUseContext.Clear();
             _lastSkillUseClass = cls.Name;
         }
 
+        // v7: the context of this packet's results: own auras and crit chance before the packet's own aura changes.
+        var benchNow = CombatClockUtc();
+        var auraSignature = OwnAuraSignatureLocked(benchNow);
+        var critChance = CurrentCritChance();
+
         if (dataObj["sarsa"] is JArray sarsaArr)
         {
-            var now = CombatClockUtc();
+            var now = benchNow;
             foreach (var entry in sarsaArr.OfType<JObject>())
             {
                 var caster = entry["cInf"]?.ToString();
@@ -718,23 +767,39 @@ public sealed partial class PacketCollectorEngine
 
                     var aggregate = cls.SkillCombat.GetOrAdd(actRef);
                     var perProfile = profile?.GetOrAdd(actRef);
+                    var resultTarget = result["tInf"]?.ToString() ?? string.Empty;
                     if (usedRefs.Add(actRef))
                     {
                         aggregate.Uses++;
                         if (perProfile != null)
                             perProfile.Uses++;
-                        if (_lastSkillUseUtc.TryGetValue(actRef, out var previous))
+                        long ms = -1;
+                        var hadPrevious = _lastSkillUseUtc.TryGetValue(actRef, out var previous);
+                        if (hadPrevious)
                         {
-                            var ms = (long)(now - previous).TotalMilliseconds;
+                            ms = (long)(now - previous).TotalMilliseconds;
                             aggregate.RecordInterval(ms);
                             perProfile?.RecordInterval(ms);
                         }
                         _lastSkillUseUtc[actRef] = now;
+                        RecordIntervalSplitLocked(aggregate, actRef, resultTarget, ms, hadPrevious);
                     }
 
                     RecordSkillResult(aggregate, result, keepSamples: false);
                     if (perProfile != null)
                         RecordSkillResult(perProfile, result, keepSamples: true);
+
+                    // v7: crit context of landed damage on monsters, and the fight / 10-s window of the target.
+                    var resultType = (result["type"]?.ToString() ?? string.Empty).ToLowerInvariant();
+                    var resultHp = ParseInt(result["hp"]);
+                    if (resultTarget.StartsWith("m:", StringComparison.OrdinalIgnoreCase) && int.TryParse(resultTarget.AsSpan(2), out var resultMon))
+                    {
+                        var landed = resultType is "hit" or "crit" && resultHp > 0;
+                        if (landed)
+                            aggregate.RecordCrit(resultType == "crit", critChance, auraSignature);
+                        if (landed || resultType is "miss" or "m" or "dodge" or "d")
+                            NoteOwnResultOnMonsterLocked(cls, resultMon, landed ? resultHp : 0, now);
+                    }
                 }
             }
         }
@@ -759,6 +824,14 @@ public sealed partial class PacketCollectorEngine
                 {
                     cls.SkillCombat.DotTicks.Record(hp, keepSample: false);
                     profile?.DotTicks.Record(hp, keepSample: true);
+                    // v7: attributed to the single own aura on the ticked monster, else ambiguous / none.
+                    foreach (var t in targets)
+                    {
+                        if (!int.TryParse(t.AsSpan(2), out var tickMon))
+                            continue;
+                        cls.SkillCombat.DotTicksFor(DotAttributionLocked(tickMon, benchNow)).Record(hp / targets.Length, keepSample: false);
+                        NoteOwnResultOnMonsterLocked(cls, tickMon, hp / targets.Length, benchNow);
+                    }
                 }
                 else if (hp < 0 && targets.All(t => t.StartsWith("p:", StringComparison.OrdinalIgnoreCase)))
                 {
@@ -1012,6 +1085,9 @@ public sealed partial class PacketCollectorEngine
         // snapshot with one that lost them.
         if (extras == null && CoreStatKeys.All(_sta.ContainsKey))
             extras = CurrentStatExtras();
+        // v7: no snapshot between a gear change and the full stu after it, and none whose innate stats fit another class.
+        if (!StatSnapshotAllowed(cls, level, extras))
+            return;
 
         cls.SamplesObserved++;
         cls.LastSeenUtc = DateTime.UtcNow;

@@ -32,6 +32,10 @@ public sealed partial class GameDatabaseStore
                 cls.ManaByProfile.Remove(key);
             foreach (var mana in cls.ManaByProfile.Values)
                 mana.Normalize();
+            cls.ClassCategory ??= string.Empty;
+            cls.OwnAuras = new Dictionary<string, CapturedOwnAuraStat>(
+                (cls.OwnAuras ?? new()).Where(p => p.Value != null).Take(CapturedClassProfile.MaxOwnAuraKeys),
+                StringComparer.Ordinal);
 
             var procAuraKeys = cls.Auras.Keys
                 .Where(k => WeaponProcCatalog.ResolveProcIdFromAura(k, 0) > 0)
@@ -221,6 +225,29 @@ public sealed partial class GameDatabaseStore
                         if (!dstCls.ManaByProfile.TryGetValue(manaKey, out var dstMana))
                             dstCls.ManaByProfile[manaKey] = dstMana = new CapturedManaStats();
                         dstMana.Add(srcMana);
+                    }
+                }
+
+                // v7: newest category wins; guard counters add up; own-aura timeline adds up (bounded).
+                if (ClassCategories.IsKnown(srcCls.ClassCategory))
+                    dstCls.ClassCategory = srcCls.ClassCategory;
+                dstCls.ClassCategory ??= string.Empty;
+                dstCls.StatSnapshotsRejectedClassSync += srcCls.StatSnapshotsRejectedClassSync;
+                dstCls.StatSnapshotsGatedAfterGearChange += srcCls.StatSnapshotsGatedAfterGearChange;
+                dstCls.OwnAuras ??= new Dictionary<string, CapturedOwnAuraStat>(StringComparer.Ordinal);
+                if (srcCls.OwnAuras != null)
+                {
+                    foreach (var (auraKey, srcAura) in srcCls.OwnAuras)
+                    {
+                        if (srcAura == null || string.IsNullOrEmpty(auraKey))
+                            continue;
+                        if (!dstCls.OwnAuras.TryGetValue(auraKey, out var dstAura))
+                        {
+                            if (dstCls.OwnAuras.Count >= CapturedClassProfile.MaxOwnAuraKeys)
+                                continue;
+                            dstCls.OwnAuras[auraKey] = dstAura = new CapturedOwnAuraStat();
+                        }
+                        dstAura.Add(srcAura);
                     }
                 }
 

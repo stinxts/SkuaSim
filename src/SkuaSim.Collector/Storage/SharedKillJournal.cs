@@ -34,6 +34,12 @@ public sealed class SharedKill
 
     /// <summary>Union of the drops the clients received from this kill, one per item.</summary>
     public List<SharedDrop> Drops { get; set; } = new();
+
+    /// <summary>
+    /// 1.9: each contributing client's own active quest list (random session token → quest IDs), only for clients that knew
+    /// it: the per-client eligibility of a quest-gated drop. Older journals lack it (every client then counts as eligible).
+    /// </summary>
+    public Dictionary<string, int[]> ClientQuests { get; set; } = new(StringComparer.Ordinal);
 }
 
 public sealed class SharedDrop
@@ -43,6 +49,9 @@ public sealed class SharedDrop
     public bool IsTemp { get; set; }
     public int? MeasuredQuantity { get; set; }
     public int[] RequiredQuestIds { get; set; } = Array.Empty<int>();
+
+    /// <summary>1.9: the clients (session tokens) that received this item's "dropItem" from the kill.</summary>
+    public List<string> Receivers { get; set; } = new();
 }
 
 /// <summary>The journal's content and rules (pure, no I/O): see <see cref="SharedKill"/>.</summary>
@@ -97,26 +106,40 @@ public sealed class KillJournalState
         if (open.MonsterId <= 0 && monsterId > 0) open.MonsterId = monsterId;
         if (string.IsNullOrWhiteSpace(open.Name) && !string.IsNullOrWhiteSpace(name)) open.Name = name;
         open.QuestsKnown &= questsKnown;
+        var quests = activeQuests.Where(id => id > 0).Distinct().OrderBy(id => id).ToArray();
         if (questsKnown)
-            open.Quests.UnionWith(activeQuests.Where(id => id > 0));
+        {
+            open.Quests.UnionWith(quests);
+            (open.ClientQuests ??= new(StringComparer.Ordinal))[client] = quests;
+        }
         return open;
     }
 
-    /// <summary>Adds a drop a client received from the kill (once per item). False when the kill was already counted.</summary>
-    public bool AddDrop(string killId, SharedDrop drop)
+    /// <summary>
+    /// Adds a drop a client received from the kill (once per item; 1.9: the client joins the item's receivers). False when
+    /// the kill was already counted.
+    /// </summary>
+    public bool AddDrop(string killId, SharedDrop drop, string? client = null)
     {
         var kill = Kills.FirstOrDefault(k => k.Id == killId);
         if (kill == null)
             return false;
         var same = kill.Drops.FirstOrDefault(d => d.ItemId == drop.ItemId);
         if (same == null)
+        {
             kill.Drops.Add(drop);
+            same = drop;
+            same.Receivers = new List<string>();
+        }
         else
         {
             same.RequiredQuestIds = same.RequiredQuestIds.Union(drop.RequiredQuestIds).ToArray();
             same.IsTemp |= drop.IsTemp;
             same.MeasuredQuantity ??= drop.MeasuredQuantity;
         }
+        same.Receivers ??= new List<string>();
+        if (!string.IsNullOrEmpty(client) && !same.Receivers.Contains(client))
+            same.Receivers.Add(client);
         return true;
     }
 

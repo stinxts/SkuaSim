@@ -57,6 +57,29 @@ public sealed class CapturedClassProfile
     /// <summary>1.8.0: the same mana buckets per <see cref="ClassProfileKeys.CombatKey"/> (level band, rank, enhancements).</summary>
     public Dictionary<string, CapturedManaStats> ManaByProfile { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// v7: the class category the server sent for the own player (<c>updateClass.sClassCat</c>: M1-M4, C1-C3, S1), the
+    /// newest value; "" until seen. It picks the client's stat ratios (<c>Game.applyCoreStatRatings</c>) and is the
+    /// reference of the class-sync guard (<see cref="ClassCategories"/>).
+    /// </summary>
+    public string ClassCategory { get; set; } = "";
+
+    /// <summary>v7: stat snapshots not recorded because their innate stats ("_STR"…) fit another category than the class's.</summary>
+    public long StatSnapshotsRejectedClassSync { get; set; }
+
+    /// <summary>
+    /// v7: stat snapshots not recorded because gear changed (own equipItem or a new enhancement signature) and no "stu"
+    /// carrying every core stat ($STR..$LCK, $ap, $sp) had arrived since: the stats in RAM could belong to the old items.
+    /// A stu that arrives before Skua's gear refresh is held and recorded with the refreshed gear instead (not counted).
+    /// </summary>
+    public long StatSnapshotsGatedAfterGearChange { get; set; }
+
+    /// <summary>v7 (C2 aura timeline): own auras per "name@casterKind" (<see cref="AuraCasterKinds"/>), bounded.</summary>
+    public Dictionary<string, CapturedOwnAuraStat> OwnAuras { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>Distinct own-aura keys kept per class.</summary>
+    public const int MaxOwnAuraKeys = 96;
+
     public DateTime FirstSeenUtc { get; set; } = DateTime.UtcNow;
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
 }
@@ -98,13 +121,30 @@ public sealed class CapturedClassSkill
     /// A skill list without the v6 sAct fields (Skua's live SkillInfo, or a pre-1.7.0 record) keeps them from the older
     /// list for the same slot and name, so it never erases what an sAct packet recorded.
     /// </summary>
+    /// <summary>
+    /// The range Skua writes into every skill slot (skua.swf <c>api/Combat.as</c> <c>infiniteRange()</c>): never a real
+    /// range (no sAct sample carries it; they carry 301, 401, 505, 808, 3000).
+    /// </summary>
+    public const int SkuaInfiniteRange = 20000;
+
+    /// <summary>v7: <see cref="Range"/> 0 = unknown (the only value seen was Skua's <see cref="SkuaInfiniteRange"/>).</summary>
+    public static bool IsRealRange(int range) => range > 0 && range != SkuaInfiniteRange;
+
     public static void CarryPacketFields(List<CapturedClassSkill> newer, List<CapturedClassSkill>? older)
     {
-        if (older == null || older.Count == 0)
-            return;
+        older ??= new List<CapturedClassSkill>();
         foreach (var skill in newer)
         {
-            if (skill == null || skill.HasPacketFields)
+            if (skill == null)
+                continue;
+            // v7: a list without a real range (Skua's SkillInfo says 20000) keeps the sAct range of the same slot and name.
+            if (!IsRealRange(skill.Range))
+            {
+                var ranged = older.FirstOrDefault(o => o != null && o.Slot == skill.Slot && IsRealRange(o.Range) &&
+                                                       string.Equals(o.Name, skill.Name, StringComparison.OrdinalIgnoreCase));
+                skill.Range = ranged?.Range ?? 0;
+            }
+            if (skill.HasPacketFields)
                 continue;
             var match = older.FirstOrDefault(o => o != null && o.Slot == skill.Slot && o.HasPacketFields &&
                                                   string.Equals(o.Name, skill.Name, StringComparison.OrdinalIgnoreCase));

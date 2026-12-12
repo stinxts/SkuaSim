@@ -39,7 +39,7 @@ public sealed class GameDatabase
     /// <c>forceResult</c> on each skill. Additive: older files load them empty; the v5→v6 migration deletes nothing.
     /// </para>
     /// </summary>
-    public const int CurrentSchemaVersion = 6;
+    public const int CurrentSchemaVersion = 7;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public DateTime LastUpdatedUtc { get; set; } = DateTime.UtcNow;
@@ -224,9 +224,57 @@ public sealed class CapturedRespawnStats
         MaxMs = MaxMs.HasValue ? Math.Max(MaxMs.Value, ms) : ms;
     }
 
+    /// <summary>Distinct histogram bins kept; more go to <see cref="HistogramOverflow"/>.</summary>
+    public const int MaxHistogramBins = 256;
+
+    /// <summary>
+    /// v7: every kill → "respawnMon" delay up to 10 min, without the old 500 ms floor that <see cref="Samples"/> /
+    /// <see cref="TotalMs"/> / min / max keep (those stay comparable with older files). Key = lower edge in ms: 100 ms bins
+    /// under 10 s, 1 s bins under 60 s, 10 s bins above. Research 2026-12-11: the floor dropped the fast respawns, biasing
+    /// the ~2.45 s average upward.
+    /// </summary>
+    public SortedDictionary<int, long>? Histogram { get; set; }
+
+    public long HistogramSamples { get; set; }
+    public long HistogramTotalMs { get; set; }
+    public long HistogramOverflow { get; set; }
+
+    public static int HistogramBin(long ms)
+    {
+        ms = Math.Max(0, ms);
+        if (ms < 10_000) return (int)(ms / 100 * 100);
+        if (ms < 60_000) return (int)(ms / 1000 * 1000);
+        return (int)(ms / 10_000 * 10_000);
+    }
+
+    public void AddUnfloored(long ms)
+    {
+        Histogram ??= new SortedDictionary<int, long>();
+        HistogramSamples++;
+        HistogramTotalMs += Math.Max(0, ms);
+        var overflow = HistogramOverflow;
+        BoundedCounts.Add(Histogram, HistogramBin(ms), 1, MaxHistogramBins, ref overflow);
+        HistogramOverflow = overflow;
+    }
+
     public void Merge(CapturedRespawnStats? other)
     {
-        if (other == null || other.Samples <= 0)
+        if (other == null)
+            return;
+        if (other.HistogramSamples > 0 || other.Histogram != null)
+        {
+            HistogramSamples += other.HistogramSamples;
+            HistogramTotalMs += other.HistogramTotalMs;
+            var overflow = HistogramOverflow + other.HistogramOverflow;
+            if (other.Histogram != null)
+            {
+                Histogram ??= new SortedDictionary<int, long>();
+                foreach (var (bin, count) in other.Histogram)
+                    BoundedCounts.Add(Histogram, HistogramBin(bin), count, MaxHistogramBins, ref overflow);
+            }
+            HistogramOverflow = overflow;
+        }
+        if (other.Samples <= 0)
             return;
         Samples += other.Samples;
         TotalMs += other.TotalMs;
@@ -480,6 +528,14 @@ public sealed class CapturedMonster
     /// <summary>v4: <see cref="CreditedKills"/> made while the active quest list was known, keyed like <see cref="KillsByActiveQuestSet"/>.</summary>
     public Dictionary<string, long> CreditedKillsByActiveQuestSet { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// v7: <see cref="CreditedKills"/> split by how many collectors of this PC were credited with the same death (the kill
+    /// journal's clients; "1" for a kill counted by its client alone). Key = the count as text, capped at
+    /// <see cref="GroupDropSplit.MaxClients"/>. With <see cref="CapturedDropStat.CreditedDropsByClients"/> it gives the drop
+    /// rate per group size: the test of the user's one-roll-per-kill rule (research 2026-12-11 §4).
+    /// </summary>
+    public Dictionary<string, long>? CreditedKillsByClients { get; set; }
+
     /// <summary>Kills of any collector version (legacy room deaths + v4 credited kills), for totals and ordering only.</summary>
     [JsonIgnore]
     public long AllKillsObserved => KillCount + CreditedKills + AmbiguousCreditedKills;
@@ -635,6 +691,24 @@ public sealed class CapturedDropStat
 
     /// <summary>v4: basis of the credited rate, same values as <see cref="RateBasis"/>.</summary>
     public string CreditedRateBasis { get; set; } = DropRates.Unverified;
+
+    /// <summary>v7: <see cref="CreditedDropEvents"/> split like <see cref="CapturedMonster.CreditedKillsByClients"/>.</summary>
+    public Dictionary<string, long>? CreditedDropsByClients { get; set; }
+
+    /// <summary>
+    /// v7, per-kill concordance (<see cref="GroupDropSplit"/>): for each credited drop event, key
+    /// <c>"{clients}:{receivers}:{eligible}"</c> = collectors credited with the kill, collectors that got this item's
+    /// "dropItem", collectors not known to be ineligible (for a quest-gated item: its active quest list was known and held
+    /// none of the item's sReqQuests → ineligible). One roll shared by every eligible participant gives receivers = eligible
+    /// on every key; independent rolls give receivers below eligible with P(B got | A got) = p.
+    /// </summary>
+    public Dictionary<string, long>? GroupReceipt { get; set; }
+
+    /// <summary>
+    /// v7: drop events of a quest-gated item received while the receiving collector's active quest list was known and held
+    /// none of the item's required quests (should be 0 if "sReqQuests" gates the drop).
+    /// </summary>
+    public long CreditedDropsQuestInactive { get; set; }
 
     /// <summary>
     /// Which measurement <see cref="EstimatedDropChance"/> uses, recomputed by <see cref="DropRates"/>: "credited" (v4),
