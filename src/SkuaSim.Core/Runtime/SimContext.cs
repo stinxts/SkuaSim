@@ -56,6 +56,8 @@ public sealed class SimContext
     public Random ProcRng { get; }
     /// <summary>Class mechanics specs (data\aqw_class_specs.json or the snapshot copy); null when none is available.</summary>
     public SkuaSim.Core.Data.ClassSpecsFile? ClassSpecs { get; set; }
+    /// <summary>Class name → category from the AQW Wiki class catalog (data\aqw_classes.json or the snapshot copy); null when none is available.</summary>
+    public ClassCategoryIndex? ClassCategories { get; set; }
     public string SkuaFlavor { get; }
     public ProxyHub Proxies { get; }
     public SimWorld World { get; }

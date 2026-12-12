@@ -145,6 +145,7 @@ public sealed partial class SimWorld
         var taken = target != null ? StatPercentOf(target.Auras, SpecStat.DamageIn) : 0;
         if (pct == 0 && taken == 0)
             return 1.0;
+        ReportBelowDisplayCap("all-out", 1 + pct / 100.0, CoreStatRatings.DisplayAllOutFloor, "all-out damage", "0.1 all-out floor");
         return Math.Max(0, 1 + pct / 100.0) * Math.Max(0, 1 + taken / 100.0);
     }
 
@@ -407,6 +408,11 @@ public sealed partial class SimWorld
             : cd.Skills.Select(s => s.StartsWith("slot:", StringComparison.OrdinalIgnoreCase) && int.TryParse(s[5..], out var n) ? n
                     : Array.FindIndex(Skills, k => string.Equals(k.Name, s, StringComparison.OrdinalIgnoreCase)))
                 .Where(n => n is >= 0 and <= 5).ToList();
+        // No client counterpart (MECHANICS_RESEARCH.md §2): the client only zeroes cooldowns on a class change
+        // (Game.as:4199-4229) and no captured packet resets or reduces a cooldown. Applied from the wiki text, reported.
+        Trace.Synthesize($"cooldown-change:{ctx.ClassName.ToLowerInvariant()}:{ctx.SkillName.ToLowerInvariant()}:{cd.Mode}",
+            $"Class '{ctx.ClassName}', skill '{ctx.SkillName}': the cooldown {cd.Mode} comes from the AQW Wiki text only; the game client " +
+            "has no handler that resets or reduces a cooldown (only a class change zeroes them) and no packet shows it yet.");
         if (cd.Mode == "reset")
         {
             foreach (var s in slots)

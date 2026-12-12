@@ -15,6 +15,7 @@ namespace SkuaSim.UI.Services;
 public sealed class SimulationHostService : IDisposable
 {
     private SimulationRunner? _runner;
+    private ClassCategoryIndex? _cachedCategories;
     private SimulationSession? _activeSession;
     private GameDataCatalog? _cachedCatalog;
 
@@ -125,7 +126,10 @@ public sealed class SimulationHostService : IDisposable
         try
         {
             var catalog = GetOrLoadCatalog(forceReload: false);
-            return StatEngine.PreviewScenarioStats(scenario, catalog);
+            // Class categories from the AQW Wiki catalog next to the calendar, as a run loads them (cached once).
+            _cachedCategories ??= ClassCategoryIndex.TryLoad(Path.Combine(
+                Path.GetDirectoryName(EnsureRunner().FindDefaultCalendarPath())!, SkuaSim.Core.Data.AqwClassCatalog.DefaultFileName));
+            return StatEngine.PreviewScenarioStats(scenario, catalog, _cachedCategories);
         }
         catch
         {

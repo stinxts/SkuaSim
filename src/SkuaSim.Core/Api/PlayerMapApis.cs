@@ -58,7 +58,7 @@ public sealed class PlayerApi : ApiBase
     public Monster? Target => World.Target?.ToModel();
     public bool HasTarget => World.Target is { Alive: true };
     public bool Loaded => World.LoggedIn && World.MapLoaded;
-    public SkillInfo[] Skills => World.Skills;
+    public SkillInfo[] Skills => World.SkillsForScripts();
     public PlayerStats Stats => World.Stats;
     public bool AFK => false;
     public int X => World.PositionX;
@@ -79,7 +79,17 @@ public sealed class PlayerApi : ApiBase
         World.PositionY = y;
     }
 
-    public void Rest(bool full) => World.Rest();
+    /// <summary>
+    /// Skua's <c>ScriptPlayer.Rest</c>: one rest request (out of combat only, at most one per 2 s: <see cref="SimWorld.Rest"/>);
+    /// with <paramref name="full"/> it then waits <c>Wait.ForTrue(full HP and MP, 20)</c> (Skua.Core ScriptPlayer.cs:791-799):
+    /// 20 polls of WAIT_SLEEP, about 2 s.
+    /// </summary>
+    public void Rest(bool full)
+    {
+        World.Rest();
+        if (full)
+            Bot.Wait.ForTrue(() => World.FullyRested, 20);
+    }
 }
 
 public sealed class MapApi : ApiBase

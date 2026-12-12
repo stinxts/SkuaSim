@@ -72,6 +72,13 @@ internal static class CoreTests
             ClassMechanicsParserTests.Run();
             TestClassOnlyContributions(tempDir);
             TestClassSampleWeaponPass(runner, tempDir);
+            TestClientStatModel();
+            TestWeaponDamageSpreadAndCrit(runner, tempDir);
+            TestHasteCapInCooldownMath(runner, tempDir);
+            TestRestRules(runner, tempDir);
+            TestWaitTimeoutsArePolls(runner, tempDir);
+            TestWaitForComparesReferences(runner, tempDir);
+            TestSkillRangeSeenByScripts(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -710,7 +717,9 @@ internal static class CoreTests
                 Limits = new LimitsSetup { MaxRealSeconds = 20 }
             }
         });
-        Assert(hasteCap.FinalState.Haste <= 0.5001, $"AQW Haste cap is 50% (0.5), got {hasteCap.FinalState.Haste}");
+        // The server sends haste raw (MECHANICS_RESEARCH.md §1.6): the 50 % cap applies only in the cooldown math.
+        Assert(hasteCap.FinalState.Haste > 0 && CoreStatRatings.HasteCooldownCoefficient(hasteCap.FinalState.Haste) >= 0.5,
+            $"Haste is reported raw and the cooldown coefficient never drops below 0.5, got haste {hasteCap.FinalState.Haste}");
 
         // (d) Verify live %xt%zm%enhanceItemShop% boosts stats dynamically
         var enhTest = runner.Run(new SimulationRunOptions
@@ -787,8 +796,9 @@ internal static class CoreTests
         var ap = runner.Run(new SimulationRunOptions { ScriptPath = combatScript, Scenario = BuildCombatScenario("ArchPaladin", 80, 9) });
 
         Assert(ynr1.Outcome == SimulationOutcome.Completed && ap.Outcome == SimulationOutcome.Completed, "Combat test did not complete");
-        Assert(ynr1.FinalState.EvasionChance > 0.5 && ynr1.FinalState.PlayerDodges > 0,
-            $"Expected Yami no Ronin high dodge & recorded dodges, got Dodge={ynr1.FinalState.EvasionChance:F2}, Dodges={ynr1.FinalState.PlayerDodges}");
+        // Dodge from the client stat model (above the 0.04 base); the archetype's invented +0.55 dodge passive is gone.
+        Assert(ynr1.FinalState.EvasionChance > CoreStatRatings.BaseDodge && ynr1.FinalState.PlayerDodges > 0,
+            $"Expected Yami no Ronin dodge above the base & recorded dodges, got Dodge={ynr1.FinalState.EvasionChance:F2}, Dodges={ynr1.FinalState.PlayerDodges}");
         Assert(ap.FinalState.PlayerCrits > 0 && ap.FinalState.TotalHealingDone > 0,
             $"Expected ArchPaladin crits & healing during combat, got Crits={ap.FinalState.PlayerCrits}, Healed={ap.FinalState.TotalHealingDone}");
         Assert(ynr1.FinalState.PlayerDodges == ynr2.FinalState.PlayerDodges &&
@@ -1168,7 +1178,10 @@ internal static class CoreTests
         Assert(arc.Outcome == SimulationOutcome.Completed, $"Archivist run failed: {arc.ExceptionText ?? arc.StopReason}");
         var a = ResultLog(arc);
         int aFarm = Value(a, "FARM"), aFull = Value(a, "BASE"), aSolo = Value(a, "SOLO");
-        Assert(aFarm > 0 && aFull > aFarm * 1.2, $"Known weights: a rotation without skill 0 must lose slot 0's share: {a}");
+        // Long-run ratio Base/Farm = 4/3 (Base: 0|1|4 at the GCD; Farm: 1-4); a 10 s window holds ~8 uses, so the measured
+        // ratio moves with the class's haste (client stat model since §3.2 item 1: 1.18 at haste 0.16). 1.1 keeps the
+        // behaviour (slot 0's share is lost) without depending on where the window cuts the rotation.
+        Assert(aFarm > 0 && aFull > aFarm * 1.1, $"Known weights: a rotation without skill 0 must lose slot 0's share: {a}");
         Assert(aSolo > aFarm * 1.2, $"Skill 0 under a rule is counted as firing (upper bound): {a}");
         Assert(arc.Warnings.Count(w => w.Text.Contains("uses skill 0 'Inscribe' only under rules")) == 1 &&
                arc.Warnings.Any(w => w.Text.Contains("Test Archivist/Solo")),
@@ -1256,8 +1269,15 @@ internal static class CoreTests
         Assert(rep.Outcome == SimulationOutcome.Completed, $"Catalog calibration failed: {rep.ExceptionText ?? rep.StopReason}");
         Assert(rep.ScriptLogs.Any(l => l.Text.Contains("SKILL0=Chrono Slash") && l.Text.Contains("SKILL1=Time Stitch")),
             "Expected Bot.Player.Skills to populate from captured Collector sAct skills");
-        Assert(rep.FinalState.EvasionChance > 0.35, $"Expected blended Dodge Melee evasion (>0.35), got {rep.FinalState.EvasionChance:F2}");
-        Console.WriteLine($"   OK: Custom captured skills & Dodge calibration verified (Evasion={rep.FinalState.EvasionChance:F2})");
+        // The captured dodge rate (30 of 50 = 0.6) is not blended (it includes auras): the stat is the client model's dodge
+        // of a level-50 Dodge Melee (M2), and the collected rate is shown next to it in the stat-model report.
+        var catReport = rep.SynthesizedData.FirstOrDefault(s => s.Key == "class-category:chrono testblade")?.Description ?? "";
+        var rawDodge = double.Parse(System.Text.RegularExpressions.Regex.Match(catReport, @"\(raw\), dodge ([0-9.]+)").Groups[1].Value,
+            System.Globalization.CultureInfo.InvariantCulture);
+        Assert(catReport.Contains("(M2 ") || catReport.Contains("category M2"), $"The class is a Dodge Melee (M2): {catReport}");
+        Assert(Math.Abs(rep.FinalState.EvasionChance - rawDodge) < 0.0006,
+            $"Expected the client model's dodge {rawDodge}, not a blend toward the observed 0.6, got {rep.FinalState.EvasionChance:F4}");
+        Console.WriteLine($"   OK: Custom captured skills, client-model dodge not blended (Evasion={rep.FinalState.EvasionChance:F2})");
     }
 
     private static void TestBoostsEnhancementUnlocksAndLongVirtualDuration(SimulationRunner runner, string tempDir)
@@ -1607,6 +1627,514 @@ internal static class CoreTests
     /// Phase 1 stage B1: combat runs as per-source events. Same-millisecond events run in (time, stable key, creation
     /// order), and splitting the round into per-source hits keeps the average damage per second.
     /// </summary>
+    /// <summary>
+    /// The client stat model (Game.applyCoreStatRatings, Game4000r9.swf): reproduces a real anonymized stu packet (the
+    /// Collector test's level-77 Wizard sample: _INT 194… innate, $INT 428… totals), finds the category from the innate
+    /// stats, and the category resolver keeps its order: packet sClassCat > captured innate stats > AQW Wiki > archetype.
+    /// </summary>
+    private static void TestClientStatModel()
+    {
+        Console.WriteLine("40. Testing the client stat model (applyCoreStatRatings), class categories and their sources...");
+        static bool Near(double a, double b) => Math.Abs(a - b) < 0.00015;
+
+        Assert(CoreStatRatings.BaseHp(1) == 360 && CoreStatRatings.BaseHp(100) == 2000, "baseHP is 360 at level 1 and 2,000 at 100");
+        Assert(CoreStatRatings.InnateStats(1) == 15 && CoreStatRatings.InnateStats(100) == 762, "innate stat pool 15 -> 762");
+        Assert(Near(CoreStatRatings.LevelDivisor(100), 7.875), $"level divisor at 100 is 7.875, got {CoreStatRatings.LevelDivisor(100)}");
+
+        // Real stu (tests/SkuaSim.Collector.Tests, schema v5 sample): innate _STR 35 _END 118 _DEX 65 _INT 194 _WIS 88 _LCK 88.
+        var innate = new Dictionary<string, int> { ["STR"] = 35, ["END"] = 118, ["DEX"] = 65, ["INT"] = 194, ["WIS"] = 88, ["LCK"] = 88 };
+        var matches = CoreStatRatings.MatchInnateStats(77, innate);
+        Assert(matches.Count == 1 && matches[0] == ClassCategory.C1, $"The innate stats are a level-77 C1 (Wizard), got [{string.Join(",", matches)}]");
+
+        var d = CoreStatRatings.Apply(ClassCategory.C1, 77, new PrimaryStats(Str: 35, End: 166, Dex: 65, Int: 428, Wis: 181, Lck: 181));
+        Assert(d.AttackPower == 70 && d.SpellPower == 983, $"AP/SP of the real stu are 70/983, got {d.AttackPower}/{d.SpellPower}");
+        Assert(Near(d.Crit, 0.2882) && Near(d.CritMultiplier, 2.8232) && Near(d.Haste, 0.2142) && Near(d.Dodge, 0.1744) &&
+               Near(d.Hit, 0.0794) && Near(d.MagicOut, 1.6258) && Near(d.MagicIn, 0.3742),
+            $"Every derived stat equals the real stu: crit {d.Crit:F4} scm {d.CritMultiplier:F4} haste {d.Haste:F4} dodge {d.Dodge:F4} " +
+            $"hit {d.Hit:F4} cmo {d.MagicOut:F4} cmi {d.MagicIn:F4}");
+
+        // Behaviour per category: Lucky (S1) gets 1.4 x STR as AP, LCK adds AP and SP; casters' INT adds haste, melee's does not.
+        var s = new PrimaryStats(100, 100, 100, 100, 100, 100);
+        Assert(CoreStatRatings.Apply(ClassCategory.S1, 100, s).AttackPower == 140 + 100, "S1: AP = round(1.4 STR) + LCK");
+        Assert(CoreStatRatings.Apply(ClassCategory.C2, 100, s).Haste > CoreStatRatings.Apply(ClassCategory.M1, 100, s).Haste,
+            "C2 INT haste (0.5) is above M1, whose INT gives no haste");
+        Assert(CoreStatRatings.Apply(ClassCategory.M1, 100, s).MagicOut == 1.0, "Only casters and M3 get magic damage out from INT");
+
+        // Names: the client's stats panel labels are the AQW Wiki's "Stat Model" values.
+        foreach (var c in Enum.GetValues<ClassCategory>())
+            Assert(CoreStatRatings.ParseCategory(CoreStatRatings.StatModelName(c)) == c && CoreStatRatings.ParseCategory(c.ToString().ToLowerInvariant()) == c,
+                $"Category {c} round-trips through its label and code");
+        Assert(CoreStatRatings.ParseCategory("Adventurer") == null && CoreStatRatings.ParseCategory("  tank   melee ") == ClassCategory.M1,
+            "Unknown labels give null; spacing and case are ignored");
+
+        // Resolver order.
+        var archetype = StatEngine.ResolveArchetype("Zz Unlisted Class", null, out var basis);
+        var wiki = new ClassCategoryIndex();
+        wiki.Add("Zz Unlisted Class", ClassCategory.C3, "https://aqwwiki.wikidot.com/zz");
+        var captured = new SkuaSim.Collector.Models.CapturedClassProfile { Name = "Zz Unlisted Class" };
+        captured.StatsByLevel[77] = new SkuaSim.Collector.Models.CapturedLevelStatSnapshot { Level = 77, BaseStats = innate };
+        var r = ClassCategoryResolver.Resolve("Zz Unlisted Class", null, null, null, archetype, basis);
+        Assert(r.Source == ClassCategorySource.Archetype && r.IsSynthesized, "Nothing known: the archetype's stat model, synthesized");
+        r = ClassCategoryResolver.Resolve("zz unlisted class", null, null, wiki, archetype, basis);
+        Assert(r is { Source: ClassCategorySource.WikiCatalog, Category: ClassCategory.C3 }, $"The wiki category wins over the archetype, got {r}");
+        r = ClassCategoryResolver.Resolve("Zz Unlisted Class", null, captured, wiki, archetype, basis);
+        Assert(r is { Source: ClassCategorySource.CapturedInnateStats, Category: ClassCategory.C1 }, $"Captured innate stats win over the wiki, got {r}");
+        r = ClassCategoryResolver.Resolve("Zz Unlisted Class", "M4", captured, wiki, archetype, basis);
+        Assert(r is { Source: ClassCategorySource.Packet, Category: ClassCategory.M4 }, $"A packet sClassCat wins over everything, got {r}");
+        // A minority of rows under the wrong class (a class change race) does not decide the category.
+        captured.StatsByProfile["x"] = new SkuaSim.Collector.Models.CapturedLevelStatSnapshot
+            { Level = 100, BaseStats = new() { ["STR"] = 206, ["END"] = 229, ["DEX"] = 168, ["INT"] = 38, ["WIS"] = 76, ["LCK"] = 46 } };
+        Assert(ClassCategoryResolver.FitInnateStats(captured) == null, "A 1-1 vote between categories decides nothing");
+        captured.StatsByProfile["y"] = new SkuaSim.Collector.Models.CapturedLevelStatSnapshot { Level = 77, BaseStats = innate };
+        Assert(ClassCategoryResolver.FitInnateStats(captured) is { Category: ClassCategory.C1, Votes: 2, Decided: 3 }, "2 of 3 votes decide C1");
+        var wikiConflict = new ClassCategoryIndex();
+        wikiConflict.Add("Twin", ClassCategory.M1, "a");
+        wikiConflict.Add("Twin", ClassCategory.M2, "b");
+        Assert(wikiConflict.Find("Twin") == null, "Wiki pages that disagree on a name give no category");
+
+        // ComputeProfile uses the resolved category: stats are exactly the client model's (no invented passives added).
+        // (Level 5: the preview leaves the class item unenhanced below level 10, so the stats are the innate ones.)
+        var preview = StatEngine.PreviewScenarioStats(new Scenario { Player = new PlayerSetup { Level = 5, Class = "Zz Unlisted Class", ClassRank = 10 } },
+            GameDataCatalog.Load(null, null), wiki);
+        var innate5 = CoreStatRatings.CategoryInnateStats(ClassCategory.C3, 5);
+        var expected = CoreStatRatings.Apply(ClassCategory.C3, 5, innate5);
+        Assert(preview.StatModel == nameof(AqwStatModel.PowerCaster) &&
+               Math.Abs(preview.Haste - expected.Haste) < 1e-6 && Math.Abs(preview.CriticalMultiplier - expected.CritMultiplier) < 1e-6 &&
+               Math.Abs(preview.EvasionChance - expected.Dodge) < 1e-6,
+            $"The profile is the client model of the wiki category: {preview.StatModel}, haste {preview.Haste}/{expected.Haste}, scm {preview.CriticalMultiplier}/{expected.CritMultiplier}");
+        Assert(preview.ComputedMaxHealth == CoreStatRatings.BaseHp(5) + 5 * (int)innate5.End,
+            $"Max HP = baseHP + 5 x END, got {preview.ComputedMaxHealth}");
+        Console.WriteLine($"   OK: real stu reproduced (C1 L77: AP {d.AttackPower}, SP {d.SpellPower}, crit {d.Crit:F4}, scm {d.CritMultiplier:F4}); resolver order packet > innate > wiki > archetype");
+    }
+
+    /// <summary>
+    /// Weapon damage: the client's wDPS (Barber weapon-pass values of research r2_moonlord.md §4), a uniform ± iRng spread
+    /// and crit = hit × $scm. In a run, a weapon whose captured iRng is 0 lands only two hit values (normal, crit), and a
+    /// weapon without a captured iRng is reported and keeps the old ±15 % spread.
+    /// </summary>
+    private static void TestWeaponDamageSpreadAndCrit(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("41. Testing weapon DPS (wDPS), the uniform +/- iRng damage spread and crit damage...");
+        Assert(CoreStatRatings.WeaponDps(1, 761) == 91 && CoreStatRatings.WeaponDps(100, 761) == 161 && CoreStatRatings.WeaponDps(100, 929) == 178,
+            "wDPS = round(baseHP(EnhLvl)/20 x 0.85) + round(AP/10): 15 + 76 at EnhLvl 1, 85 + 93 at 100 (captured Barber profiles)");
+        Assert(CoreStatRatings.WeaponBaseDps(100, 0) == CoreStatRatings.WeaponBaseDps(100) && CoreStatRatings.WeaponBaseDps(0) == CoreStatRatings.WeaponBaseDps(1),
+            "EnhDPS 0 counts as 100 and no enhancement as level 1, like the client");
+        Assert(CoreStatRatings.MagicDps(100, 983) == 85 + 98, "mDPS uses SP");
+
+        Assert(CoreStatRatings.RangeFactor(0, 0.0) == 1.0 && CoreStatRatings.RangeFactor(0, 0.999) == 1.0, "iRng 0 is one exact value");
+        Assert(Math.Abs(CoreStatRatings.RangeFactor(10, 0.0) - 0.9) < 1e-12 && Math.Abs(CoreStatRatings.RangeFactor(10, 1.0) - 1.1) < 1e-12,
+            "iRng 10 spans 90 %-110 %");
+        var rng = new Random(StableHash.Of(42, "test/range"));
+        var bins = new int[10];
+        double sum = 0, min = double.MaxValue, max = double.MinValue;
+        const int n = 20_000;
+        for (var i = 0; i < n; i++)
+        {
+            var f = CoreStatRatings.RangeFactor(20, rng.NextDouble());
+            sum += f; min = Math.Min(min, f); max = Math.Max(max, f);
+            bins[Math.Min(9, (int)((f - 0.8) / 0.04))]++;
+        }
+        Assert(Math.Abs(sum / n - 1.0) < 0.005 && min >= 0.8 && max <= 1.2, $"Symmetric around the middle: mean {sum / n:F4}, [{min:F3}, {max:F3}]");
+        Assert(bins.All(b => b > n / 10 * 0.9 && b < n / 10 * 1.1), $"Uniform: every tenth of the range holds ~10 % ({string.Join(",", bins)})");
+
+        var data = Path.Combine(tempDir, "weapon_range_gamedata.json");
+        File.WriteAllText(data, """
+        { "SchemaVersion": 6, "Items": { "777001": { "ID": 777001, "Name": "Zz Flat Blade", "Category": "Sword", "ItemRange": 0 } } }
+        """);
+        var script = Path.Combine(tempDir, "WeaponRangeBot.cs");
+        File.WriteAllText(script, """
+        using System.Collections.Generic;
+        using Skua.Core.Interfaces;
+
+        public class WeaponRangeBot
+        {
+            public void ScriptMain(IScriptInterface bot)
+            {
+                bot.Map.Join("range", "r1", "Left");
+                bot.Combat.Attack("Zz Range Dummy");
+                var hits = new List<int>();
+                var last = bot.Player.Target?.HP ?? 0;
+                for (var i = 0; i < 1200 && !bot.ShouldExit; i++)
+                {
+                    bot.Sleep(50);
+                    var t = bot.Player.Target;
+                    if (t == null) break;
+                    if (t.HP < last) hits.Add(last - t.HP);
+                    last = t.HP;
+                }
+                bot.Log("HITS " + string.Join(",", hits));
+            }
+        }
+        """);
+        SimulationReport RunWith(string weaponName, int? weaponId) => new SimulationRunner(runner.Installation).Run(new SimulationRunOptions
+        {
+            ScriptPath = script,
+            GameDataPath = data,
+            Scenario = new Scenario
+            {
+                Name = "Weapon range " + weaponName,
+                Seed = 4141,
+                Player = new PlayerSetup { Level = 60, Class = "Zz Range Tester", ClassRank = 10, Invulnerable = true },
+                Inventory = [new() { Name = weaponName, Id = weaponId, Category = "Sword", Equipped = true, EnhancementPatternID = 1, EnhancementLevel = 60 }],
+                Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["range"] = new() { Cells = ["Enter", "r1"], Monsters = [new() { Name = "Zz Range Dummy", Cell = "r1", MaxHP = 50_000_000, Level = 60 }] }
+                },
+                Limits = new LimitsSetup { MaxVirtualMinutes = 5, MaxRealSeconds = 30 }
+            }
+        });
+        List<int> Hits(SimulationReport rep) =>
+            (rep.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("HITS ")) ?? "HITS ")[5..]
+                .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
+
+        var flat = RunWith("Zz Flat Blade", 777001);
+        Assert(flat.Outcome == SimulationOutcome.Completed, $"Flat blade run failed: {flat.ExceptionText ?? flat.StopReason}");
+        var flatHits = Hits(flat);
+        var values = flatHits.Distinct().OrderBy(v => v).ToList();
+        Assert(flatHits.Count >= 20 && values.Count <= 2, $"iRng 0: every normal hit is equal and every crit is equal, got {values.Count} values over {flatHits.Count} hits");
+        if (values.Count == 2)
+        {
+            var ratio = values[1] / (double)values[0];
+            Assert(Math.Abs(ratio - flat.FinalState.CritMultiplier) < 0.02 * flat.FinalState.CritMultiplier + 2.0 / values[0],
+                $"A crit is the hit x $scm: {values[1]}/{values[0]} = {ratio:F3} vs scm {flat.FinalState.CritMultiplier:F3}");
+        }
+        Assert(!flat.SynthesizedData.Any(s => s.Key == "weapon-range:zz flat blade"), "A captured iRng is not reported as synthesized");
+
+        var unknown = RunWith("Zz Unknown Blade", 777002);
+        var unknownHits = Hits(unknown);
+        Assert(unknown.SynthesizedData.Any(s => s.Key == "weapon-range:zz unknown blade"), "A weapon without a captured iRng is reported");
+        Assert(unknownHits.Distinct().Count() > 2, $"Without iRng the fallback spread varies the hits ({unknownHits.Distinct().Count()} values)");
+        Console.WriteLine($"   OK: wDPS matches the captured Barber values; iRng 0 -> hits {string.Join("/", values)} (scm {flat.FinalState.CritMultiplier:F2}); unknown iRng -> {unknownHits.Distinct().Count()} values, reported");
+    }
+
+    /// <summary>
+    /// Caps where the client applies them: haste stays raw in the stats (the server sends up to 5.34) and the 50 % cap
+    /// is applied in the cooldown math (World.as:9461), so an auto attack with raw haste above 0.5 fires every cd × 0.5.
+    /// </summary>
+    private static void TestHasteCapInCooldownMath(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("42. Testing the client-side caps: raw haste in the stats, 50 % cap only in the cooldown math...");
+        Assert(CoreStatRatings.HasteCooldownCoefficient(5.34) == 0.5 && CoreStatRatings.HasteCooldownCoefficient(-3) == 2.0 &&
+               Math.Abs(CoreStatRatings.HasteCooldownCoefficient(0.3) - 0.7) < 1e-12, "1 - clamp(haste, -1, 0.5)");
+
+        var script = Path.Combine(tempDir, "HasteCapBot.cs");
+        File.WriteAllText(script, """
+        using Skua.Core.Interfaces;
+
+        public class HasteCapBot
+        {
+            public void ScriptMain(IScriptInterface bot)
+            {
+                bot.Map.Join("hastecap", "r1", "Left");
+                bot.Combat.Attack("Zz Haste Dummy");
+                bot.Sleep(60_000);
+                bot.Log($"HASTE {bot.Player.Stats.Haste}");
+            }
+        }
+        """);
+        var rep = runner.Run(new SimulationRunOptions
+        {
+            ScriptPath = script,
+            Scenario = new Scenario
+            {
+                Name = "Haste cap in cooldown math",
+                Seed = 4242,
+                // Forge haste: Dauntless weapon proc (+25 %), Avarice cape (+10 %), on a DEX-heavy loadout.
+                Player = new PlayerSetup { Level = 100, Class = "Zz Haste Tester", ClassRank = 10, Invulnerable = true },
+                Inventory =
+                [
+                    new() { Name = "Zz Forge Blade", Category = "Sword", Equipped = true, EnhancementPatternID = 9, EnhancementLevel = 100, ProcID = 14 },
+                    new() { Name = "Zz Haste Tester", Category = "Class", Equipped = true, EnhancementPatternID = 9, EnhancementLevel = 100 },
+                    new() { Name = "Zz Hood", Category = "Helm", Equipped = true, EnhancementPatternID = 9, EnhancementLevel = 100 },
+                    new() { Name = "Zz Avarice Cape", Category = "Cape", Equipped = true, EnhancementPatternID = 12, EnhancementLevel = 100 }
+                ],
+                Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["hastecap"] = new() { Cells = ["Enter", "r1"], Monsters = [new() { Name = "Zz Haste Dummy", Cell = "r1", MaxHP = 50_000_000, Level = 100 }] }
+                },
+                Limits = new LimitsSetup { MaxVirtualMinutes = 5, MaxRealSeconds = 30 }
+            }
+        });
+        Assert(rep.Outcome == SimulationOutcome.Completed, $"Haste cap run failed: {rep.ExceptionText ?? rep.StopReason}");
+        var haste = rep.FinalState.Haste;
+        Assert(haste > 0.5, $"The loadout's raw haste is above the 50 % cap and is reported raw, got {haste:F3}");
+        // Auto attack only (no executor): one hit every 2,000 ms x 0.5 = 1,000 ms over 60 s (first hit at once).
+        var expectedAttacks = 60_000 / 1000 + 1;
+        Assert(Math.Abs(rep.FinalState.SkillUses[0] - expectedAttacks) <= 1,
+            $"The auto attack fires every cd x 0.5 at the cap: {rep.FinalState.SkillUses[0]} attacks in 60 s, expected ~{expectedAttacks} " +
+            $"(uncapped haste {haste:F2} would give ~{(int)(60_000 / (2000 * (1 - haste))) + 1})");
+        Console.WriteLine($"   OK: raw haste {haste:F3} reported, {rep.FinalState.SkillUses[0]} auto attacks in 60 s (cooldown x 0.5)");
+    }
+
+    /// <summary>
+    /// Rest (client World.rest, World.as:7883-7922): ignored in combat, one request per 2 s at most (the rest timer), and
+    /// each request restores the synthesized amount (reported).
+    /// </summary>
+    private static void TestRestRules(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("43. Testing Rest: out of combat only, one request every 2 s, synthesized amount...");
+        var script = Path.Combine(tempDir, "RestBot.cs");
+        File.WriteAllText(script, """
+        using Skua.Core.Interfaces;
+
+        public class RestBot
+        {
+            public void ScriptMain(IScriptInterface bot)
+            {
+                bot.Map.Join("restarena", "r1", "Left");
+                bot.Player.Rest();
+                bot.Player.Rest();                          // the rest timer is still running: ignored
+                bot.Combat.Attack("Zz Rest Dummy");
+                bot.Sleep(90_000);
+                var hpIn = bot.Player.Health;
+                bot.Player.Rest();                          // in combat: ignored
+                var hpInAfter = bot.Player.Health;
+                bot.Combat.CancelAutoAttack();
+                bot.Combat.CancelTarget();
+                bot.Map.Jump("Enter", "Spawn");
+                bot.Sleep(3000);
+                var left = bot.Player.Health;
+                bot.Sleep(60_000);                          // idle out of combat: HP does not come back on its own
+                bot.Combat.Attack("Zz Idle Dummy");         // (the removed regen was applied when a fight started)
+                var before = bot.Player.Health;
+                bot.Combat.CancelAutoAttack();
+                bot.Combat.CancelTarget();
+                bot.Sleep(3000);
+                var inCombat = bot.Player.InCombat;
+                bot.Player.Rest();
+                var after = bot.Player.Health;
+                bot.Log($"REST hpIn={hpIn} hpInAfter={hpInAfter} left={left} before={before} after={after} max={bot.Player.MaxHealth} inCombat={inCombat}");
+            }
+        }
+        """);
+        var rep = runner.Run(new SimulationRunOptions
+        {
+            ScriptPath = script,
+            Scenario = new Scenario
+            {
+                Name = "Rest rules",
+                Seed = 4343,
+                Player = new PlayerSetup { Level = 30, Class = "Zz Rest Tester", ClassRank = 10, MaxHealth = 20_000 },
+                Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["restarena"] = new() { Cells = ["Enter", "r1"], Monsters =
+                    [
+                        new() { Name = "Zz Rest Dummy", Cell = "r1", MaxHP = 50_000_000, Level = 40 },
+                        new() { Name = "Zz Idle Dummy", Cell = "Enter", MaxHP = 50_000_000, Level = 1 }
+                    ] }
+                },
+                Limits = new LimitsSetup { MaxVirtualMinutes = 5, MaxRealSeconds = 30 }
+            }
+        });
+        Assert(rep.Outcome == SimulationOutcome.Completed, $"Rest run failed: {rep.ExceptionText ?? rep.StopReason}");
+        var line = rep.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("REST ")) ?? "";
+        int Val(string key) => int.Parse(line.Split(key + "=")[1].Split(' ')[0]);
+        Assert(line.Contains("inCombat=False"), $"The player left combat before the last rest: {line}");
+        Assert(Val("hpIn") < Val("max") && Val("hpInAfter") == Val("hpIn"), $"Rest in combat heals nothing: {line}");
+        Assert(Val("before") == Val("left"), $"No natural regen: a minute idle out of combat restores no HP: {line}");
+        Assert(rep.SynthesizedData.All(s => s.Key != "out-of-combat-regen"), "The removed out-of-combat regen is not reported");
+        var expected = Math.Min(Val("max"), Val("before") + (int)Math.Ceiling(Val("max") * SimWorld.RestFractionPerRequest));
+        Assert(Val("before") < Val("max") && Val("after") == expected, $"One rest request restores {SimWorld.RestFractionPerRequest:P0} of max HP: {line}");
+        Assert(Val("after") < Val("max"), $"One request does not heal at once (90 s of hits take more than one request restores): {line}");
+        Assert(rep.FinalState.RestRequests == 2 && rep.FinalState.RestCallsIgnored == 2,
+            $"2 requests (first call, after combat) and 2 ignored calls (timer running, in combat), got {rep.FinalState.RestRequests}/{rep.FinalState.RestCallsIgnored}");
+        Assert(rep.SynthesizedData.Any(s => s.Key == "rest-amount"), "The rest amount is reported as synthesized");
+        Console.WriteLine($"   OK: {line}; requests {rep.FinalState.RestRequests}, ignored {rep.FinalState.RestCallsIgnored}");
+    }
+
+    /// <summary>
+    /// Wait.For compares object references like Skua.Core (ScriptWait.cs:366-369): the same object matches at once; boxed
+    /// values that are equal never match, so the wait times out and the run warns once.
+    /// </summary>
+    private static void TestWaitForComparesReferences(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("45. Testing Wait.For reference comparison (Skua.Core ScriptWait) and its one warning...");
+        SimulationReport Run(string name, string body)
+        {
+            var script = Path.Combine(tempDir, name + ".cs");
+            File.WriteAllText(script, $$"""
+            using System;
+            using Skua.Core.Interfaces;
+
+            public class {{name}}
+            {
+                public void ScriptMain(IScriptInterface bot)
+                {
+                    string Try(Func<object> f, object value)
+                    {
+                        var t0 = DateTime.Now;
+                        var ok = bot.Wait.For(f, value, 5);
+                        return $"{(long)(DateTime.Now - t0).TotalMilliseconds}/{ok}";
+                    }
+                    {{body}}
+                }
+            }
+            """);
+            var rep = runner.Run(new SimulationRunOptions
+            {
+                ScriptPath = script,
+                Scenario = new Scenario
+                {
+                    Name = name, Seed = 4545,
+                    Player = new PlayerSetup { Level = 30, Class = "Zz Wait Tester", ClassRank = 10 },
+                    Limits = new LimitsSetup { MaxVirtualMinutes = 5, MaxRealSeconds = 30 }
+                }
+            });
+            Assert(rep.Outcome == SimulationOutcome.Completed, $"{name} failed: {rep.ExceptionText ?? rep.StopReason}");
+            return rep;
+        }
+        string Line(SimulationReport r) => r.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("FOR ")) ?? "";
+        int Warned(SimulationReport r) => r.Warnings.Count(w => w.Text.Contains("Wait.For got"));
+
+        var same = Run("WaitForSameBot", """
+            var o = new object(); var s = "text"; object box = 7;
+            bot.Log($"FOR {Try(() => o, o)} {Try(() => s, s)} {Try(() => box, box)} {Try(() => null, null)} {Try(() => 1, 2)}");
+            """);
+        Assert(Line(same) == "FOR 0/True 0/True 0/True 0/True 500/False", $"The same object matches at once, a different value times out: {Line(same)}");
+        Assert(Warned(same) == 0, "No warning when the references match or the values differ");
+
+        var boxed = Run("WaitForBoxedBot", """
+            var n = 7; var b = true;
+            bot.Log($"FOR {Try(() => n, 7)} {Try(() => b, true)} {Try(() => n, 7)}");
+            """);
+        Assert(Line(boxed) == "FOR 500/False 500/False 500/False", $"Equal boxed values never match, the wait runs to its timeout: {Line(boxed)}");
+        Assert(Warned(boxed) == 1, $"One warning per run, got {Warned(boxed)}");
+        Console.WriteLine($"   OK: same object {Line(same)}; boxed values {Line(boxed)}, 1 warning");
+    }
+
+    /// <summary>
+    /// Bot.Player.Skills ranges: 20000 with InfiniteRange on (Skua's default); with it off the stored sAct range, and an
+    /// invented, reported one when it is unknown (0 in schema v7 data, Skua's 20000 in v6 data).
+    /// </summary>
+    private static void TestSkillRangeSeenByScripts(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("46. Testing skill ranges seen by scripts (InfiniteRange on/off, unknown ranges in v6 and v7 data)...");
+        var script = Path.Combine(tempDir, "SkillRangeBot.cs");
+        File.WriteAllText(script, """
+        using System.Linq;
+        using Skua.Core.Interfaces;
+
+        public class SkillRangeBot
+        {
+            public void ScriptMain(IScriptInterface bot)
+            {
+                string Ranges() => string.Join(",", bot.Player.Skills.Select(s => s.Range));
+                var on = Ranges();
+                bot.Options.InfiniteRange = false;
+                var off = Ranges();
+                bot.Options.InfiniteRange = true;
+                bot.Log($"RANGE {on} {off} {Ranges()}");
+            }
+        }
+        """);
+        SimulationReport Run(string name, int schema, int unknownRange)
+        {
+            var dir = Path.Combine(tempDir, "skill_range_" + name);
+            Directory.CreateDirectory(dir);
+            var data = Path.Combine(dir, "gamedata.json");
+            string Skill(int slot, int range) =>
+                $$"""{ "Slot": {{slot}}, "SkillID": {{slot + 1}}, "Name": "Skill {{slot}}", "Type": "p", "Damage": 1.0, "CooldownMs": 3000, "Range": {{range}} }""";
+            File.WriteAllText(data, $$"""
+            { "SchemaVersion": {{schema}}, "Classes": { "Test Ranger": { "Name": "Test Ranger", "Skills": [
+              {{Skill(0, 301)}}, {{Skill(1, 505)}}, {{Skill(2, unknownRange)}}, {{Skill(3, 808)}}, {{Skill(4, 3000)}}, {{Skill(5, 301)}} ] } } }
+            """);
+            var rep = runner.Run(new SimulationRunOptions
+            {
+                ScriptPath = script, GameDataPath = data,
+                Scenario = new Scenario
+                {
+                    Name = "Skill range " + name, Seed = 4646,
+                    Player = new PlayerSetup { Level = 30, Class = "Test Ranger", ClassRank = 10 },
+                    Limits = new LimitsSetup { MaxVirtualMinutes = 5, MaxRealSeconds = 30 }
+                }
+            });
+            Assert(rep.Outcome == SimulationOutcome.Completed, $"Skill range run ({name}) failed: {rep.ExceptionText ?? rep.StopReason}");
+            return rep;
+        }
+
+        const string infinite = "20000,20000,20000,20000,20000,20000";
+        foreach (var (name, schema, unknown) in new[] { ("v7", 7, 0), ("v6", 6, 20000) })
+        {
+            var rep = Run(name, schema, unknown);
+            var parts = (rep.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("RANGE ")) ?? "").Split(' ');
+            Assert(parts.Length == 4 && parts[1] == infinite && parts[3] == infinite, $"{name}: InfiniteRange on shows 20000 everywhere: {string.Join(' ', parts)}");
+            var off = parts[2].Split(',').Select(int.Parse).ToArray();
+            Assert(off[0] == 301 && off[1] == 505 && off[3] == 808 && off[4] == 3000 && off[5] == 301, $"{name}: InfiniteRange off shows the stored ranges: {parts[2]}");
+            Assert(off[2] is > 0 and not 20000, $"{name}: an unknown range is never shown as 0 or as Skua's 20000: {parts[2]}");
+            var synth = rep.SynthesizedData.Where(s => s.Key.StartsWith("skill-range:")).ToList();
+            Assert(synth.Count == 1 && synth[0].Description.Contains("'Skill 2'") && !synth[0].Description.Contains("'Skill 1'"),
+                $"{name}: only the invented range is reported, got [{string.Join(" | ", synth.Select(s => s.Description))}]");
+            Console.WriteLine($"   OK ({name}): on {parts[1]}, off {parts[2]}");
+        }
+        Assert(Run("known", 7, 401).SynthesizedData.All(s => !s.Key.StartsWith("skill-range:")), "Nothing is invented when every range is known");
+    }
+
+    /// <summary>
+    /// Wait timeouts are polls × WAIT_SLEEP like Skua.Core's ScriptWait (ForTrue, ScriptWait.cs:418-444; WAIT_SLEEP 100,
+    /// line 141), measured in virtual ms: ForTrue(false, 10) gives up after 1,000 ms, a sleep override of 30 after 300 ms,
+    /// ForCellChange after 25 polls (WAIT_SLEEP / 4, line 245), OverrideTimeout uses the family timeout (Player 15).
+    /// </summary>
+    private static void TestWaitTimeoutsArePolls(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("44. Testing wait timeouts as polls x WAIT_SLEEP (Skua.Core ScriptWait), in virtual ms...");
+        var script = Path.Combine(tempDir, "WaitTimingBot.cs");
+        File.WriteAllText(script, """
+        using System;
+        using Skua.Core.Interfaces;
+
+        public class WaitTimingBot
+        {
+            public void ScriptMain(IScriptInterface bot)
+            {
+                long Ms(Func<bool> wait, out bool result)
+                {
+                    var t0 = DateTime.Now;
+                    result = wait();
+                    return (long)(DateTime.Now - t0).TotalMilliseconds;
+                }
+                bot.Map.Join("waitmap", "Enter", "Spawn");
+                var sleep = bot.Wait.WAIT_SLEEP;
+                var a = Ms(() => bot.Wait.ForTrue(() => false, 10), out var ra);
+                var b = Ms(() => bot.Wait.ForTrue(() => false, 10, 30), out var rb);
+                var c = Ms(() => bot.Wait.ForCellChange("Nowhere"), out var rc);
+                var d = Ms(() => bot.Wait.ForTrue(() => true, 10), out var rd);
+                bot.Combat.Attack("Wait Dummy");
+                bot.Wait.OverrideTimeout = true;
+                var e = Ms(() => bot.Wait.ForCombatExit(2), out var re);
+                bot.Wait.OverrideTimeout = false;
+                var f = Ms(() => bot.Wait.ForCombatExit(2), out var rf);
+                bot.Log($"WAIT sleep={sleep} a={a}/{ra} b={b}/{rb} c={c}/{rc} d={d}/{rd} e={e}/{re} f={f}/{rf}");
+            }
+        }
+        """);
+        var rep = runner.Run(new SimulationRunOptions
+        {
+            ScriptPath = script,
+            Scenario = new Scenario
+            {
+                Name = "Wait timing",
+                Seed = 4444,
+                Player = new PlayerSetup { Level = 30, Class = "Zz Wait Tester", ClassRank = 10, Invulnerable = true },
+                Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["waitmap"] = new() { Cells = ["Enter"], Monsters = [new() { Name = "Wait Dummy", Cell = "Enter", MaxHP = 50_000_000, Level = 30 }] }
+                },
+                Limits = new LimitsSetup { MaxVirtualMinutes = 5, MaxRealSeconds = 30 }
+            }
+        });
+        Assert(rep.Outcome == SimulationOutcome.Completed, $"Wait timing run failed: {rep.ExceptionText ?? rep.StopReason}");
+        var line = rep.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("WAIT ")) ?? "";
+        string V(string key) => line.Split(' ').First(p => p.StartsWith(key + "="))[(key.Length + 1)..];
+        Assert(V("sleep") == "100", $"WAIT_SLEEP is 100 ms as in Skua.Core: {line}");
+        Assert(V("a") == "1000/False", $"ForTrue(false, 10) gives up after 10 polls of 100 ms: {line}");
+        Assert(V("b") == "300/False", $"ForTrue(false, 10, 30) gives up after 10 polls of 30 ms: {line}");
+        Assert(V("c") == "2500/False", $"ForCellChange polls WAIT_SLEEP / 4 = 25 times: {line}");
+        Assert(V("d") == "0/True", $"A true predicate returns at once: {line}");
+        Assert(V("e") == "1500/False" && V("f") == "200/False",
+            $"In combat, ForCombatExit(2) gives up after 2 polls, or 15 (PlayerActionTimeout) with OverrideTimeout: {line}");
+        Console.WriteLine($"   OK: {line}");
+    }
+
     private static void TestClassSampleWeaponPass(SimulationRunner runner, string tempDir)
     {
         Console.WriteLine("39. Testing the class sample tool's weapon pass and resume of a version 1 progress file...");
@@ -1888,6 +2416,9 @@ internal static class CoreTests
         Assert(Value("gcdBlocks") == "True" && Math.Abs(int.Parse(Value("gcd")) - expectedGcd) <= 10,
             $"The global cooldown must hold skill 2 for about {expectedGcd} ms (1500 ms x haste {h:F2}): {line}");
         Assert(Value("used2") == "True" && Value("again2") == "False", $"A skill on cooldown must not be usable again: {line}");
+        // Skill 2 (used at the measured GCD end) restarts the global cooldown, which also holds skill 1 (Skua applies the
+        // GCD to every slot): at 2 x GCD ~ 3000 ms x haste the later of the two decides, depending on the class's haste.
+        expectedCd1 = Math.Max(expectedCd1, int.Parse(Value("gcd")) + expectedGcd);
         Assert(Math.Abs(int.Parse(Value("cd1")) - expectedCd1) <= 10,
             $"Skill 1 must be ready again after about {expectedCd1} ms (3000 ms x haste {h:F2}): {line}");
         Assert(Value("drain") == "45,15,15," && Value("ready4") == "True" && m.FinalState.SkillsRefusedForMana == 1,
