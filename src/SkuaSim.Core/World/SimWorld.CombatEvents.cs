@@ -27,6 +27,8 @@ public sealed partial class SimWorld
     /// </summary>
     public static class CombatEventOrder
     {
+        // The server's HP/mana regeneration tick (SimWorld.Rest.cs), before the combat events of the same millisecond.
+        public const long PassiveRegen = 500_000;
         public const long PlayerUpkeep = 1_000_000;
         public const long MonsterAttack = 2_000_000; // + MapID
         public const long PlayerSource = 3_000_000;  // + slot (0 = the auto attack timer, 5 = the class-level block)

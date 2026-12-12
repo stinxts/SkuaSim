@@ -50,7 +50,7 @@ public sealed partial class SimWorld
     /// <summary>Skill uses the game refused for lack of mana (only when mana is modelled).</summary>
     public long SkillsRefusedForMana { get; private set; }
 
-    /// <summary>Mana the skills would have spent while mana is not modelled (no regen source).</summary>
+    /// <summary>Mana the skills would have spent while mana is not modelled.</summary>
     public long ManaSpentUnmodelled { get; private set; }
 
     /// <summary>
@@ -120,8 +120,12 @@ public sealed partial class SimWorld
 
     // ---------------------------------------------------------------- mana
 
-    /// <summary>Mana is modelled only when the scenario gives a regeneration rate (no captured source yet).</summary>
-    internal bool ManaModelled => _ctx.Scenario.Player.ManaRegenPerSecond is >= 0;
+    /// <summary>
+    /// Mana is modelled only on request: with the scenario's own rate, or with <c>enforceMana</c> and the measured passive
+    /// regeneration (SimWorld.Rest.cs). Off by default because the larger part of AQW's mana, what the class gains on its
+    /// hits, crits, dodges and hits taken, is not simulated yet: enforcing costs without it would starve every class.
+    /// </summary>
+    internal bool ManaModelled => _ctx.Scenario.Player.ManaRegenPerSecond is >= 0 || _ctx.Scenario.Player.EnforceMana;
 
     public int MaxMana => PlayerMaxMana;
 
@@ -161,8 +165,9 @@ public sealed partial class SimWorld
         {
             ManaSpentUnmodelled += cost;
             Trace.Synthesize("mana-regen",
-                "No captured source gives AQW's mana regeneration, so mana never limits the skills in this run (their captured " +
-                "mana costs are counted but not enforced). Set player.manaRegenPerSecond in the scenario to enforce them.");
+                "Mana never limits the skills in this run (their captured mana costs are counted but not enforced): the passive " +
+                "regeneration is measured, but the mana a class gains on its hits is not simulated yet. Set player.manaRegenPerSecond " +
+                "(a fixed rate) or player.enforceMana (passive regeneration only) in the scenario to enforce them.");
             return true;
         }
         var mana = CurrentMana();
@@ -171,7 +176,8 @@ public sealed partial class SimWorld
             SkillsRefusedForMana++;
             WarnOnce($"mana:{CurrentClass?.Name}:{slot}",
                 $"Skill {slot} '{Skills[slot].Name}' costs {cost} mana but the player has {(int)mana}: the game refuses it " +
-                $"(mana regen {_ctx.Scenario.Player.ManaRegenPerSecond}/s from the scenario). Further refusals are only counted.");
+                $"({(_ctx.Scenario.Player.ManaRegenPerSecond is { } rate ? $"mana regen {rate}/s from the scenario" : "passive mana regeneration only")}). " +
+                "Further refusals are only counted.");
             return false;
         }
         SetMana(mana - cost);

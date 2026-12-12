@@ -79,6 +79,7 @@ internal static class CoreTests
             TestWaitTimeoutsArePolls(runner, tempDir);
             TestWaitForComparesReferences(runner, tempDir);
             TestSkillRangeSeenByScripts(runner, tempDir);
+            PassiveRegenTests.Run(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -1868,11 +1869,11 @@ internal static class CoreTests
 
     /// <summary>
     /// Rest (client World.rest, World.as:7883-7922): ignored in combat, one request per 2 s at most (the rest timer), and
-    /// each request restores the synthesized amount (reported).
+    /// a request restores nothing at once: HP comes back with the server's regeneration ticks (test 47).
     /// </summary>
     private static void TestRestRules(SimulationRunner runner, string tempDir)
     {
-        Console.WriteLine("43. Testing Rest: out of combat only, one request every 2 s, synthesized amount...");
+        Console.WriteLine("43. Testing Rest: out of combat only, one request every 2 s, HP back on the regeneration ticks...");
         var script = Path.Combine(tempDir, "RestBot.cs");
         File.WriteAllText(script, """
         using Skua.Core.Interfaces;
@@ -1892,18 +1893,14 @@ internal static class CoreTests
                 bot.Combat.CancelAutoAttack();
                 bot.Combat.CancelTarget();
                 bot.Map.Jump("Enter", "Spawn");
-                bot.Sleep(3000);
-                var left = bot.Player.Health;
-                bot.Sleep(60_000);                          // idle out of combat: HP does not come back on its own
-                bot.Combat.Attack("Zz Idle Dummy");         // (the removed regen was applied when a fight started)
-                var before = bot.Player.Health;
-                bot.Combat.CancelAutoAttack();
-                bot.Combat.CancelTarget();
-                bot.Sleep(3000);
+                bot.Sleep(3200);
                 var inCombat = bot.Player.InCombat;
+                var before = bot.Player.Health;             // the overdue idle gain has come, the next one is 6 ticks away
                 bot.Player.Rest();
                 var after = bot.Player.Health;
-                bot.Log($"REST hpIn={hpIn} hpInAfter={hpInAfter} left={left} before={before} after={after} max={bot.Player.MaxHealth} inCombat={inCombat}");
+                bot.Sleep(1100);                            // one regeneration tick
+                var ticked = bot.Player.Health;
+                bot.Log($"REST hpIn={hpIn} hpInAfter={hpInAfter} before={before} after={after} ticked={ticked} max={bot.Player.MaxHealth} inCombat={inCombat}");
             }
         }
         """);
@@ -1919,8 +1916,7 @@ internal static class CoreTests
                 {
                     ["restarena"] = new() { Cells = ["Enter", "r1"], Monsters =
                     [
-                        new() { Name = "Zz Rest Dummy", Cell = "r1", MaxHP = 50_000_000, Level = 40 },
-                        new() { Name = "Zz Idle Dummy", Cell = "Enter", MaxHP = 50_000_000, Level = 1 }
+                        new() { Name = "Zz Rest Dummy", Cell = "r1", MaxHP = 50_000_000, Level = 40 }
                     ] }
                 },
                 Limits = new LimitsSetup { MaxVirtualMinutes = 5, MaxRealSeconds = 30 }
@@ -1931,14 +1927,13 @@ internal static class CoreTests
         int Val(string key) => int.Parse(line.Split(key + "=")[1].Split(' ')[0]);
         Assert(line.Contains("inCombat=False"), $"The player left combat before the last rest: {line}");
         Assert(Val("hpIn") < Val("max") && Val("hpInAfter") == Val("hpIn"), $"Rest in combat heals nothing: {line}");
-        Assert(Val("before") == Val("left"), $"No natural regen: a minute idle out of combat restores no HP: {line}");
-        Assert(rep.SynthesizedData.All(s => s.Key != "out-of-combat-regen"), "The removed out-of-combat regen is not reported");
-        var expected = Math.Min(Val("max"), Val("before") + (int)Math.Ceiling(Val("max") * SimWorld.RestFractionPerRequest));
-        Assert(Val("before") < Val("max") && Val("after") == expected, $"One rest request restores {SimWorld.RestFractionPerRequest:P0} of max HP: {line}");
-        Assert(Val("after") < Val("max"), $"One request does not heal at once (90 s of hits take more than one request restores): {line}");
+        var step = SimWorld.RegenHealthStep(Val("max"));
+        Assert(Val("before") <= Val("hpIn") + step, $"At most one idle gain in the 3 s after the fight: {line}");
+        Assert(Val("after") == Val("before"), $"The rest request itself restores nothing: {line}");
+        Assert(Val("ticked") == Math.Min(Val("max"), Val("before") + step) && Val("before") < Val("max"), $"The next tick restores 15 % of max HP: {line}");
         Assert(rep.FinalState.RestRequests == 2 && rep.FinalState.RestCallsIgnored == 2,
             $"2 requests (first call, after combat) and 2 ignored calls (timer running, in combat), got {rep.FinalState.RestRequests}/{rep.FinalState.RestCallsIgnored}");
-        Assert(rep.SynthesizedData.Any(s => s.Key == "rest-amount"), "The rest amount is reported as synthesized");
+        Assert(rep.SynthesizedData.All(s => !s.Key.StartsWith("rest")), "The measured rest is not reported as synthesized");
         Console.WriteLine($"   OK: {line}; requests {rep.FinalState.RestRequests}, ignored {rep.FinalState.RestCallsIgnored}");
     }
 

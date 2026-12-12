@@ -269,6 +269,7 @@ public sealed partial class SimWorld
             if (!s.Player.MaxHealth.HasValue)
                 Health = MaxHealth;
             ScheduleNextServerReset();
+            StartPassiveRegen();
         }
 
         if (LoggedIn)
@@ -1316,6 +1317,7 @@ public sealed partial class SimWorld
                 AutoAttacking = true;
             Target = monster;
             InCombatUntilMs = Now + 2000;
+            _resting = false;
             if (!_combatTickerActive)
             {
                 _combatTickerActive = true;

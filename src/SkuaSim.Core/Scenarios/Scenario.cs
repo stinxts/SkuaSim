@@ -175,14 +175,26 @@ public sealed class PlayerSetup
     public int? MaxHealth { get; set; }
     /// <summary>Optional fixed DPS override. Null computes AQW DPS from Class, Primary/Secondary Stats, Crit, Haste, and Enhancements.</summary>
     public int? DamagePerSecond { get; set; }
-    /// <summary>Optional fixed HP%/s regen override. Null uses class heal skills and weapon lifesteal (out of combat, HP only comes back by resting).</summary>
+    /// <summary>
+    /// Optional fixed HP regeneration in % of max HP per second, in and out of combat. When set (0 included) it replaces
+    /// every other HP source of the rules: class heals and lifesteal in combat, and the measured passive regeneration out
+    /// of combat, resting included (0 = HP never comes back). Null uses the measured rule: +15 % about every 6 s out of
+    /// combat, every second while resting, none in combat (SimWorld.Rest.cs).
+    /// </summary>
     public double? RegenPercentPerSecond { get; set; }
     /// <summary>
-    /// Mana regained per second (in and out of combat). No captured source gives AQW's mana regeneration yet, so when
-    /// this is null mana never limits the skills (an unknown never lowers the damage) and the run reports it; when set,
-    /// skills cost their captured mana and a skill without enough mana does not fire (Phase 1 B2).
+    /// Mana regained per second (in and out of combat). When set, skills cost their captured mana, a skill without enough
+    /// mana does not fire (Phase 1 B2), and this rate replaces the measured passive mana regeneration, resting included.
+    /// When null, see <see cref="EnforceMana"/>.
     /// </summary>
     public double? ManaRegenPerSecond { get; set; }
+    /// <summary>
+    /// Enforce the skills' mana costs with the measured passive regeneration only (+3 about every 9 s in combat, +15 about
+    /// every 6 s out of combat, every second while resting). The mana a class gains on its hits is not simulated yet, so
+    /// this is a lower bound. Default false: mana then never limits the skills (an unknown never lowers the damage) and
+    /// the run reports it.
+    /// </summary>
+    public bool EnforceMana { get; set; }
     public bool Invulnerable { get; set; }
 
     /// <summary>
