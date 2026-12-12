@@ -113,6 +113,15 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    (21 of 23 classes; party effects not excluded) and +15 out of combat (probably the rest answer). To settle: a solo
    session (in combat without attacks, idle with RestPackets off, manual rest, RestPackets on), which first needs an
    own-HP series, a quiet-interval timeline and a `restRequest` flag in the Collector (Calamitas; proposed, not approved yet).
+10. **Class sampler v3 + own HP in the Collector (Calamitas; asked by the user 2026-12-12).** Item 3 waits for this, so the
+   user installs and runs once.
+   *Merged 2026-12-12 (schema stays 7); version bump to 1.10.0 and install pending.* About 24 min per class with the overhead.
+   - Collector 1.10: own-HP series by cause, quiet-interval timeline (HP and MP), `restRequest` flag (item 9's open questions).
+   - Sampler: every phase lasts 3 min (user, 2026-12-12: shorter phases give too little data); at most 2 weapons per class
+     (lowest and highest `iRng`). About 21 min active per class with everything on (v2: ~17 min with 4 weapons).
+   - Sampler: new modes in `/classhall`: AoE farm on groups (r4d 3 and r4e 6 Mob Dummy, r4f 3 Elite, r4g 3 Mini Boss) with the
+     class's Farm rotation, single targets of other levels (r4c Boss, r4h Ultra), and the regen steps (in combat without
+     attacks, idle with RestPackets off, manual rest, RestPackets on).
 
 ### 3.3 Open questions of this stage
 - Mana: HPREL formula; the +2 step (party aura?); whether a missed cast costs mana (waits for a `ct_self_cast_avoided` sample). Needs the solo session.
