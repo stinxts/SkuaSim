@@ -87,7 +87,7 @@ public sealed partial class PacketCollectorEngine
             if (level > 0)
                 _currentLevel = Math.Clamp(level, 1, 100);
             if (maxHealth > 0)
-                _currentMaxHealth = maxHealth;
+                _currentMaxHealth = _selfMaxHp = maxHealth;
 
             var signatureBefore = CurrentEnhancementSignature();
             var weaponBefore = _weaponItemId;
@@ -289,6 +289,8 @@ public sealed partial class PacketCollectorEngine
         ResetManaSeriesLocked();
         _selfIntState = -1;
         _selfMaxMana = 0;
+        _selfMaxHp = 0;
+        _lastRestRequestUtc = null;
         _sta.Clear();
         _tempSta = null;
         _wDps = null;
@@ -651,6 +653,7 @@ public sealed partial class PacketCollectorEngine
 
             RecordSkillCombat(dataObj, cls);
             RecordManaFromCombatTick(dataObj, cls);
+            RecordVitalsFromCombatTick(dataObj, cls);
 
             // Fallback / complement using ct.p player HP deltas ONLY when explicit actions did not already cover the tick
             ProcessPlayerHpDeltasFromP(dataObj, cls, level, now, sawExplicitHeal, sawExplicitMonsterDmgToSelf, sawSelfInflictedDmg, hasSelfSarsaCast, hasSaraInTick);
@@ -755,6 +758,7 @@ public sealed partial class PacketCollectorEngine
                     continue;
 
                 var usedRefs = new HashSet<string>(StringComparer.Ordinal);
+                var monsterResults = new Dictionary<string, List<(int MonMapId, string Type, int Hp)>>(StringComparer.Ordinal);
                 foreach (var result in results.OfType<JObject>())
                 {
                     var actRef = result["actRef"]?.ToString();
@@ -797,10 +801,18 @@ public sealed partial class PacketCollectorEngine
                         var landed = resultType is "hit" or "crit" && resultHp > 0;
                         if (landed)
                             aggregate.RecordCrit(resultType == "crit", critChance, auraSignature);
-                        if (landed || resultType is "miss" or "m" or "dodge" or "d")
+                        if (landed || IsAvoidedType(resultType))
+                        {
                             NoteOwnResultOnMonsterLocked(cls, resultMon, landed ? resultHp : 0, now);
+                            NoteBenchResultLocked(cls, resultMon, resultType, landed ? resultHp : 0, now);
+                        }
+                        if (!monsterResults.TryGetValue(actRef, out var onMonsters))
+                            monsterResults[actRef] = onMonsters = new();
+                        onMonsters.Add((resultMon, resultType, resultHp));
                     }
                 }
+                foreach (var (actRef, onMonsters) in monsterResults)
+                    RecordTargetCount(cls.SkillCombat.GetOrAdd(actRef), onMonsters);
             }
         }
 
@@ -831,6 +843,7 @@ public sealed partial class PacketCollectorEngine
                             continue;
                         cls.SkillCombat.DotTicksFor(DotAttributionLocked(tickMon, benchNow)).Record(hp / targets.Length, keepSample: false);
                         NoteOwnResultOnMonsterLocked(cls, tickMon, hp / targets.Length, benchNow);
+                        NoteBenchResultLocked(cls, tickMon, type: null, hp / targets.Length, benchNow);
                     }
                 }
                 else if (hp < 0 && targets.All(t => t.StartsWith("p:", StringComparison.OrdinalIgnoreCase)))

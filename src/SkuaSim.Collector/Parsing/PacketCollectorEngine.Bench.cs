@@ -62,6 +62,7 @@ public sealed partial class PacketCollectorEngine
         _awaitingStatPacket = true;
         _awaitingGearContext = true;
         _wDps = null;
+        _selfMaxHp = 0; // the HP max may change with the gear: unknown until it is sent or read again
         _stuAfterEquipSamplePending = true;
         if (slot.Equals("Weapon", StringComparison.OrdinalIgnoreCase))
             SchemaSampler.TryCapture(OwnWeaponEquipCategory, "equipItem", dataObj, _selfPlayerEntityId, _selfUsername, _currentMapName);
@@ -456,6 +457,7 @@ public sealed partial class PacketCollectorEngine
             var hpMax = _mapMonsters.TryGetValue(monMapId, out var st) ? st.MaxHP : 0;
             FightsFor(cls).RecordFight(ms, fight.Damage, hpMax);
             FightsForProfile(cls)?.RecordFight(ms, fight.Damage, hpMax);
+            BenchRoomFor(cls, monMapId, out _)?.Fights.RecordFight(ms, fight.Damage, hpMax);
         }
         _endedFights.Clear();
     }

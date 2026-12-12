@@ -32,6 +32,9 @@ public sealed partial class GameDatabaseStore
                 cls.ManaByProfile.Remove(key);
             foreach (var mana in cls.ManaByProfile.Values)
                 mana.Normalize();
+            cls.Vitals = cls.Vitals?.Normalized();
+            if (cls.BenchRooms != null)
+                cls.BenchRooms = CapturedBenchRoom.Merge(null, cls.BenchRooms);
             cls.ClassCategory ??= string.Empty;
             cls.OwnAuras = new Dictionary<string, CapturedOwnAuraStat>(
                 (cls.OwnAuras ?? new()).Where(p => p.Value != null).Take(CapturedClassProfile.MaxOwnAuraKeys),
@@ -227,6 +230,12 @@ public sealed partial class GameDatabaseStore
                         dstMana.Add(srcMana);
                     }
                 }
+
+                // Own HP by cause, quiet timeline (the incoming rows are the newer ones) and test-map rooms: add up, bounded.
+                if (srcCls.Vitals != null)
+                    (dstCls.Vitals ??= new CapturedVitals()).Add(srcCls.Vitals);
+                if (srcCls.BenchRooms != null)
+                    dstCls.BenchRooms = CapturedBenchRoom.Merge(dstCls.BenchRooms, srcCls.BenchRooms);
 
                 // v7: newest category wins; guard counters add up; own-aura timeline adds up (bounded).
                 if (ClassCategories.IsKnown(srcCls.ClassCategory))
