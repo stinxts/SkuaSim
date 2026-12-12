@@ -54,16 +54,34 @@ Each class goes through these parts, 3 minutes each:
 | Extra: Boss Dummy, 3 weak targets, 3 Elite Dummies | More dummies, if you want to help even more | Off |
 
 Every part can be turned on or off in the script options, and "Minutes per phase" changes the length of all of them.
-In the "HP and mana return" part the character sometimes stands still or fights a few seconds in another room first: that is
-intended, HP and mana have to be low before they can come back.
+In the "HP and mana return" part the character sometimes stands still or fights a few seconds in another room first, until
+about half its HP is gone: that is intended, HP and mana have to be low before they can come back.
+
+**Several clients at once:** you can run the script in several clients on the same PC, each with its own account. They share
+one progress file and split the classes between them:
+
+- A client takes the next class that is not done and that no other client is working on. When no free class is left, it helps
+  with the missing parts of a class another client has, and then it stops. The log says what it takes, skips or leaves.
+- A class that one account finished is skipped by your other accounts if they have it at the same rank. Turn on "Repeat
+  classes other accounts already did" if you want every account to do all its classes.
+- You can close or stop a client at any time. What it was working on is free again at once after a normal stop, and after
+  about 5 minutes if the client was closed or crashed.
+- The time in the log is for that client working alone. Together it takes less.
+- "Start over" does nothing while another client is running the script: the new client joins the others instead. Stop them
+  all first, start **one** with "Start over", and turn the option off again before the next run. The old progress is kept in a
+  copy next to the file.
+- Use the same version of the script in all clients: stop the script in every client, copy the new file, then start again.
 
 If you used an older version of this script, keep its progress file: classes already finished only do the new parts. The
 options start at their new default values.
 
 **Weapons:** the first time, the script takes up to 20 weapons out of your bank, one at a time, to read their damage range,
 and puts each one back (about 2 minutes, only once; it needs 2 free inventory slots). The two it uses go back to the bank at
-the end. If you stop the script while it uses a bank weapon, that weapon stays in your inventory until the next run finishes.
-You can turn this off ("Other weapons: use the bank") or write the weapons to use yourself ("Other weapons: names", for
+the end. If you stop the script while it uses a bank weapon, that weapon stays in your inventory until the next run **on the same
+account** finishes. An older version did not note which account a weapon belonged to. If the list still has such a weapon and
+your account has it in the inventory (not worn), the script puts it in the bank once at the end and says so in the log; if you
+want it in the inventory, take it out again and it stays there.
+You can keep the script away from your bank weapons ("Other weapons: use the bank") or write the weapons to use yourself ("Other weapons: names", for
 example `Iron Spear, Battle Baton`).
 
 What it does and does not do:
@@ -75,7 +93,11 @@ What it does and does not do:
 - Only fighting time counts: time dead, waiting for dummies or changing rooms does not.
 - Skua's "Rest packets" option is set back to what you had when the script ends or is stopped.
 - Its progress file (`VibeSkua\SkuaSim\class_sample_progress.json`) holds only class names, ranks, times, HP and mana
-  values, and weapon names and IDs. It never contains your character name.
+  values, weapon names and IDs, and a code for each account, so that each one gets its own weapons back. The code is made with
+  a random key that stays on your PC (`%LOCALAPPDATA%\SkuaSim\class_sample.key`; never send that file), so nobody can work out
+  your name from it. The file never contains your character name.
+- If the progress file gets damaged, the script keeps a copy of it (`...unreadable-<date>`) and goes on with its last good
+  backup (`...json.bak`).
 - **Classes it takes out of your bank stay in your inventory.** Classes cannot be put back in the bank at the moment. With
   many classes in the bank your inventory may fill up; the classes after that are skipped and listed as
   "inventory full". Free some inventory space first if you can.
