@@ -41,7 +41,7 @@ bugs that depend on exact server timing or Flash quirks need the combat engine a
 | 4 — Multi-client (Army) | Up to 20 clients, CBO roles, live swaps, consumables, boss/aura scripts (§5) | 🔜 After the current stage (user, 2026-12-10) |
 | 6 — Replay & release | Session replay, OMNISCOPE unification, packaging (§6) | 🔜 Planned |
 
-**Collector:** 1.9.0 deployed 2026-12-12 (schema 7). **Scenario suite:** 3 scenarios with asserts
+**Collector:** 1.10.0 deployed 2026-12-12 (schema 7, own HP, class sampler v3). **Scenario suite:** 3 scenarios with asserts
 (`joinlegion_faults_lv100`, `sandsea_rep_lv100`, `shaman_rankup_lv100`), 3/3 at the last baseline (B3).
 
 ## 3. Current stage — one-client combat fidelity (class remodeling)
@@ -115,7 +115,7 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    own-HP series, a quiet-interval timeline and a `restRequest` flag in the Collector (Calamitas; proposed, not approved yet).
 10. **Class sampler v3 + own HP in the Collector (Calamitas; asked by the user 2026-12-12).** Item 3 waits for this, so the
    user installs and runs once.
-   *Merged 2026-12-12 (schema stays 7); version bump to 1.10.0 and install pending.* About 24 min per class with the overhead.
+   *Deployed 2026-12-12 as 1.10.0 (schema stays 7); next: the user samples one class, then the long session (item 3).* About 24 min per class with the overhead.
    - Collector 1.10: own-HP series by cause, quiet-interval timeline (HP and MP), `restRequest` flag (item 9's open questions).
    - Sampler: every phase lasts 3 min (user, 2026-12-12: shorter phases give too little data); at most 2 weapons per class
      (lowest and highest `iRng`). About 21 min active per class with everything on (v2: ~17 min with 4 weapons).
