@@ -387,8 +387,7 @@ public sealed partial class SimWorld
         damage = Math.Max(0, damage);
         AuraTickDamage += damage;
         TotalDamageDealt += damage;
-        target.HP = Math.Max(0, target.HP - damage);
-        target.Engaged = true;
+        target.HP = Math.Max(0, target.HP - damage); // a tick gives no aggro by itself: no source says it does
         _ = crit; // DoT ticks share the player's crit roll; whether AQW DoTs crit is not confirmed (C1 DoT buckets will tell)
         if (target.HP > 0)
             return;

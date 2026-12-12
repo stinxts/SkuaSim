@@ -99,7 +99,7 @@ classes. Mana and buffs in particular need a solo session to be final.
 The damage roll and how multipliers combine (`dsrc`), crit/dodge/miss rolls and level-difference effects, monster
 attack interval and damage, respawn delay, all HP and mana regen including class mana rules, rest amounts, aura stat
 effects / stacking / duration, whether the server caps haste or damage taken, DoT tick timing, drops.
-(2026-12-12: passive HP/mana regen and rest amounts are now measured, §3.3; class mana rules are still open.)
+(2026-12-12: passive HP/mana regen and rest amounts are now measured, §3.3; class mana rules are still open. When the player leaves combat: [2026-12-12_combat_exit.md](2026-12-12_combat_exit.md).)
 
 ## 6. Unknown commands, now identified (client code)
 

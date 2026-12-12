@@ -130,6 +130,11 @@ public sealed partial class SimWorld
             return;
         }
 
+        // The scenario's fixed HP rate; while the player attacks, the combat upkeep applies it (SimWorld.CombatEvents.cs).
+        var fixedRate = _ctx.Scenario.Player.RegenPercentPerSecond;
+        if (!_combatTickerActive && fixedRate is > 0 and var percent)
+            Health = Math.Min(MaxHealth, Health + (int)(MaxHealth * percent / 100.0 * RegenTickMs / 1000));
+
         var measuredMana = ManaModelled && _ctx.Scenario.Player.ManaRegenPerSecond is null;
         if (InCombat)
         {
@@ -141,11 +146,6 @@ public sealed partial class SimWorld
             }
             return;
         }
-
-        // The scenario's fixed HP rate; in combat the combat upkeep applies it (SimWorld.CombatEvents.cs).
-        var fixedRate = _ctx.Scenario.Player.RegenPercentPerSecond;
-        if (fixedRate is > 0 and var percent)
-            Health = Math.Min(MaxHealth, Health + (int)(MaxHealth * percent / 100.0 * RegenTickMs / 1000));
 
         var heal = fixedRate is null && Health < MaxHealth;
         var mana = measuredMana && Mana < MaxMana;

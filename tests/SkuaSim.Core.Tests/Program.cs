@@ -80,6 +80,7 @@ internal static class CoreTests
             TestWaitForComparesReferences(runner, tempDir);
             TestSkillRangeSeenByScripts(runner, tempDir);
             PassiveRegenTests.Run(runner, tempDir);
+            CombatExitTests.Run(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
