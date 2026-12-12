@@ -61,7 +61,8 @@ classes. Mana and buffs in particular need a solo session to be final.
    below cd × haste. **Skills 4-10 % under the cap:** no client path; likely arrival jitter (the collector timestamps
    arrivals). *Client-code + inference; testable.*
 3. **Mana +3 / +15 quiet steps:** +3 in combat (period ~12.5 s, inference); +15 out of combat may be rest ticks
-   (rest only works out of combat, a request every 2 s). The 2014 "8 per 6 s" out of combat is contradicted.
+   (rest only works out of combat; the client sends one request per rest call and does not repeat it, Skua's
+   `RestPackets` sends one every 1.2 s; corrected by [2026-12-12_regen.md](2026-12-12_regen.md)). The 2014 "8 per 6 s" out of combat is contradicted.
 4. **The +2 mana step** (Arachnomancer, Shaman, Mana Vamp +12): most frequent with `$cmc` 0.8, which appears in 20+
    classes and not tied to gear → a party aura (cost 0.8 + restore). Candidates: Bard/StoneCrusher "Dissonance"
    (mana to allies hitting the target). *Inference; needs a solo session.*
@@ -112,8 +113,8 @@ client keeps one aura entry per caster); monster damage vs monster wDPS; level-d
 HP regen (no source); consumables and boosts; enhancement proc rates; multi-target order (lowest HP first, selected
 target first; range ≤ 301 uses a box); a refused action gives the cooldown back; class change resets every cooldown;
 hostile skill with no target auto-selects one; out-of-range auto attack retries every 500 ms; "Skill Locked" and
-"Safeguard" auras; aggressive (`bRed`) monsters re-aggro on respawn; `SimWorld.Rest()` heals at once even in combat and
-ignores mana (the client: out of combat only, every 2 s).
+"Safeguard" auras; aggressive (`bRed`) monsters re-aggro on respawn; `SimWorld.Rest()` healed at once even in combat and
+ignored mana (the client: out of combat only, one request per call; fixed 2026-12-12).
 
 ## 8. Source reliability
 

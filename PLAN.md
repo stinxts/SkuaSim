@@ -41,7 +41,7 @@ bugs that depend on exact server timing or Flash quirks need the combat engine a
 | 4 — Multi-client (Army) | Up to 20 clients, CBO roles, live swaps, consumables, boss/aura scripts (§5) | 🔜 After the current stage (user, 2026-12-10) |
 | 6 — Replay & release | Session replay, OMNISCOPE unification, packaging (§6) | 🔜 Planned |
 
-**Collector:** 1.8.1 deployed (schema 6, mana context). **Scenario suite:** 3 scenarios with asserts
+**Collector:** 1.8.1 deployed (schema 6, mana context); 1.9 (schema 7) merged 2026-12-12, not deployed yet. **Scenario suite:** 3 scenarios with asserts
 (`joinlegion_faults_lv100`, `sandsea_rep_lv100`, `shaman_rankup_lv100`), 3/3 at the last baseline (B3).
 
 ## 3. Current stage — one-client combat fidelity (class remodeling)
@@ -68,6 +68,8 @@ with `Trace.Synthesize`, never 0 and never a number made from a tier word like "
 
 ### 3.2 Next stage tasks (approved by the user 2026-12-11; research tasks merged with the pending tracks)
 Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 can run in parallel; 3 needs 2 deployed.
+
+**Merged 2026-12-12:** items 1, 2 (code; deploy pending), 4, 8 and 9. Open: 3, 5, 6, 7.
 
 1. **Simulator — stat model and weapon damage (MoonLord; replaces track B4).**
    - Replace `StatEngine`'s derived stats (`StatEngine.cs:312-346`) with the client model `Game.applyCoreStatRatings`:
@@ -106,6 +108,11 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
 9. **HP and MP regen research (Skeletron; added by the user 2026-12-11).** How (or whether) health and mana
    regenerate in AQW, in and out of combat. The user's understanding: neither exists as a passive regen. Today the
    simulator heals ~6 %/s out of combat (no source, reported) and rest is synthesized at 15 %.
+   *Result ([docs/research/2026-12-12_regen.md](docs/research/2026-12-12_regen.md)):* no source for passive HP regen, so the
+   6 %/s heal was removed (user, 2026-12-12); rest stays synthesized. Collected mana shows generic +3 steps in combat
+   (21 of 23 classes; party effects not excluded) and +15 out of combat (probably the rest answer). To settle: a solo
+   session (in combat without attacks, idle with RestPackets off, manual rest, RestPackets on), which first needs an
+   own-HP series, a quiet-interval timeline and a `restRequest` flag in the Collector (Calamitas; proposed, not approved yet).
 
 ### 3.3 Open questions of this stage
 - Mana: HPREL formula; the +2 step (party aura?); whether a missed cast costs mana (waits for a `ct_self_cast_avoided` sample). Needs the solo session.

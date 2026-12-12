@@ -190,6 +190,9 @@ waits up to 20 s for full HP and MP (ScriptPlayer.cs:791-797). **SkuaSim `SimWor
 in combat too, and ignores mana** — differs from the client. DATA CHECK: not testable yet (needs `intHP/intMP` steps after
 `restRequest`; the mana series of collector 1.8.1 may hold "rest" causes).
 
+*Correction (2026-12-12, [2026-12-12_regen.md](../2026-12-12_regen.md) §1): the client does **not** repeat `restRequest`; the 2 s
+timer handler sends nothing. Skua's `RestPackets` option sends one every 1.2 s.*
+
 **C15. Regeneration** — the client has **no** HP/MP regen code (no `intMP +=`/`intHP +=`, no "regen" anywhere in G/); `aMRM` from
 `updateClass` is only a description text ("Rogues gain mana when they: strike… dodge…", packet sample). Mana/HP regen are
 **server-only**, measured only through `ct` HP/MP updates. Confidence: client-code.
