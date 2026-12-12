@@ -16,9 +16,9 @@ The player is in combat **while a living monster has aggro on him**.
 | First own action on a monster | In combat in the same packet, player and monster both `intState` 2 | 4 of 4 `ct` samples with an own cast and a monster state (`ct_aura_monster` 0, 2, 4, 6) | packet, high |
 | A dodged action | Counts too: in `ct_self_cast_avoided` 12 three monsters die, the player only missed the fourth (`dodge`), and he stays at 2 while an ally goes to 1 | 1 sample | packet, medium |
 | The last monster dies | **Out of combat in the same packet**, no delay | 8 distinct `ct` samples in 4 maps: the dead monster lists the player in `targets` and the player's `intState` is 1 | packet, high |
-| A monster dies, another still fights | No state change | 14 samples with no own state. 6 of them show the other living monster in the packet; the rest are army farm rooms or show nothing else | packet, medium |
+| A monster dies, another still fights | No state change | 14 samples with no own state. 8 of them show another living monster in the packet; the rest are army farm rooms or show nothing else | packet, medium |
 | Cancelling the target | Nothing. `World.setTarget(null)` / `cancelTarget` / `cancelAutoAttack` are local, no packet is sent | Client code. Real run, Alpha DOOMmega: 36 s in combat with no target and **0 new attacks**, still being hit (HP 2162 → 1913) | client code + real run, high |
-| Moving to another cell or map | Combat ends | The sampler flees from living monsters and sees "out of combat"; 8 such flights in 2 classes | real run, high for the fact |
+| Moving to another cell or map | Combat ends | The sampler flees from living monsters and sees "out of combat"; 7 such flights in 2 classes (a monster may have died in some of them, the data does not say) | real run, medium-high for the fact |
 | Jumping to the own cell | Combat ends | `moveToCell` always sends its packet; Skua's `Combat.Exit` and CoreBots' `JumpWait` rely on it | client code + community, medium |
 | The client on any `moveToCell` | Stops the auto attack and drops the target (`exitCell` → `exitCombat`, `setTarget(null)`) | `World.as` 2887, 2340 | client code, high |
 
@@ -27,7 +27,7 @@ that come with no cast or kill, such as a move.
 
 ## Not settled
 
-- **The delay after a move.** In the 8 flights above the sampler's rest request, which it sends only after reading "out of
+- **The delay after a move.** In the 7 flights above the sampler's rest request, which it sends only after reading "out of
   combat", went out 0.96-2.1 s after the last own cast. That time includes stopping the skills, the jump and a 250 ms
   poll, so the delay is at most about 1 s. CoreBots waits 1.6 s by default (`ExitCombatDelay`). The simulator uses no
   delay and reports it (`combat-exit-delay`).
