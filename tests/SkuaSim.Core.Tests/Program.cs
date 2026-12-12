@@ -13,6 +13,9 @@ SkuaAssemblyResolver.Register(installation.ProbeDirectories);
 // Child-process mode used by the cross-process determinism test.
 if (args.Length >= 2 && args[0] == CoreTests.FingerprintArg)
     return CoreTests.PrintDeterminismFingerprint(installation, args[1]);
+// Child-process mode used by the class sampler's shared progress file test.
+if (args.Length >= 4 && args[0] == ClassSampleSharingTests.ChildArg)
+    return ClassSampleSharingTests.RunChild(installation, args[1], args[2], args[3]);
 
 return CoreTests.RunAll(installation);
 
@@ -80,6 +83,7 @@ internal static class CoreTests
             TestWaitForComparesReferences(runner, tempDir);
             TestSkillRangeSeenByScripts(runner, tempDir);
             PassiveRegenTests.Run(runner, tempDir);
+            ClassSampleSharingTests.Run(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -2136,6 +2140,7 @@ internal static class CoreTests
         var script = RepoFile("tools", "skua", "SkuaSim_ClassSample.cs");
         var dir = Path.Combine(tempDir, "class_sample_weapons");
         Directory.CreateDirectory(dir);
+        using var local = new LocalAppDataScope(Path.Combine(dir, "local")); // the script's account key
         // Test-only weapons whose damage range (iRng) comes from this collected data, as the client's item object has it.
         var data = Path.Combine(dir, "gamedata.json");
         var ranges = new (int Id, string Name, int? Range)[]
@@ -2163,6 +2168,9 @@ internal static class CoreTests
             .Where(p => p.Name.Contains("|w") && p.Value.GetProperty("status").GetString() == status)
             .Select(p => p.Value.GetProperty("weaponName").GetString()!).ToList();
         string Names(IEnumerable<ItemSetup>? items) => string.Join(", ", (items ?? []).Select(i => i.Name ?? "").Where(n => n.StartsWith("Zz", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+        // The weapons out of the bank belong to one account (here the only one).
+        IEnumerable<string> OutOfBank(System.Text.Json.JsonElement file) =>
+            file.GetProperty("accounts").EnumerateObject().Single().Value.GetProperty("weaponsOutOfBank").EnumerateObject().Select(p => p.Name);
         const string allBanked = "Zz High Staff, Zz Low Dagger, Zz Other Middle Bow, Zz Unread Polearm";
 
         // 1. By damage range: the lowest and the highest, both from the bank, which is looked through once.
@@ -2185,7 +2193,7 @@ internal static class CoreTests
                low.GetProperty("modeUsed").GetString() == "Base" && low.GetProperty("scriptVersion").GetString() == "3",
             $"A weapon entry has its weapon fields and the full phase time: {low}");
         Assert(root.GetProperty("weaponRanges").EnumerateObject().Select(p => $"{p.Name}={p.Value}").SequenceEqual(new[] { "990604=5", "990605=20", "990606=35", "990607=-1" }) &&
-               !root.GetProperty("weaponsOutOfBank").EnumerateObject().Any(),
+               !OutOfBank(root).Any(),
             "The bank weapons' ranges are kept and none is still out of the bank");
         Assert(Names(first.EndScenario!.Bank) == allBanked && first.EndScenario.Inventory.Any(i => i.Name == "Zz Worn Sword" && i.Equipped),
             $"The bank weapons are banked again and the worn weapon is back on: {Names(first.EndScenario.Bank)} / {Names(first.EndScenario.Inventory)}\n{logs}");
@@ -2199,7 +2207,7 @@ internal static class CoreTests
         var stopped = Run(Make(stopPath, true, lowStart.TotalMinutes - 0.5));
         var stopRoot = ClassSampleProgress(stopPath);
         Assert(stopped.Outcome == SimulationOutcome.LimitReached && WeaponNames(stopRoot.GetProperty("entries"), "partial").SequenceEqual(new[] { "Zz Low Dagger" }) &&
-               stopRoot.GetProperty("weaponsOutOfBank").EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "990604" }),
+               OutOfBank(stopRoot).SequenceEqual(new[] { "990604" }) && !stopRoot.TryGetProperty("clients", out _),
             $"The stopped weapon is partial and remembered as out of the bank: {stopRoot}\n{LogText(stopped)}");
         var next = Make(stopPath, false, 60);
         next.Inventory = stopped.EndScenario!.Inventory;
@@ -2251,6 +2259,8 @@ internal static class CoreTests
         Assert(brokenRun.Outcome == SimulationOutcome.Completed && LogText(brokenRun).Contains("Progress file unreadable") &&
                ClassSampleProgress(broken).GetProperty("entries").GetProperty("Mage|10").GetProperty("status").GetString() == "done",
             $"An unreadable progress file starts over:\n{LogText(brokenRun)}");
+        var kept = Directory.GetFiles(dir, "progress_broken.json.unreadable-*");
+        Assert(kept.Length == 1 && File.ReadAllText(kept[0]) == "{ \"entries\": ", "The unreadable file is kept as a copy before anything is written");
         Console.WriteLine("   OK: lowest and highest range used and banked again, bank checked once, stopped weapon finished by the next run, named weapons, v1/v2 progress resumed");
     }
 
@@ -2688,7 +2698,7 @@ internal static class CoreTests
     /// load time to every quest with that name, so its rate uses the quest-active kills and it only drops while one of
     /// those quests is active. Duplicate names keep every ID; unknown names are listed, never guessed.
     /// </summary>
-    private static string RepoFile(params string[] parts)
+    internal static string RepoFile(params string[] parts)
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
             if (File.Exists(Path.Combine(dir.FullName, "SkuaSim.slnx")))
@@ -2881,14 +2891,14 @@ internal static class CoreTests
                           $"{first.Quests.DailiesCompleted.Count} dailies, {first.Options.Count} options, 3 private values left out), bug report filled");
     }
 
-    private const string ClassSampleUser = "SecretSampler";
-    private const int ClassSampleRank10Cp = 302_500; // CP of rank 10: the script keys progress by "class|rank" from the item's CP
+    internal const string ClassSampleUser = "SecretSampler";
+    internal const int ClassSampleRank10Cp = 302_500; // CP of rank 10: the script keys progress by "class|rank" from the item's CP
 
     /// <summary>
     /// A level 100 member in battleon with /classhall as the Collector captured it (gamedata.json Maps/classhall: cells,
     /// dummies, MonsterIDs, levels and max HP), and the sampler's options.
     /// </summary>
-    private static Scenario ClassSampleScenario(string progressPath, bool reset, double maxVirtualMinutes, params (string Name, object Value)[] options)
+    internal static Scenario ClassSampleScenario(string progressPath, bool reset, double maxVirtualMinutes, params (string Name, object Value)[] options)
     {
         MonsterSetup Dummy(string name, string cell, int id, int count, int maxHp, int level) =>
             new() { Name = name, Cell = cell, Id = id, Count = count, MaxHP = maxHp, Level = level };
@@ -2929,20 +2939,21 @@ internal static class CoreTests
         return scenario;
     }
 
-    private static System.Text.Json.JsonElement ClassSampleProgress(string path)
+    internal static System.Text.Json.JsonElement ClassSampleProgress(string path)
     {
         var text = File.ReadAllText(path);
         Assert(!text.Contains(ClassSampleUser, StringComparison.OrdinalIgnoreCase), "The progress file must never contain the account/character name");
         return System.Text.Json.JsonDocument.Parse(text).RootElement;
     }
 
-    private static string LogText(SimulationReport r) => string.Join("\n", r.ScriptLogs.Select(l => l.Text));
+    internal static string LogText(SimulationReport r) => string.Join("\n", r.ScriptLogs.Select(l => l.Text));
 
     private static void TestClassSampleScript(SimulationRunner runner, string tempDir)
     {
         Console.WriteLine("29. Testing the class sample tool script (tools/skua/SkuaSim_ClassSample.cs)...");
         var dir = Path.Combine(tempDir, "class_sample");
         Directory.CreateDirectory(dir);
+        using var local = new LocalAppDataScope(Path.Combine(dir, "local")); // the script's account key
         // The script itself, plus a probe: "Rest packets" is on before the run and logged after the sampler's stop handler.
         var source = File.ReadAllText(RepoFile("tools", "skua", "SkuaSim_ClassSample.cs"));
         const string readsOption = "var restPackets = Bot.Options.RestPackets;", subscribes = "Bot.Events.ScriptStopping += RestoreRestPackets;";
@@ -2983,7 +2994,7 @@ internal static class CoreTests
         var first = Run(Make(progress, reset: true, maxVirtualMinutes: 120), trace);
         Assert(first.Outcome == SimulationOutcome.Completed, $"The class sample must complete ({first.Outcome}: {first.StopReason} {first.ExceptionText})");
         var logs = LogText(first);
-        Assert(logs.Contains("[ClassSample] 3 classes found, 3 to do; 1 min per phase, about ") && logs.Contains(" min per class, about ") && logs.Contains(" h) in total."),
+        Assert(logs.Contains("[ClassSample] 3 classes found, 3 to do; 1 min per phase, about ") && logs.Contains(" min per class, about ") && logs.Contains(" h) for this client alone."),
             $"The script must find the 3 classes (inventory + bank) and say how long it takes:\n{logs}");
         Assert(logs.Contains("[ClassSample] All classes sampled."), "The script must reach its end");
         Assert(logs.Contains("PROBE rest=True"), $"The user's Rest packets option must be back after the run:\n{logs}");
@@ -3045,6 +3056,9 @@ internal static class CoreTests
             $"One private /classhall room is enough while nobody joins it, got [{string.Join(", ", rooms)}]");
         Assert(first.EndScenario!.Inventory.Single(i => i.Equipped && i.Category == "Class").Name == "Mage", "The class worn before the run is back on");
         var firstJson = File.ReadAllText(progress);
+
+        var rootNames = ClassSampleProgress(progress).EnumerateObject().Select(p => p.Name).ToList();
+        Assert(!rootNames.Contains("clients"), $"A client that ended has no claim left in the file: {string.Join(", ", rootNames)}");
 
         // 2. Resume: a second run without ResetProgress samples nothing again and leaves the file as it was.
         var resumed = Run(Make(progress, reset: false, maxVirtualMinutes: 60));
@@ -3110,14 +3124,15 @@ internal static class CoreTests
         Assert(edgeRun.Outcome == SimulationOutcome.Completed, $"The edge-case run must complete ({edgeRun.Outcome}: {edgeRun.StopReason} {edgeRun.ExceptionText})");
         var edgeLogs = LogText(edgeRun);
         var edgeEntries = Entries(edges.Options["ProgressPath"].GetString()!);
-        Assert(edgeEntries.EnumerateObject().Count() == 3, $"One entry per class:\n{edgeLogs}");
+        // Why a class was skipped is only true for this account, so it is kept apart from the entries all accounts share.
+        var account = ClassSampleProgress(edges.Options["ProgressPath"].GetString()!).GetProperty("accounts").EnumerateObject().Single().Value;
         // Skipped classes are keyed by the rank read from the item's CP (never equipped), so match on the class name.
+        string Skipped(string cls) => account.GetProperty("skipped").EnumerateObject()
+            .Single(e => e.Name.StartsWith(cls + "|", StringComparison.Ordinal)).Value.GetProperty("reason").GetString()!;
         System.Text.Json.JsonElement Entry(string cls) => edgeEntries.EnumerateObject().Single(e => e.Name.StartsWith(cls + "|", StringComparison.Ordinal)).Value;
-        Assert(Entry("Zz Member Class").GetProperty("status").GetString() == "skipped" && !Entry("Zz Member Class").TryGetProperty("phases", out _) &&
-               Entry("Zz Member Class").GetProperty("reason").GetString() == "member-only class, not a member",
-            $"A member-only class on a free account must be skipped:\n{edgeLogs}");
-        Assert(Entry("Warrior").GetProperty("status").GetString() == "skipped" && !Entry("Warrior").TryGetProperty("phases", out _) &&
-               Entry("Warrior").GetProperty("reason").GetString()!.StartsWith("inventory full", StringComparison.Ordinal),
+        Assert(edgeEntries.EnumerateObject().Count() == 1, $"Only the sampled class has an entry:\n{edgeLogs}");
+        Assert(Skipped("Zz Member Class") == "member-only class, not a member", $"A member-only class on a free account must be skipped:\n{edgeLogs}");
+        Assert(Skipped("Warrior").StartsWith("inventory full", StringComparison.Ordinal),
             $"A banked class with a full inventory must be skipped with 'inventory full...':\n{edgeLogs}");
         Assert(Entry("Mage").GetProperty("status").GetString() == "done" &&
                Entry("Mage").GetProperty("phases").EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "main" }),
