@@ -63,6 +63,9 @@ classes. Mana and buffs in particular need a solo session to be final.
 3. **Mana +3 / +15 quiet steps:** +3 in combat (period ~12.5 s, inference); +15 out of combat may be rest ticks
    (rest only works out of combat; the client sends one request per rest call and does not repeat it, Skua's
    `RestPackets` sends one every 1.2 s; corrected by [2026-12-12_regen.md](2026-12-12_regen.md)). The 2014 "8 per 6 s" out of combat is contradicted.
+   **Settled 2026-12-12** (511 steps, 4 classes, solo rooms, [2026-12-12_regen.md](2026-12-12_regen.md) §6): a passive
+   regeneration on a ~1,009 ms server tick. Out of combat +15 % max HP (rounded up) and +15 mana every 6 ticks, every
+   tick after one rest request until full; in combat +3 mana every 9 ticks and no HP.
 4. **The +2 mana step** (Arachnomancer, Shaman, Mana Vamp +12): most frequent with `$cmc` 0.8, which appears in 20+
    classes and not tied to gear → a party aura (cost 0.8 + restore). Candidates: Bard/StoneCrusher "Dissonance"
    (mana to allies hitting the target). *Inference; needs a solo session.*
@@ -96,6 +99,7 @@ classes. Mana and buffs in particular need a solo session to be final.
 The damage roll and how multipliers combine (`dsrc`), crit/dodge/miss rolls and level-difference effects, monster
 attack interval and damage, respawn delay, all HP and mana regen including class mana rules, rest amounts, aura stat
 effects / stacking / duration, whether the server caps haste or damage taken, DoT tick timing, drops.
+(2026-12-12: passive HP/mana regen and rest amounts are now measured, §3.3; class mana rules are still open.)
 
 ## 6. Unknown commands, now identified (client code)
 
@@ -114,7 +118,7 @@ HP regen (no source); consumables and boosts; enhancement proc rates; multi-targ
 target first; range ≤ 301 uses a box); a refused action gives the cooldown back; class change resets every cooldown;
 hostile skill with no target auto-selects one; out-of-range auto attack retries every 500 ms; "Skill Locked" and
 "Safeguard" auras; aggressive (`bRed`) monsters re-aggro on respawn; `SimWorld.Rest()` healed at once even in combat and
-ignored mana (the client: out of combat only, one request per call; fixed 2026-12-12).
+ignored mana (the client: out of combat only, one request per call; fixed 2026-12-12). HP regen: measured 2026-12-12, §3.3.
 
 ## 8. Source reliability
 

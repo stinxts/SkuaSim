@@ -80,7 +80,7 @@ public sealed class PlayerApi : ApiBase
     }
 
     /// <summary>
-    /// Skua's <c>ScriptPlayer.Rest</c>: one rest request (out of combat only, at most one per 2 s: <see cref="SimWorld.Rest"/>);
+    /// Skua's <c>ScriptPlayer.Rest</c>: one rest request (out of combat only, at most one per 2 s, then HP comes back every second: <see cref="SimWorld.Rest"/>);
     /// with <paramref name="full"/> it then waits <c>Wait.ForTrue(full HP and MP, 20)</c> (Skua.Core ScriptPlayer.cs:791-799):
     /// 20 polls of WAIT_SLEEP, about 2 s.
     /// </summary>

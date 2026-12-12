@@ -53,7 +53,7 @@ public sealed class OptionsApi : ApiBase, IPropertyDefaults, IProxyAware
         ["NameColor"] = 0,
         ["PrivateRooms"] = true,
         ["PrivateNumber"] = 100000,
-        ["RestPackets"] = true,
+        ["RestPackets"] = false, // Skua.Core ScriptOption: "private bool _restPackets;" (a PC's saved options may turn it on)
         ["SafeRelogin"] = true,
         ["SafeTimings"] = true,
         ["SetFPS"] = 30,
@@ -334,6 +334,11 @@ public sealed class SendApi : ApiBase
                 // %xt%zm%sellItem%<room>%<ItemID>%<qty>%<CharItemID>% — CoreBots.SellItem.
                 if (parts.Length >= 6 && int.TryParse(parts[4], out var sellItemId) && int.TryParse(parts[5], out var sellQty))
                     World.Sell(null, sellItemId, Math.Max(1, sellQty));
+                break;
+
+            case "restRequest":
+                // %xt%zm%restRequest%1%% — the rest packet of the client and of Skua's RestPackets option.
+                World.ReceiveRestRequest();
                 break;
 
             case "house":
