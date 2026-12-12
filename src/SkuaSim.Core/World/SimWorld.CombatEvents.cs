@@ -5,8 +5,8 @@ namespace SkuaSim.Core.World;
 /// <list type="bullet">
 /// <item>one recurring event per damage source (slot 0, the auto attack, and skills 1-4), each dealing its own part of
 /// the class DPS (<see cref="DamageSourceSplit"/>) with its own damage and crit roll;</item>
-/// <item>a combat upkeep event per round (combat flag, heal per second, regen) that also starts the target's attacks;</item>
-/// <item>the targeted monster's attacks as their own chain, at the monster's real attack interval instead of the next
+/// <item>a combat upkeep event per round (heal per second, the scenario's fixed regen);</item>
+/// <item>the attacks of each monster with aggro (SimWorld.Aggro.cs) as their own chain, at the monster's real attack interval instead of the next
 /// player tick.</item>
 /// </list>
 /// Since B2 each source fires at its real cadence (SimWorld.Cooldowns.cs: the auto attack timer, Skua's executor
@@ -43,8 +43,6 @@ public sealed partial class SimWorld
 
     private SimMonster? _lastInvulnerableNote;
     private long _combatGeneration;
-    private SimMonster? _attackingMonster;
-    private long _monsterAttackChain;
 
     /// <summary>
     /// Starts a combat: the upkeep on the 1 s round, the auto attack timer (first hit now, as the client attacks on
@@ -94,15 +92,10 @@ public sealed partial class SimWorld
         {
             if (!TryCombatTarget(generation, out var target))
                 return false;
-            target.Engaged = true;
-            InCombatUntilMs = Now + 2000;
+            AddAggro(target);
             ApplyCombatSustain(0, perSecondHeal: true);
-            if (!_ctx.Scenario.Player.Invulnerable)
-            {
-                if (_ctx.Scenario.Player.RegenPercentPerSecond is > 0 and var regenPct)
-                    Health = Math.Min(MaxHealth, Health + (int)(MaxHealth * regenPct / 100.0));
-                EnsureMonsterAttacks(target);
-            }
+            if (!_ctx.Scenario.Player.Invulnerable && _ctx.Scenario.Player.RegenPercentPerSecond is > 0 and var regenPct)
+                Health = Math.Min(MaxHealth, Health + (int)(MaxHealth * regenPct / 100.0));
             return true;
         }
     }
@@ -132,7 +125,7 @@ public sealed partial class SimWorld
             var perUse = fraction * SourceIntervalMs(slot) / 1000.0;
             var damage = (int)Math.Round(RollCombatDamageTick(target, out var isCrit) * perUse * AuraDamageMultiplier(target));
             isCrit &= damage > 0;
-            target.Engaged = true;
+            AddAggro(target);
             if (BossMechanics.ProtectorFor(MapName, target, Map?.Monsters) is { } protector)
             {
                 // Boss invulnerable while its protector lives (e.g. Escherion while the Staff of Inversion is alive).
@@ -151,7 +144,6 @@ public sealed partial class SimWorld
                 PlayerCrits++;
             TotalDamageDealt += damage;
             target.HP = Math.Max(0, target.HP - damage);
-            InCombatUntilMs = Now + 2000;
             ApplyCombatSustain(damage, perSecondHeal: false);
 
             if (target.HP <= 0)
@@ -166,39 +158,36 @@ public sealed partial class SimWorld
         }
     }
 
-    /// <summary>Starts the target's attack chain unless it is already attacking (first hit when its attack is ready).</summary>
-    private void EnsureMonsterAttacks(SimMonster target)
+    /// <summary>
+    /// Starts the attack chain of a monster that just got aggro: one combat round after the first action on it, or when its
+    /// attack is ready again.
+    /// </summary>
+    private void StartMonsterAttacks(SimMonster monster)
     {
-        if (_attackingMonster == target)
-            return;
-        _attackingMonster = target;
-        ScheduleMonsterAttack(target, ++_monsterAttackChain, Math.Max(Now, target.NextAttackMs));
+        if (!_ctx.Scenario.Player.Invulnerable)
+            ScheduleMonsterAttack(monster, ++monster.AttackChain, Math.Max(Now + CombatRoundMs, monster.NextAttackMs));
     }
 
     private void ScheduleMonsterAttack(SimMonster monster, long chain, long dueMs) =>
         _ctx.Clock.Scheduler.Schedule(dueMs, "combat:monster:" + monster.Name, () => MonsterAttackEvent(monster, chain),
             CombatEventOrder.MonsterAttack + Math.Max(0, monster.MapID));
 
-    /// <summary>The targeted monster hits the player, then schedules its next hit one attack interval later.</summary>
+    /// <summary>
+    /// A monster with aggro hits the player, then schedules its next hit one attack interval later. The chain ends when the
+    /// aggro does (its death, the player's death or move: SimWorld.Aggro.cs).
+    /// </summary>
     private void MonsterAttackEvent(SimMonster monster, long chain)
     {
         lock (Sync)
         {
-            if (chain != _monsterAttackChain)
+            if (chain != monster.AttackChain || !Alive || !monster.Alive)
                 return;
-            if (!_combatTickerActive || !Alive || Target != monster || !monster.Alive || !Eq(monster.Cell, Cell) ||
-                _ctx.Scenario.Player.Invulnerable)
-            {
-                _attackingMonster = null;
-                return;
-            }
 
             var (avgDamage, interval) = MonsterAttackProfile(monster);
             ApplyMonsterRetaliationDamage(avgDamage);
             monster.NextAttackMs = Now + interval;
             if (Health <= 0)
             {
-                _attackingMonster = null;
                 OnPlayerDeath(monster);
                 return;
             }

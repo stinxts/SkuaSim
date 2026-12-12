@@ -39,7 +39,10 @@ public sealed class SimMonster
     public AuraState Auras { get; } = new();
     public bool Alive => HP > 0;
 
-    /// <summary>Being fought by the player: reported as AQW monster state 2 (scripts such as CoreBots.KillEscherion check it).</summary>
+    /// <summary>The monster's current attack chain; events of an older chain do nothing.</summary>
+    internal long AttackChain { get; set; }
+
+    /// <summary>Has aggro on the player (set by SimWorld.Aggro.cs): reported as AQW monster state 2 (scripts such as CoreBots.KillEscherion check it).</summary>
     public bool Engaged { get; set; }
 
     /// <summary>AQW monster state: 0 dead, 1 idle, 2 in combat.</summary>
@@ -137,9 +140,7 @@ public sealed partial class SimWorld
     public bool LoggedIn { get; set; }
     public bool Kicked { get; set; }
     public long DeadUntilMs { get; private set; } = -1;
-    public long InCombatUntilMs { get; private set; }
     public bool Alive => DeadUntilMs < 0;
-    public bool InCombat => Alive && (Now < InCombatUntilMs || (Target?.Alive ?? false));
     public int State => !Alive ? 0 : InCombat ? 2 : 1;
     public SimMonster? Target { get; private set; }
     public int PositionX { get; set; } = 480;
@@ -915,7 +916,7 @@ public sealed partial class SimWorld
         lock (Sync)
         {
             MapLoaded = false;
-            Target = null;
+            LeaveCombatByMoving();
         }
 
         if (delay && Rules.JoinDelayMs > 0)
@@ -1207,11 +1208,9 @@ public sealed partial class SimWorld
         if (Map.Synthesized)
             EnsureSynthesizedMonsterInCell(Map, known);
 
-        var changed = !Eq(Cell, known);
+        LeaveCombatByMoving(); // the client does it for every moveToCell, also into the own cell
         Cell = known;
         Pad = string.IsNullOrWhiteSpace(pad) ? "Spawn" : pad;
-        if (changed && Target != null && !Eq(Target.Cell, Cell))
-            Target = null;
         if (raiseEvents)
             _ctx.RaiseEvent("CellChanged", MapName, Cell, Pad);
         return true;
@@ -1316,8 +1315,7 @@ public sealed partial class SimWorld
             if (startAutoAttack)
                 AutoAttacking = true;
             Target = monster;
-            InCombatUntilMs = Now + 2000;
-            _resting = false;
+            AddAggro(monster);
             if (!_combatTickerActive)
             {
                 _combatTickerActive = true;
@@ -1348,16 +1346,14 @@ public sealed partial class SimWorld
     {
         lock (Sync)
         {
-            Target = null;
-            AutoAttacking = false;
-            InCombatUntilMs = Now;
+            LeaveCombatByMoving(); // Skua's Combat.Exit jumps to the own cell
         }
     }
 
     private void OnMonsterDeath(SimMonster monster)
     {
         monster.HP = 0;
-        monster.Engaged = false;
+        DropAggro(monster); // the last one ends the combat in the same instant
         monster.Auras.ClearAll();
         Kills++;
         KillsByMonster[monster.Name] = KillsByMonster.GetValueOrDefault(monster.Name) + 1;
@@ -1384,7 +1380,6 @@ public sealed partial class SimWorld
             {
                 lock (Sync)
                 {
-                    monster.Engaged = false;
                     if (Map == map)
                         monster.HP = monster.MaxHP;
                 }
@@ -1405,6 +1400,8 @@ public sealed partial class SimWorld
     {
         Health = 0;
         Target = null;
+        AutoAttacking = false;
+        DropAllAggro();
         Deaths++;
         ResetRotation(); // AdvancedSkillProvider.OnPlayerDeath
         SelfAuras.ClearTemporary();
@@ -2448,7 +2445,7 @@ public sealed partial class SimWorld
         {
             LoggedIn = false;
             MapLoaded = false;
-            Target = null;
+            LeaveCombatByMoving();
             Trace.World("Logged out.");
         }
         _ctx.RaiseEvent("Logout");

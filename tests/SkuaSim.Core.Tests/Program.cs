@@ -84,6 +84,7 @@ internal static class CoreTests
             TestSkillRangeSeenByScripts(runner, tempDir);
             PassiveRegenTests.Run(runner, tempDir);
             ClassSampleSharingTests.Run(runner, tempDir);
+            CombatExitTests.Run(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -3042,9 +3043,14 @@ internal static class CoreTests
                 Assert(step.Value.GetProperty("hpBelowMax").GetBoolean() == step.Value.GetProperty("hpStart").GetInt32() < step.Value.GetProperty("hpMax").GetInt32(),
                     $"{e.Name} {step.Name}: says whether HP started below its maximum");
             }
+            // Cancelling the target does not end the fight: the dummy keeps hitting, so the whole step passes in combat without
+            // a new attack (real runs of 2026-12-12: 36 s and 0 attacks).
+            var noAttack = steps.GetProperty("combatNoAttack");
+            Assert(noAttack.GetProperty("end").GetString() == "time" && noAttack.GetProperty("attacks").GetInt32() == 0,
+                $"{e.Name}: in combat for the whole step without attacking again: {noAttack}");
             // ArchMage heals itself in the simulator, so its HP cannot be kept down: its phase still ends normally.
             Assert((e.Name != "Mage|10" || steps.GetProperty("idle").GetProperty("hpBelowMax").GetBoolean()) &&
-                   steps.GetProperty("manualRest").GetProperty("restRequests").GetInt32() >= 1 && steps.GetProperty("combatNoAttack").GetProperty("attacks").GetInt32() >= 1,
+                   steps.GetProperty("manualRest").GetProperty("restRequests").GetInt32() >= 1,
                 $"{e.Name}: HP is really below its maximum when its return is measured: {steps}");
         }
         // The mode the progress file reports is the one Skua's loader (here the simulator's) really started.
