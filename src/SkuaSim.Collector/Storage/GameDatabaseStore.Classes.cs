@@ -6,6 +6,7 @@ public sealed partial class GameDatabaseStore
 {
     private static void NormalizeLoadedDatabase(GameDatabase db)
     {
+        (db.CombatWorld ??= new()).Normalize();
         db.Classes = new Dictionary<string, CapturedClassProfile>(
             db.Classes ?? new Dictionary<string, CapturedClassProfile>(),
             StringComparer.OrdinalIgnoreCase);

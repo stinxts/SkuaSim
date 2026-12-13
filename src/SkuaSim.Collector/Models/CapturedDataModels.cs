@@ -103,6 +103,9 @@ public sealed class GameDatabase
     /// </summary>
     public Dictionary<string, CapturedServerMessage> ServerMessages { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>Monster attacks, aura effects, full skill definitions, own state and map facts (additive).</summary>
+    public CapturedCombatWorld CombatWorld { get; set; } = new();
+
     /// <summary>
     /// Set only in a file exported for sharing: a random ID made once per collector install (not derived from the
     /// account, the PC or the user), so SkuaSim can replace a tester's older export with the newer one instead of
