@@ -25,6 +25,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
     private const string OptFlushSeconds = "flush_interval_seconds";
     private const string OptMirrorFile = "mirror_file_path";
     private const string OptPacketSchemas = "dev_capture_packet_schemas";
+    private const string OptRawArchive = "raw_packet_archive";
 
     public string Name => "SkuaSim Collector";
     public string Author => "SkuaSim";
@@ -37,7 +38,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         new Option<bool>(OptCombatDetails, "Combat Details", "Collects monster min/max/avg damage, attack intervals, skill cues, zones, procs, and aura effects.", true),
         new Option<int>(OptFlushSeconds, "Save Interval (s)", "Interval in seconds to merge collected data into gamedata.json.", 30),
         new Option<string>(OptMirrorFile, "Mirror File Path (Optional)", "Extra file path to mirror gamedata.json (e.g., a SkuaSim workspace data folder). Empty by default; more paths can be listed in mirror_paths.txt in the data folder.", string.Empty),
-        new Option<bool>(OptPacketSchemas, "Packet Schema Sampler", "Accumulates strictly anonymized sample payloads per combat/boss/event packet type into packet_schemas.json across sessions (zero personal data).", true)
+        new Option<bool>(OptPacketSchemas, "Packet Schema Sampler", "Accumulates strictly anonymized sample payloads per combat/boss/event packet type into packet_schemas.json across sessions (zero personal data).", true),
+        new Option<bool>(OptRawArchive, "Raw Packet Archive", "Keeps a local, anonymized copy of quest, item, shop and drop packets (folder \"archive\", 256 MB at most) so new Collector versions can read them again. Never shared.", true)
     };
 
     private IScriptInterface? _bot;
@@ -84,6 +86,11 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         // Collectors of the same PC count a kill they all saw once (shared drops: one roll per kill, see SharedKill).
         _engine.KillJournal = new FileKillJournal(Path.Combine(
             Path.GetDirectoryName(_store.PrimaryFilePath) ?? GetPrimaryDataDirectory(), FileKillJournal.FileName));
+        _engine.Archive = new RawPacketArchive(
+            Path.Combine(Path.GetDirectoryName(_store.PrimaryFilePath) ?? GetPrimaryDataDirectory(), RawPacketArchive.DirectoryName), CollectorInfo.Version)
+        {
+            Enabled = GetBoolOption(OptRawArchive, true)
+        };
 
         _workChannel = Channel.CreateUnbounded<Action>(new UnboundedChannelOptions
         {
@@ -94,6 +101,13 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
 
         _cts = new CancellationTokenSource();
         _workerTask = Task.Run(() => ProcessQueueLoopAsync(_cts.Token));
+        // Reward lists, base rewards and known drops of earlier sessions: a quest already loaded in the client is not sent again.
+        var savedData = _store;
+        EnqueueWork(() =>
+        {
+            try { _engine.LearnFrom(savedData.LoadCurrent()); }
+            catch (Exception ex) { Log($"[SkuaSim Collector] Saved database not read at start: {ex.GetType().Name}"); }
+        });
         _flushTimerTask = Task.Run(() => PeriodicFlushLoopAsync(_cts.Token));
 
         if (_bot?.Flash != null)
@@ -103,7 +117,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
 
         RegisterMessengerHandlers();
 
-        _processExitHandler = (_, _) => FlushSafe();
+        _processExitHandler = (_, _) => FlushSafe(closing: true);
         AppDomain.CurrentDomain.ProcessExit += _processExitHandler;
 
         try
@@ -162,7 +176,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
             _cts = null;
         }
 
-        FlushSafe();
+        FlushSafe(closing: true);
+        _engine.Archive?.Dispose();
         Log("[SkuaSim Collector] Passive data collector stopped and data saved.");
     }
 
@@ -557,6 +572,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
 
                 _engine.CollectCombatDetails = GetBoolOption(OptCombatDetails, true);
                 _engine.SchemaSampler.Enabled = GetBoolOption(OptPacketSchemas, true);
+                if (_engine.Archive != null)
+                    _engine.Archive.Enabled = GetBoolOption(OptRawArchive, true);
                 if (IsCollectingActive() && _bot is { Player.LoggedIn: true })
                 {
                     CaptureLivePlayerSnapshot(_bot);
@@ -605,10 +622,26 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         }
     }
 
-    public GameDatabase? FlushSafe()
+    public GameDatabase? FlushSafe(bool closing = false)
     {
         try
         {
+            if (closing)
+                _engine.CloseSession();
+            try
+            {
+                _engine.Archive?.Flush();
+            }
+            catch (Exception ex)
+            {
+                var problem = $"{ex.GetType().Name}: {ex.Message}";
+                if (problem != _lastArchiveProblem)
+                {
+                    _lastArchiveProblem = problem;
+                    Log($"[SkuaSim Collector] Raw packet archive not written (collection goes on): {problem}");
+                }
+            }
+
             var store = _store ?? CreateStore();
             _store = store;
 
@@ -653,6 +686,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
     }
 
     private volatile string? _lastFlushProblem;
+    private volatile string? _lastArchiveProblem;
     private volatile string? _lastStoreWarning;
 
     private void OnMenuButtonClicked()

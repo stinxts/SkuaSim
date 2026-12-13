@@ -44,7 +44,7 @@ public sealed partial class PacketCollectorEngine
             ? GameDatabase.NormalizeMapName(parts[6]) ?? string.Empty
             : string.Empty;
         _lastClientCommand = cmd;
-        _lastClientCommandUtc = DateTime.UtcNow;
+        _lastClientCommandUtc = PacketTimeUtc;
         if (string.Equals(cmd, "restRequest", StringComparison.Ordinal))
             NoteRestRequestLocked();
     }
@@ -71,6 +71,7 @@ public sealed partial class PacketCollectorEngine
         if (!StringMessageCommands.Contains(cmd))
             return;
         var text = string.Join(" | ", strParts.Skip(2).Where(t => t?.Type == JTokenType.String).Select(t => t!.ToString()).Where(s => s.Trim().Length > 0));
+        NoteRefusedItemWarningLocked(text);
         RecordServerMessageLocked(cmd, text);
     }
 
@@ -91,7 +92,7 @@ public sealed partial class PacketCollectorEngine
         if (string.IsNullOrWhiteSpace(rawText))
             return;
 
-        var recent = (DateTime.UtcNow - _lastClientCommandUtc).TotalSeconds <= PrecedingCommandWindowSeconds;
+        var recent = (PacketTimeUtc - _lastClientCommandUtc).TotalSeconds <= PrecedingCommandWindowSeconds;
         var preceding = recent && _lastClientCommand.Length > 0 ? _lastClientCommand : "none";
         if (PlayerTargetedClientCommands.Contains(preceding) ||
             (preceding.StartsWith("cmd:", StringComparison.Ordinal) && !string.Equals(preceding, "cmd:tfer", StringComparison.OrdinalIgnoreCase)))

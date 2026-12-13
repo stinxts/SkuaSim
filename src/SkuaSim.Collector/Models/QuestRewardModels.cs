@@ -82,7 +82,7 @@ public sealed class CapturedTurnInGroup
     public const int MaxDistinctBin = 60;
     public const int MaxArrivalKeys = 40;
 
-    /// <summary>How many times one request turned the quest in; 0 = unknown or contradicted by the gold/XP received.</summary>
+    /// <summary>How many times one request turned the quest in; 0 = unknown, or gold/XP that are no whole multiple of the quest's own.</summary>
     public int Batch { get; set; }
 
     /// <summary>Reward item the player chose in the request (0 = none).</summary>
@@ -104,6 +104,9 @@ public sealed class CapturedTurnInGroup
     /// <summary>Different items offered by one isolated turn-in → number of turn-ins; 0 = a turn-in without items.</summary>
     public Dictionary<int, long> DistinctItems { get; set; } = new();
 
+    /// <summary>The same count for turn-ins watched alone but with a refused-item warning (at least one item may be missing).</summary>
+    public Dictionary<int, long> DistinctItemsWithWarnings { get; set; } = new();
+
     /// <summary>Turn-ins with another turn-in of the same quest open: the totals are exact, the per-turn-in split is not.</summary>
     public long Overlapping { get; set; }
 
@@ -116,7 +119,7 @@ public sealed class CapturedTurnInGroup
     /// <summary>The same warnings with a pickup request in between: they may belong to the pickup.</summary>
     public long BlockedUnclear { get; set; }
 
-    /// <summary>Turn-ins whose requested batch did not match the gold/XP multiple (their <see cref="Batch"/> is 0).</summary>
+    /// <summary>Turn-ins whose requested batch was not the gold/XP multiple the server paid (which is the one in <see cref="Batch"/>).</summary>
     public long BatchMismatch { get; set; }
 
     public Dictionary<int, CapturedOfferedItem> Items { get; set; } = new();
@@ -152,6 +155,7 @@ public sealed class CapturedTurnInGroup
         BatchMismatch += o.BatchMismatch;
         ItemOverflow += o.ItemOverflow;
         BoundedCounts.Merge(DistinctItems, o.DistinctItems, MaxDistinctBin + 1);
+        BoundedCounts.Merge(DistinctItemsWithWarnings, o.DistinctItemsWithWarnings, MaxDistinctBin + 1);
         BoundedCounts.Merge(Arrival, o.Arrival, MaxArrivalKeys);
         foreach (var (id, src) in o.Items ?? new())
             if (src != null)
@@ -161,6 +165,7 @@ public sealed class CapturedTurnInGroup
     public void Normalize()
     {
         DistinctItems ??= new();
+        DistinctItemsWithWarnings ??= new();
         Items ??= new();
         Arrival ??= new(StringComparer.Ordinal);
         foreach (var i in Items.Values)

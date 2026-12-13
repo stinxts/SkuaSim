@@ -24,7 +24,9 @@ public sealed partial class PacketCollectorEngine
     public static readonly IReadOnlyList<string> OwnedItemCatalogKeys = new[]
     {
         "ItemID", "sName", "sDesc", "sType", "iStk", "bTemp", "bCoins", "bUpg", "sES", "sFile", "sLink", "sMeta",
-        "iRng", "iDPS", "iLvl", "iRty"
+        "iRng", "iDPS", "iLvl", "iRty",
+        // v8, all seen in the loadInventoryBig / client_myAvatarItems samples
+        "iCost", "sIcon", "sElmt", "bStaff", "bPTR", "bQuest", "iQSIndex", "iQSValue"
     };
 
     /// <summary>How many owned-item reads were recorded this session.</summary>

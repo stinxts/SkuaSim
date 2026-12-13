@@ -986,6 +986,8 @@ public sealed class CapturedShopItem
     public bool Upgrade { get; set; }
     public int Level { get; set; }
     public int MaxStack { get; set; } = 1;
+    /// <summary>v8: <c>iQty</c> of the shop entry (units per purchase); null = not seen.</summary>
+    public int? Quantity { get; set; }
     public string Faction { get; set; } = string.Empty;
     public int RequiredReputation { get; set; }
     public int TokenID { get; set; }

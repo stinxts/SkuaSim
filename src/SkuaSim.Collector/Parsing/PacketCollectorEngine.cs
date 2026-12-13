@@ -4,6 +4,7 @@ using Skua.Core.Models.Monsters;
 using Skua.Core.Models.Quests;
 using Skua.Core.Models.Shops;
 using SkuaSim.Collector.Models;
+using SkuaSim.Collector.Protocol;
 using SkuaSim.Collector.Storage;
 
 namespace SkuaSim.Collector.Parsing;
@@ -44,6 +45,9 @@ public sealed partial class PacketCollectorEngine
         public bool Ambiguous { get; set; }
         public bool Finalized { get; set; }
         public List<PendingDrop> Drops { get; } = new();
+
+        /// <summary>Keys of the other monsters credited within the ambiguity window.</summary>
+        public SortedSet<string> Partners { get; } = new(StringComparer.Ordinal);
 
         /// <summary>The kill in the shared journal (null: counted by this client alone, as before 1.5.0).</summary>
         public string? SharedId { get; set; }
@@ -119,8 +123,9 @@ public sealed partial class PacketCollectorEngine
         lock (_sync)
         {
             CommitEndedPvpMatchIfDueLocked();
-            FinalizeDueCreditedKillsLocked(DateTime.UtcNow);
-            CommitDueSharedKillsLocked(DateTime.UtcNow);
+            FinalizeDueCreditedKillsLocked(PacketTimeUtc);
+            CommitDueSharedKillsLocked(PacketTimeUtc);
+            CloseTurnInsLocked(PacketTimeUtc);
             var snapshot = _delta;
             _delta = new GameDatabase();
             snapshot.CollectorVersions[CollectorInfo.Version] = 1; // one flush by this build
@@ -133,8 +138,9 @@ public sealed partial class PacketCollectorEngine
         lock (_sync)
         {
             CommitEndedPvpMatchIfDueLocked();
-            FinalizeDueCreditedKillsLocked(DateTime.UtcNow);
-            CommitDueSharedKillsLocked(DateTime.UtcNow);
+            FinalizeDueCreditedKillsLocked(PacketTimeUtc);
+            CommitDueSharedKillsLocked(PacketTimeUtc);
+            CloseTurnInsLocked(PacketTimeUtc);
             return _delta.Maps.Count > 0
                 || _delta.DropAttribution.Count > 0
                 || _delta.Monsters.Count > 0
@@ -149,7 +155,8 @@ public sealed partial class PacketCollectorEngine
                 || _delta.SellPrices.Count > 0
                 || _delta.Pvp.Count > 0
                 || _delta.ServerMessages.Count > 0
-                || _delta.RoomCaps.Count > 0;
+                || _delta.RoomCaps.Count > 0
+                || !_delta.Economy.IsEmpty();
         }
     }
 
@@ -192,7 +199,7 @@ public sealed partial class PacketCollectorEngine
     private void HandleSellItemResponse(JObject dataObj)
     {
         var itemId = _lastSellRequestItemId;
-        var recent = (DateTime.UtcNow - _lastSellRequestUtc).TotalSeconds <= 5.0;
+        var recent = (PacketTimeUtc - _lastSellRequestUtc).TotalSeconds <= 5.0;
         _lastSellRequestItemId = 0;
         var amount = ParseInt(dataObj["intAmount"], -1);
         if (!recent || itemId <= 0 || amount < 0)
@@ -203,7 +210,9 @@ public sealed partial class PacketCollectorEngine
         price.Coins = ParseBool(dataObj["bCoins"], false);
         price.Quantity = ParseInt(dataObj["iQty"], 1);
         price.Samples++;
-        price.LastSeenUtc = DateTime.UtcNow;
+        if ((price.AmountByQuantity ??= new()).ContainsKey(price.Quantity) || price.AmountByQuantity.Count < CapturedSellPrice.MaxQuantities)
+            price.AmountByQuantity[price.Quantity] = amount;
+        price.LastSeenUtc = PacketTimeUtc;
     }
 
     public void ProcessExtensionPacketJObject(JObject root)
@@ -221,7 +230,7 @@ public sealed partial class PacketCollectorEngine
                     SchemaSampler.TryCaptureStringPacket(strParts, _selfPlayerEntityId, _selfUsername, _currentMapName);
                     HandleStringMessageLocked(strParts);
                     if (string.Equals(strParts[0]!.ToString(), "respawnMon", StringComparison.Ordinal))
-                        HandleRespawnMon(strParts, DateTime.UtcNow);
+                        HandleRespawnMon(strParts, PacketTimeUtc);
                 }
             }
             return;
@@ -244,12 +253,13 @@ public sealed partial class PacketCollectorEngine
             if (cmd == Diagnostics.PacketSchemaSampler.UserUpdateCommand)
                 SchemaSampler.CountUserUpdateKeySet(dataObj, _selfUsername);
             CommitEndedPvpMatchIfDueLocked();
-            FinalizeDueCreditedKillsLocked(DateTime.UtcNow);
+            FinalizeDueCreditedKillsLocked(PacketTimeUtc);
             HandleJsonMessageLocked(cmd, dataObj);
             var sampleMap = cmd == "moveToArea"
                 ? GameDatabase.NormalizeMapName(dataObj["strMapName"]?.ToString())
                 : _currentMapName;
             SchemaSampler.TryCaptureProtocol(cmd, dataObj, HandledServerCommands.Contains(cmd), _selfPlayerEntityId, _selfUsername, sampleMap);
+            ArchiveLocked(PacketDirection.Inbound, cmd, dataObj, sampleMap);
 
             switch (cmd)
             {
@@ -323,6 +333,7 @@ public sealed partial class PacketCollectorEngine
                     // PacketCollectorEngine.OwnedItems.cs); the event matters: a
                     // character just logged in, so the previous character's level/class/rank must not be reused.
                     ResetCharacterContextLocked();
+                    RecordProcDefinitionsLocked(dataObj["procs"]);
                     break;
                 case "sellItem":
                     HandleSellItemResponse(dataObj);
@@ -335,6 +346,9 @@ public sealed partial class PacketCollectorEngine
                     break;
                 case "uotls":
                     HandleUserUpdatePacket(dataObj);
+                    break;
+                default:
+                    HandleEconomyPacketLocked(cmd, dataObj);
                     break;
             }
         }
@@ -359,6 +373,8 @@ public sealed partial class PacketCollectorEngine
         {
             SessionPacketsProcessed++;
             NoteClientCommandLocked(parts);
+            if (Archive != null && RawPacketArchive.Accepts(PacketDirection.Outbound, cmd))
+                ArchiveLocked(PacketDirection.Outbound, cmd, ArgumentObject(parts.Skip(4)), _currentMapName);
 
             switch (cmd)
             {
@@ -390,14 +406,21 @@ public sealed partial class PacketCollectorEngine
                     if (parts.Length >= 5 && int.TryParse(parts[4], out var sellItemId) && sellItemId > 0)
                     {
                         _lastSellRequestItemId = sellItemId;
-                        _lastSellRequestUtc = DateTime.UtcNow;
+                        _lastSellRequestUtc = PacketTimeUtc;
                     }
                     break;
 
                 case "tryQuestComplete":
-                    // %xt%zm%tryQuestComplete%<room>%<questId>%<rewardItemId>%... — reward items arrive right after.
+                    // Reward items arrive right after.
                     if (parts.Length >= 5 && int.TryParse(parts[4], out var completingQuestId) && completingQuestId > 0)
+                    {
                         MarkQuestTurnIn(completingQuestId);
+                        OpenTurnInLocked(parts, completingQuestId);
+                    }
+                    break;
+
+                case "getDrop":
+                    NotePickupRequestLocked();
                     break;
             }
         }
@@ -522,12 +545,13 @@ public sealed partial class PacketCollectorEngine
             UpsertItemFromModel(item);
 
             // Deduplicate if dropItem JSON packet already recorded this item within the last 1.5s
-            var now = DateTime.UtcNow;
+            var now = PacketTimeUtc;
             if (_recentDropItemTimes.TryGetValue(item.ID, out var prevTime) && (now - prevTime).TotalMilliseconds < 1500)
                 return;
 
             _recentDropItemTimes[item.ID] = now;
-            AttributeDropToMonster(item.ID, item.Name ?? string.Empty, item.Temp, Math.Max(1, item.Quantity));
+            if (!TryClaimQuestOfferLocked(item.ID, item.Name ?? string.Empty, 1, fromDrop: true, fromPacket: false))
+                AttributeDropToMonster(item.ID, item.Name ?? string.Empty, item.Temp, Math.Max(1, item.Quantity), packet: "event");
         }
     }
 
@@ -543,7 +567,7 @@ public sealed partial class PacketCollectorEngine
                 shop.Name = shopInfo.Name;
             if (!string.IsNullOrWhiteSpace(_currentMapName))
                 shop.MapsSeen.Add(_currentMapName);
-            shop.LastSeenUtc = DateTime.UtcNow;
+            shop.LastSeenUtc = PacketTimeUtc;
 
             if (shopInfo.Items is { Count: > 0 })
             {
@@ -566,6 +590,7 @@ public sealed partial class PacketCollectorEngine
                         Upgrade = si.Upgrade,
                         Level = si.Level,
                         MaxStack = Math.Max(1, si.MaxStack),
+                        Quantity = si.Quantity,
                         Faction = si.Faction ?? string.Empty,
                         RequiredReputation = si.RequiredReputation,
                         TokenID = si.TokenID,
@@ -626,6 +651,14 @@ public sealed partial class PacketCollectorEngine
             if (quest.RequiredClassPoints > 0) cq.RequiredClassPoints = quest.RequiredClassPoints;
             if (quest.RequiredFactionId > 0) cq.RequiredFactionId = quest.RequiredFactionId;
             if (quest.RequiredFactionRep > 0) cq.RequiredFactionRep = quest.RequiredFactionRep;
+            if (quest.Gold > 0 || quest.XP > 0)
+                _questBases[quest.ID] = (quest.Gold, quest.XP);
+            // Skua's quests come from getQuests: "reward" rows with type and rate, or its plain item list.
+            if (quest.Rewards != null || quest.SimpleRewards != null)
+                NoteRewardListLocked(quest.ID, quest.SimpleRewards is { Count: > 0 }
+                    ? quest.SimpleRewards.Where(r => r != null && r.ID > 0).Select(r => new CapturedItemRequirement
+                        { ItemID = r.ID, Quantity = Math.Max(1, r.Quantity), RewardType = r.Type, RatePercent = r.Rate }).ToList()
+                    : (quest.Rewards ?? new()).Where(r => r != null && r.ID > 0).Select(r => new CapturedItemRequirement { ItemID = r.ID, Quantity = Math.Max(1, r.Quantity) }).ToList());
 
             if (quest.AcceptRequirements is { Count: > 0 })
             {
@@ -690,19 +723,19 @@ public sealed partial class PacketCollectorEngine
 
             if (accepted)
             {
-                cq.AcceptedCount++;
+                // Counted from the server's "acceptQuest" answer, not from this event (it repeats the packet).
                 if (!string.IsNullOrWhiteSpace(_currentMapName))
                     cq.MapsAcceptedOn.Add(_currentMapName);
             }
 
             if (turnedIn)
             {
-                cq.TurnInCount++;
+                // Counted from the server's "ccqr" answer.
                 if (!string.IsNullOrWhiteSpace(_currentMapName))
                     cq.MapsTurnedInOn.Add(_currentMapName);
             }
 
-            cq.LastSeenUtc = DateTime.UtcNow;
+            cq.LastSeenUtc = PacketTimeUtc;
         }
     }
 
@@ -729,7 +762,7 @@ public sealed partial class PacketCollectorEngine
         var map = GetOrCreateMap(normMap);
         map.Visits++;
         SessionMapsVisited++;
-        map.LastSeenUtc = DateTime.UtcNow;
+        map.LastSeenUtc = PacketTimeUtc;
 
         var mapFileName = dataObj["strMapFileName"]?.ToString();
         if (!string.IsNullOrWhiteSpace(mapFileName))
@@ -826,7 +859,7 @@ public sealed partial class PacketCollectorEngine
 
     private void HandleCombatTick(JObject dataObj, HashSet<int> procsRecordedThisTick)
     {
-        var now = DateTime.UtcNow;
+        var now = PacketTimeUtc;
         var monsterAurasThisTick = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var monsterTargetsThisTick = new Dictionary<int, HashSet<string>>();
 
@@ -1040,7 +1073,7 @@ public sealed partial class PacketCollectorEngine
         if (dataObj["items"] is not JObject itemsObj)
             return;
 
-        var now = DateTime.UtcNow;
+        var now = PacketTimeUtc;
         foreach (var prop in itemsObj.Properties())
         {
             if (prop.Value is not JObject itemToken)
@@ -1056,7 +1089,10 @@ public sealed partial class PacketCollectorEngine
             int? dropped = itemToken["dQty"] != null ? ParseInt(itemToken["dQty"], 0) : null;
             RecordPvpItemLocked(fromDrop: true, item.ID, item.Name, dropped ?? qty);
             _recentDropItemTimes[item.ID] = now;
-            AttributeDropToMonster(item.ID, item.Name, item.Temp, qty, dropped);
+            if (itemToken["dID"] != null && ParseInt(itemToken["dID"]) != item.ID)
+                CountDropAttribution("keys:dID_is_not_ItemID"); // equal in every sample: tells when it stops being so
+            if (!TryClaimQuestOfferLocked(item.ID, item.Name, dropped ?? qty, fromDrop: true))
+                AttributeDropToMonster(item.ID, item.Name, item.Temp, qty, dropped, "dropItem");
         }
     }
 
@@ -1103,9 +1139,18 @@ public sealed partial class PacketCollectorEngine
                 drop.QuestGated = true;
                 drop.RequiredQuestIds.UnionWith(item.RequiredByQuestIds);
             }
+            else if (ParseBool(itemObj["bQuestGated"]))
+            {
+                // Real case: Dark Energy (11286) on "loweviathan", no quest named, iQSIndex 79 / iQSValue 5.
+                drop.StoryGated = true;
+            }
+            drop.EventDrop |= ParseBool(itemObj["bEventDrop"]);
+            if (itemObj["iQty"] != null) drop.OfficialQuantity = ParseInt(itemObj["iQty"]);
+            if (itemObj["bVaryQty"] != null) drop.VaryQuantity = ParseBool(itemObj["bVaryQty"]);
+            NoteKnownDropLocked(mon.Key, item.ID);
         }
 
-        mon.OfficialDropsObservedUtc = DateTime.UtcNow;
+        mon.OfficialDropsObservedUtc = PacketTimeUtc;
         DropRates.Recompute(mon);
         SessionOfficialDropListsCaptured++;
     }
@@ -1122,7 +1167,7 @@ public sealed partial class PacketCollectorEngine
         if (dataObj["items"] is not JObject itemsObj)
             return;
 
-        var now = DateTime.UtcNow;
+        var now = PacketTimeUtc;
         var isRecentMapItemPickup = _lastRequestedMapItemId > 0
             && string.Equals(_lastRequestedMapItemMap, _currentMapName, StringComparison.OrdinalIgnoreCase)
             && (now - _lastRequestedMapItemTimeUtc).TotalSeconds <= 4.0;
@@ -1137,6 +1182,13 @@ public sealed partial class PacketCollectorEngine
                 continue;
 
             RecordPvpItemLocked(fromDrop: false, item.ID, item.Name, Math.Max(1, ParseInt(itemToken["iQty"], 1)));
+
+            // A reward of an open turn-in first: AutoAdd rewards arrive here, also right after a map item was clicked.
+            if (TryClaimQuestOfferLocked(item.ID, item.Name, Math.Max(1, ParseInt(itemToken["iQty"], 1)), fromDrop: false))
+            {
+                _recentDropItemTimes[item.ID] = now;
+                continue;
+            }
 
             if (isRecentMapItemPickup)
             {
@@ -1165,7 +1217,12 @@ public sealed partial class PacketCollectorEngine
                     // In an addItems entry that carries "iQtyNow" (the new total), "iQty" is the amount added.
                     int? added = itemToken["iQtyNow"] != null ? qty : null;
                     _recentDropItemTimes[item.ID] = now;
-                    AttributeDropToMonster(item.ID, item.Name, item.Temp, qty, added);
+                    AttributeDropToMonster(item.ID, item.Name, item.Temp, qty, added, "addItems");
+                }
+                else
+                {
+                    CountDropAttribution("items:outside_kill_window");
+                    RecordUnattributedLocked(item.ID, item.Name, ParseInt(itemToken["iQty"], 1), "addItems");
                 }
             }
         }
@@ -1186,14 +1243,14 @@ public sealed partial class PacketCollectorEngine
             shop.Name = shopName;
         if (!string.IsNullOrWhiteSpace(_currentMapName))
             shop.MapsSeen.Add(_currentMapName);
-        shop.LastSeenUtc = DateTime.UtcNow;
+        shop.LastSeenUtc = PacketTimeUtc;
 
         if (shopInfo["items"] is JArray itemsArray)
         {
             var list = new List<CapturedShopItem>();
             foreach (var itemObj in itemsArray.OfType<JObject>())
             {
-                var capturedItem = UpsertItemFromJson(itemObj, null);
+                var capturedItem = UpsertItemFromJson(itemObj, null, shopEntry: true);
                 if (capturedItem == null)
                     continue;
 
@@ -1208,6 +1265,10 @@ public sealed partial class PacketCollectorEngine
                     Upgrade = ParseInt(itemObj["bUpg"]) == 1 || ParseBool(itemObj["bUpg"]),
                     Level = ParseInt(itemObj["iLvl"]),
                     MaxStack = Math.Max(1, capturedItem.MaxStack),
+                    Quantity = itemObj["iQty"] != null ? ParseInt(itemObj["iQty"]) : null,
+                    TokenID = ParseInt(itemObj["TokID"]),
+                    TokenQuantity = NumberOrNull(itemObj["TokQty"]) ?? 0,
+                    TokenName = itemObj["TokName"]?.ToString() ?? string.Empty,
                     Faction = itemObj["sFaction"]?.ToString() ?? string.Empty,
                     RequiredReputation = ParseInt(itemObj["iReqRep"]),
                     EnhancementPatternID = ParseInt(itemObj["EnhPatternID"]),
@@ -1278,6 +1339,14 @@ public sealed partial class PacketCollectorEngine
             var field = qObj["sField"]?.ToString();
             if (!string.IsNullOrWhiteSpace(field)) cq.Field = field;
             cq.Index = ParseInt(qObj["iIndex"], cq.Index);
+            if (qObj["iRep"] != null) cq.Rep = ParseInt(qObj["iRep"]);
+            if (qObj["iDaily"] != null) cq.Daily = ParseInt(qObj["iDaily"]);
+            if (qObj["iWar"] != null) cq.War = ParseInt(qObj["iWar"]);
+            if (qObj["bGuild"] != null) cq.Guild = ParseBool(qObj["bGuild"]);
+            if (qObj["bStaff"] != null) cq.Staff = ParseBool(qObj["bStaff"]);
+            var faction = qObj["sFaction"]?.ToString();
+            if (!string.IsNullOrWhiteSpace(faction)) cq.Faction = faction;
+            _questBases[questId] = (cq.Gold, cq.XP);
 
             // Parse turnin requirements if present
             if (qObj["turnin"] is JArray turninArr)
@@ -1307,11 +1376,15 @@ public sealed partial class PacketCollectorEngine
                     cq.Requirements = reqs;
             }
 
-            var rewards = ParseQuestRewards(questId, qObj);
+            var rewards = ParseQuestRewards(questId, qObj, out var repeated);
             if (rewards.Count > 0)
+            {
                 cq.Rewards = rewards;
+                cq.RepeatedRewards = repeated.Count > 0 ? repeated : null;
+            }
+            NoteRewardListLocked(questId, rewards.Concat(repeated).ToList());
 
-            cq.LastSeenUtc = DateTime.UtcNow;
+            cq.LastSeenUtc = PacketTimeUtc;
         }
     }
 
@@ -1320,20 +1393,25 @@ public sealed partial class PacketCollectorEngine
     /// ({ ItemID, iQty, iType, iRate }); "oRewards" groups the item definitions (e.g. "itemsS": { "0": {...} }).
     /// Every reward item is also cached for drop attribution.
     /// </summary>
-    private List<CapturedItemRequirement> ParseQuestRewards(int questId, JObject qObj)
+    private List<CapturedItemRequirement> ParseQuestRewards(int questId, JObject qObj, out List<CapturedItemRequirement> repeated)
     {
         var defsById = new Dictionary<int, CapturedItem>();
+        var groupById = new Dictionary<int, string>();
+        repeated = new List<CapturedItemRequirement>();
         if (qObj["oRewards"] is JObject oRewards)
         {
-            foreach (var group in oRewards.Properties().Select(p => p.Value).OfType<JObject>())
+            foreach (var group in oRewards.Properties().Where(p => p.Value is JObject))
             {
-                foreach (var itemProp in group.Properties())
+                foreach (var itemProp in ((JObject)group.Value).Properties())
                 {
                     if (itemProp.Value is not JObject itemDef)
                         continue;
                     var upserted = UpsertItemFromJson(itemDef, null);
                     if (upserted != null)
+                    {
                         defsById[upserted.ID] = upserted;
+                        groupById.TryAdd(upserted.ID, group.Name);
+                    }
                 }
             }
         }
@@ -1350,15 +1428,16 @@ public sealed partial class PacketCollectorEngine
         foreach (var row in rows)
         {
             var itemId = ParseInt(row["ItemID"]);
-            if (itemId <= 0 || rewards.Any(r => r.ItemID == itemId))
+            if (itemId <= 0)
                 continue;
             defsById.TryGetValue(itemId, out var def);
-            rewards.Add(new CapturedItemRequirement
+            (rewards.Any(r => r.ItemID == itemId) ? repeated : rewards).Add(new CapturedItemRequirement
             {
                 ItemID = itemId,
                 ItemName = def?.Name ?? string.Empty,
                 Quantity = Math.Max(1, ParseInt(row["iQty"], 1)),
                 Temp = def?.Temp ?? false,
+                RewardGroup = groupById.GetValueOrDefault(itemId),
                 RewardType = row["iType"] != null ? ParseInt(row["iType"]) : null,
                 RatePercent = row["iRate"] != null ? ParseDoubleSafe(row["iRate"], 100) : null
             });
@@ -1370,39 +1449,6 @@ public sealed partial class PacketCollectorEngine
             CacheQuestRewardItem(questId, id);
 
         return rewards;
-    }
-
-    private void HandleQuestCompleteResponse(JObject dataObj)
-    {
-        var questId = ParseInt(dataObj["QuestID"]);
-        if (questId <= 0)
-            return;
-
-        var success = ParseInt(dataObj["bSuccess"], 1) != 0 && ParseBool(dataObj["bSuccess"], true);
-        if (success)
-        {
-            MarkQuestTurnIn(questId);
-            _activeQuestIds.Remove(questId); // a completed quest leaves the active list (re-accepts send acceptQuest again)
-            var cq = GetOrCreateQuest(questId);
-            cq.TurnInCount++;
-            if (!string.IsNullOrWhiteSpace(_currentMapName))
-                cq.MapsTurnedInOn.Add(_currentMapName);
-            cq.LastSeenUtc = DateTime.UtcNow;
-
-            // Verified "rewardObj" keys: { typ "q", intExp, intGold, iRep, FactionID, iCP, intCoins } (base values).
-            if (dataObj["rewardObj"] is JObject reward)
-            {
-                var r = cq.ObservedReward ??= new CapturedQuestReward();
-                r.Samples++;
-                r.Exp = ParseInt(reward["intExp"]);
-                r.Gold = ParseInt(reward["intGold"]);
-                r.Rep = ParseInt(reward["iRep"]);
-                r.FactionID = ParseInt(reward["FactionID"]);
-                r.ClassPoints = ParseInt(reward["iCP"]);
-                r.Coins = ParseInt(reward["intCoins"]);
-                r.LastSeenUtc = DateTime.UtcNow;
-            }
-        }
     }
 
     /// <summary>
@@ -1446,7 +1492,7 @@ public sealed partial class PacketCollectorEngine
         if (!_delta.Factions.TryGetValue(id, out var f))
             _delta.Factions[id] = f = new CapturedFaction { ID = id };
         f.Name = name.Trim();
-        f.LastSeenUtc = DateTime.UtcNow;
+        f.LastSeenUtc = PacketTimeUtc;
     }
 
     private void RegisterMonsterSpawn(
@@ -1516,7 +1562,7 @@ public sealed partial class PacketCollectorEngine
 
     private void RegisterMonsterKillInternal(int monMapId)
     {
-        var now = DateTime.UtcNow;
+        var now = PacketTimeUtc;
         if (_mapMonsters.TryGetValue(monMapId, out var active))
         {
             // Deduplicate if both "ct.m" and MonsterKilledMessage report the same death within 400ms
@@ -1542,8 +1588,8 @@ public sealed partial class PacketCollectorEngine
     private void CreditKillLocked(ActiveMonsterState active, DateTime now)
     {
         FinalizeDueCreditedKillsLocked(now);
-        if (_lastAttributedDropUtc != DateTime.MinValue && (now - _lastAttributedDropUtc).TotalMilliseconds < 300)
-            CountDropAttribution("order:drop_before_credit"); // would credit a drop to the previous kill; expected 0
+        NoteDropOrderLocked(active.Key, now);
+        NoteKillForTurnInsLocked(active.Key, now);
 
         var kill = new CreditedKill
         {
@@ -1563,6 +1609,8 @@ public sealed partial class PacketCollectorEngine
             {
                 other.Ambiguous = true;
                 kill.Ambiguous = true;
+                other.Partners.Add(kill.MonsterKey);
+                kill.Partners.Add(other.MonsterKey);
                 nowAmbiguous.Add(other);
             }
         }
@@ -1593,9 +1641,9 @@ public sealed partial class PacketCollectorEngine
             {
                 var shared = s.Contribute(room, active.MapID, ClientToken, now, kill.MonsterId, kill.Name, kill.QuestsKnown, quests);
                 if (kill.Ambiguous)
-                    s.MarkAmbiguous(shared.Id);
+                    s.MarkAmbiguous(shared.Id, kill.Partners);
                 foreach (var other in nowAmbiguous.Where(k => k.SharedId != null))
-                    s.MarkAmbiguous(other.SharedId!);
+                    s.MarkAmbiguous(other.SharedId!, other.Partners);
                 return shared.Id;
             });
         }
@@ -1632,7 +1680,7 @@ public sealed partial class PacketCollectorEngine
     {
         lock (_sync)
         {
-            FinalizeDueCreditedKillsLocked(DateTime.UtcNow);
+            FinalizeDueCreditedKillsLocked(PacketTimeUtc);
             CommitDueSharedKillsLocked(asOfUtc);
         }
     }
@@ -1647,6 +1695,7 @@ public sealed partial class PacketCollectorEngine
             CountDropAttribution("kills:ambiguous");
             if (shared.Drops.Count > 0)
                 CountDropAttribution("drops:ambiguous_discarded", shared.Drops.Count);
+            RecordAmbiguousKillLocked(mon, shared.Partners, shared.Drops.Select(d => d.ItemId));
             return;
         }
 
@@ -1712,6 +1761,7 @@ public sealed partial class PacketCollectorEngine
             CountDropAttribution("kills:ambiguous");
             if (kill.Drops.Count > 0)
                 CountDropAttribution("drops:ambiguous_discarded", kill.Drops.Count);
+            RecordAmbiguousKillLocked(mon, kill.Partners, kill.Drops.Select(d => d.ItemId));
             return;
         }
 
@@ -1733,6 +1783,38 @@ public sealed partial class PacketCollectorEngine
         }
         DropRates.Recompute(mon);
     }
+
+    /// <summary>Keeps an ambiguous kill with the monsters it was credited with and the items received, outside the rates.</summary>
+    private static void RecordAmbiguousKillLocked(CapturedMonster mon, IReadOnlyCollection<string>? partners, IEnumerable<int> items, int kills = 1)
+    {
+        var key = partners is { Count: > 0 and <= 6 } ? string.Join("+", partners) : CapturedAmbiguousKills.OtherPartners;
+        var group = CapturedAmbiguousKills.Group(mon.AmbiguousKillGroups ??= new(StringComparer.Ordinal), key);
+        group.Kills += kills;
+        foreach (var itemId in items)
+            BoundedCounts.Add(group.Items, itemId, 1, CapturedAmbiguousKills.MaxItems);
+    }
+
+    /// <summary>
+    /// A drop credited to the previous kill less than 300 ms before this credit: either normal (fast kills, AoE) or a drop
+    /// of this kill that overtook its "addGoldExp". The known drops of both monsters tell which; "order:drop_before_credit"
+    /// keeps its old total.
+    /// </summary>
+    private void NoteDropOrderLocked(string monsterKey, DateTime now)
+    {
+        if (_lastAttributedDropUtc == DateTime.MinValue || (now - _lastAttributedDropUtc).TotalMilliseconds >= 300 || _lastCreditedKill == null)
+            return;
+        CountDropAttribution("order:drop_before_credit");
+        if (string.Equals(_lastCreditedKill.MonsterKey, monsterKey, StringComparison.OrdinalIgnoreCase))
+        {
+            CountDropAttribution("order:same_monster");
+            return;
+        }
+        var previous = _knownDrops.GetValueOrDefault(_lastCreditedKill.MonsterKey)?.Contains(_lastAttributedDropItem) == true;
+        var next = _knownDrops.GetValueOrDefault(monsterKey)?.Contains(_lastAttributedDropItem) == true;
+        CountDropAttribution(previous && !next ? "order:drop_of_previous" : next && !previous ? "order:drop_of_next" : previous ? "order:drop_of_both" : "order:drop_of_unknown");
+    }
+
+    private int _lastAttributedDropItem;
 
     private void CountDropAttribution(string key, long count = 1) =>
         _delta.DropAttribution[key] = _delta.DropAttribution.GetValueOrDefault(key) + count;
@@ -1802,7 +1884,7 @@ public sealed partial class PacketCollectorEngine
             if (playerCount > map.PeakPlayersObserved)
             {
                 map.PeakPlayersObserved = playerCount;
-                map.PeakPlayersObservedUtc = DateTime.UtcNow;
+                map.PeakPlayersObservedUtc = PacketTimeUtc;
             }
         }
     }
@@ -1868,13 +1950,15 @@ public sealed partial class PacketCollectorEngine
     /// </summary>
     private void HandleAddGoldExpPacket(JObject dataObj)
     {
+        if (string.Equals(dataObj["typ"]?.ToString(), "q", StringComparison.OrdinalIgnoreCase))
+            RecordQuestBonusLocked(dataObj);
         if (!string.Equals(dataObj["typ"]?.ToString(), "m", StringComparison.OrdinalIgnoreCase))
             return;
         var monMapId = ParseInt(dataObj["id"]);
         if (monMapId <= 0 || !_mapMonsters.TryGetValue(monMapId, out var active))
             return;
 
-        CreditKillLocked(active, DateTime.UtcNow);
+        CreditKillLocked(active, PacketTimeUtc);
         var mon = GetOrCreateMonster(active.MonsterID, active.Name);
         mon.KillRewards.Add(
             ParseInt(dataObj["intExp"]), ParseInt(dataObj["bonusExp"]),
@@ -1900,7 +1984,7 @@ public sealed partial class PacketCollectorEngine
     private void MarkQuestTurnIn(int questId)
     {
         _lastTurnInQuestId = questId;
-        _lastTurnInUtc = DateTime.UtcNow;
+        _lastTurnInUtc = PacketTimeUtc;
     }
 
     private void CacheQuestRewardItem(int questId, int itemId)
@@ -1921,6 +2005,8 @@ public sealed partial class PacketCollectorEngine
     {
         if (_lastTurnInQuestId <= 0 || (now - _lastTurnInUtc).TotalSeconds > QuestRewardWindowSeconds)
             return false;
+        if (_questRewardLists.TryGetValue(_lastTurnInQuestId, out var list))
+            return list.Items.Contains(itemId);
         return !_sessionQuestRewardItems.TryGetValue(_lastTurnInQuestId, out var rewards) || rewards.Contains(itemId);
     }
 
@@ -1930,13 +2016,15 @@ public sealed partial class PacketCollectorEngine
     /// death in the room is not enough: items arriving without a recent credited kill come from quests, merges, map
     /// items, shops or another player's kill. The drop is committed with its kill (see CommitCreditedKillLocked).
     /// </summary>
-    private void AttributeDropToMonster(int itemId, string itemName, bool isTemp, int quantity, int? measuredQuantity = null)
+    private void AttributeDropToMonster(int itemId, string itemName, bool isTemp, int quantity, int? measuredQuantity = null, string packet = "dropItem")
     {
-        var now = DateTime.UtcNow;
+        var now = PacketTimeUtc;
 
         if (IsLikelyQuestReward(itemId, now))
         {
+            // A turn-in whose request was not seen: not a drop, and no statistics either.
             SessionQuestRewardsExcluded++;
+            RecordUnattributedLocked(itemId, itemName, measuredQuantity ?? 1, packet, "unwatched_turnin");
             return;
         }
 
@@ -1946,10 +2034,12 @@ public sealed partial class PacketCollectorEngine
         {
             SessionUnattributedDropsSkipped++;
             CountDropAttribution("drops:no_credited_kill");
+            RecordUnattributedLocked(itemId, itemName, measuredQuantity ?? 1, packet);
             return;
         }
 
         _lastAttributedDropUtc = now;
+        _lastAttributedDropItem = itemId;
         CountDropAttribution("delay_ms:" + DelayBucket((now - kill.At).TotalMilliseconds));
         var requiredBy = _delta.Items.TryGetValue(itemId, out var itemInfo) ? itemInfo.RequiredByQuestIds.ToArray() : Array.Empty<int>();
         var drop = new PendingDrop(itemId, itemName, isTemp, measuredQuantity, requiredBy);
@@ -1970,6 +2060,7 @@ public sealed partial class PacketCollectorEngine
         else if (kill.Ambiguous)
         {
             CountDropAttribution("drops:ambiguous_discarded");
+            RecordAmbiguousKillLocked(GetOrCreateMonster(kill.MonsterId, kill.Name), kill.Partners, new[] { itemId }, kills: 0);
         }
         else
         {
@@ -2008,6 +2099,7 @@ public sealed partial class PacketCollectorEngine
             dropStat.ItemName = drop.ItemName;
         dropStat.Temp |= drop.IsTemp;
         dropStat.CreditedDropEvents++;
+        NoteKnownDropLocked(mon.Key, drop.ItemId);
         if (questsKnown)
             dropStat.CreditedTrackedDropEvents++;
         if (drop.MeasuredQuantity is > 0)
@@ -2059,11 +2151,11 @@ public sealed partial class PacketCollectorEngine
         mapItem.TimesRequested++;
         if (!string.IsNullOrWhiteSpace(cell))
             mapItem.CellsSeen.Add(cell);
-        mapItem.LastSeenUtc = DateTime.UtcNow;
+        mapItem.LastSeenUtc = PacketTimeUtc;
 
         _lastRequestedMapItemId = mapItemId;
         _lastRequestedMapItemMap = normMap;
-        _lastRequestedMapItemTimeUtc = DateTime.UtcNow;
+        _lastRequestedMapItemTimeUtc = PacketTimeUtc;
     }
 
     private void RecordQuestAccepted(int questId, string normMap)
@@ -2071,13 +2163,12 @@ public sealed partial class PacketCollectorEngine
         if (_activeQuestsKnown)
             _activeQuestIds.Add(questId);
         var cq = GetOrCreateQuest(questId);
-        cq.AcceptedCount++;
         if (!string.IsNullOrEmpty(normMap))
             cq.MapsAcceptedOn.Add(normMap);
-        cq.LastSeenUtc = DateTime.UtcNow;
+        cq.LastSeenUtc = PacketTimeUtc;
     }
 
-    private CapturedItem? UpsertItemFromJson(JObject itemObj, string? fallbackIdKey)
+    private CapturedItem? UpsertItemFromJson(JObject itemObj, string? fallbackIdKey, bool shopEntry = false)
     {
         var itemId = ParseInt(itemObj["ItemID"], ParseInt(fallbackIdKey));
         if (itemId <= 0)
@@ -2127,12 +2218,27 @@ public sealed partial class PacketCollectorEngine
         item.ItemRarity = IntOrNull(itemObj["iRty"]) ?? item.ItemRarity;
         RememberItemStats(item);
 
+        // v8: the remaining item keys. A shop entry's iCost is the shop's price, kept with the shop.
+        if (!shopEntry)
+            item.Cost = IntOrNull(itemObj["iCost"]) ?? item.Cost;
+        static string? TextOrNull(JToken? t) => t?.ToString() is { Length: > 0 } s ? s : null;
+        item.Icon = TextOrNull(itemObj["sIcon"]) ?? item.Icon;
+        item.Element = TextOrNull(itemObj["sElmt"]) ?? item.Element;
+        if (itemObj["bStaff"] != null) item.Staff = ParseBool(itemObj["bStaff"]);
+        if (itemObj["bPTR"] != null) item.Ptr = ParseBool(itemObj["bPTR"]);
+        if (itemObj["bQuest"] != null) item.Quest = ParseBool(itemObj["bQuest"]);
+        item.QuestStringIndex = IntOrNull(itemObj["iQSIndex"]) ?? item.QuestStringIndex;
+        item.QuestStringValue = IntOrNull(itemObj["iQSValue"]) ?? item.QuestStringValue;
+        // metaValues repeats sMeta in every sample (AutoAdd, Necromancer); it only speaks when sMeta is missing.
+        if (string.IsNullOrWhiteSpace(meta) && item.Meta.Length == 0 && itemObj["metaValues"] is JObject metaValues && metaValues.Count > 0)
+            item.Meta = string.Join(",", metaValues.Properties().Take(8).Select(p => p.Value.Type == JTokenType.Boolean ? p.Name : $"{p.Name}:{p.Value}"));
+
         // "sReqQuests": comma-separated IDs of the quests that use this item (a quest-gated item when non-empty).
         foreach (var part in (itemObj["sReqQuests"]?.ToString() ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             if (int.TryParse(part, out var reqQuestId) && reqQuestId > 0)
                 item.RequiredByQuestIds.Add(reqQuestId);
 
-        item.LastSeenUtc = DateTime.UtcNow;
+        item.LastSeenUtc = PacketTimeUtc;
         return item;
     }
 
@@ -2157,7 +2263,7 @@ public sealed partial class PacketCollectorEngine
         if (!string.IsNullOrWhiteSpace(model.FileLink)) item.FileLink = model.FileLink;
         if (!string.IsNullOrWhiteSpace(model.Meta)) item.Meta = model.Meta;
         if (model.EnhancementPatternID > 0) item.EnhancementPatternID = model.EnhancementPatternID;
-        item.LastSeenUtc = DateTime.UtcNow;
+        item.LastSeenUtc = PacketTimeUtc;
         return item;
     }
 
@@ -2210,7 +2316,7 @@ public sealed partial class PacketCollectorEngine
             map = new CapturedMap { Name = normMap };
             _delta.Maps[normMap] = map;
         }
-        map.LastSeenUtc = DateTime.UtcNow;
+        map.LastSeenUtc = PacketTimeUtc;
         return map;
     }
 
@@ -2232,7 +2338,7 @@ public sealed partial class PacketCollectorEngine
             if (monId > 0) mon.ID = monId;
             if (!string.IsNullOrWhiteSpace(name)) mon.Name = name.Trim();
         }
-        mon.LastSeenUtc = DateTime.UtcNow;
+        mon.LastSeenUtc = PacketTimeUtc;
         return mon;
     }
 

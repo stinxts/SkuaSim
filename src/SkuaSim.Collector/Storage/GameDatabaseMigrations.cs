@@ -108,8 +108,7 @@ public static class GameDatabaseMigrations
                 continue;
             quest.TurnIns = quest.TurnInsBeforeV8 = reward.Samples;
             turnInQuests++;
-            var multiple = RewardMultiple(quest, reward);
-            if (multiple < 2)
+            if (RewardMultiple(quest.Gold, quest.XP, reward.Gold, reward.Exp) is not (>= 2 and var multiple))
                 continue;
             reward.Exp /= multiple;
             reward.Gold /= multiple;
@@ -179,25 +178,21 @@ public static class GameDatabaseMigrations
     }
 
     /// <summary>
-    /// The whole multiple of the quest's own gold and XP that a "ccqr" reward shows; 0 when it cannot be told (no base value,
-    /// or gold and XP disagree).
+    /// How many times the quest's own gold and XP a "ccqr" reward holds: null when the quest has neither (nothing to compare),
+    /// 0 when the reward is no whole multiple or gold and XP disagree.
     /// </summary>
-    public static int RewardMultiple(CapturedQuest quest, int gold, int exp)
+    public static int? RewardMultiple(int baseGold, int baseExp, int gold, int exp)
     {
-        int? One(int value, int baseValue)
+        static int? One(int value, int baseValue)
         {
             if (baseValue <= 0)
-                return value == 0 ? null : 0; // no base to compare: says nothing, unless something came out of nothing
+                return value == 0 ? null : 0; // something came out of nothing: the base is not this quest's
             return value > 0 && value % baseValue == 0 ? value / baseValue : 0;
         }
-        var byGold = One(gold, quest.Gold);
-        var byExp = One(exp, quest.XP);
-        if (byGold is { } g && byExp is { } x)
-            return g == x ? g : 0;
-        return byGold ?? byExp ?? 0;
+        var byGold = One(gold, baseGold);
+        var byExp = One(exp, baseExp);
+        return byGold is { } g && byExp is { } x ? (g == x ? g : 0) : byGold ?? byExp;
     }
-
-    private static int RewardMultiple(CapturedQuest quest, CapturedQuestReward reward) => RewardMultiple(quest, reward.Gold, reward.Exp);
 
     /// <summary>Least single-category rows a class needs before its majority category may judge the other rows.</summary>
     public const int MinRowsForCategoryMajority = 5;
