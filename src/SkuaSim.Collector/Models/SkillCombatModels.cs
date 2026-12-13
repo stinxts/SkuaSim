@@ -12,6 +12,10 @@ namespace SkuaSim.Collector.Models;
 /// </summary>
 public sealed class CapturedSkillCombat
 {
+    /// <summary>v8: holds data from before v8 recorded at level 100 (band 91-100), a level an injected "levelUp" could fake.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public bool LevelUnverified { get; set; }
+
     /// <summary>Bucket per <c>actRef</c> as sent (ordinal keys).</summary>
     public Dictionary<string, CapturedSkillUseStats> ByActRef { get; set; } = new(StringComparer.Ordinal);
 
@@ -61,6 +65,7 @@ public sealed class CapturedSkillCombat
     /// <summary>Adds another set of buckets; per-hit samples are appended up to the cap when <paramref name="keepSamples"/>.</summary>
     public void Add(CapturedSkillCombat other, bool keepSamples)
     {
+        LevelUnverified |= other.LevelUnverified;
         if (other.ByActRef != null)
         {
             foreach (var (actRef, src) in other.ByActRef)

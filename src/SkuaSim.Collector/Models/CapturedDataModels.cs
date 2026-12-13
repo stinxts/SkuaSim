@@ -38,8 +38,15 @@ public sealed class GameDatabase
     /// per-hit samples per exact level/rank/gear and equipped weapon ItemID, with the weapon's iRng/iDPS/iLvl/iRty/sType), item stats on <see cref="CapturedItem"/> and the sAct keys <c>ref</c>, <c>dsrc</c>, <c>tgt</c>, <c>fx</c>,
     /// <c>forceResult</c> on each skill. Additive: older files load them empty; the v5→v6 migration deletes nothing.
     /// </para>
+    /// <para>
+    /// v8 (2026-12-13): turn-ins and accepts counted once, from the server's own answer (<see cref="CapturedQuest.TurnIns"/>,
+    /// <see cref="CapturedQuest.Accepts"/>; the older counters counted each one twice and are kept frozen), what each
+    /// turn-in offered (<see cref="CapturedQuest.RewardStats"/>), per-unit base rewards with the batch multiples apart,
+    /// ambiguous kills and unexplained items kept outside the rates, the rest of the item/quest/drop fields and
+    /// <see cref="Economy"/>. The migration deletes nothing.
+    /// </para>
     /// </summary>
-    public const int CurrentSchemaVersion = 7;
+    public const int CurrentSchemaVersion = 8;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public DateTime LastUpdatedUtc { get; set; } = DateTime.UtcNow;
@@ -86,6 +93,9 @@ public sealed class GameDatabase
     /// only reads that local file; a map's newest value wins, as in CoreArmyFJ.
     /// </summary>
     public Dictionary<string, CapturedRoomCap> RoomCaps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>v8: unexplained items, enhancements, procs, purchases, pickups, wheel, alchemy and boost data.</summary>
+    public CapturedEconomy Economy { get; set; } = new();
 
     /// <summary>
     /// Collector build -> number of flushes it merged into this file (additive in v3), e.g. <c>"1.1.0+19e923d": 812</c>.
@@ -443,6 +453,10 @@ public sealed class CapturedKillRewards
 
 public sealed class CapturedCpStat
 {
+    /// <summary>v8: holds data from before v8 recorded at level 100, a level an injected "levelUp" could fake.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public bool LevelUnverified { get; set; }
+
     public long Samples { get; set; }
     public long Total { get; set; }
     public int? Min { get; set; }
@@ -463,6 +477,7 @@ public sealed class CapturedCpStat
     {
         if (other == null || other.Samples <= 0)
             return;
+        LevelUnverified |= other.LevelUnverified;
         Samples += other.Samples;
         Total += other.Total;
         if (other.Min.HasValue) Min = Min.HasValue ? Math.Min(Min.Value, other.Min.Value) : other.Min;
@@ -524,6 +539,9 @@ public sealed class CapturedMonster
 
     /// <summary>v4: credited kills left out because a different monster was credited at the same moment (AoE, fast kills).</summary>
     public long AmbiguousCreditedKills { get; set; }
+
+    /// <summary>v8: those kills by the other monsters credited with them (keys joined with "+"), with the items received.</summary>
+    public Dictionary<string, CapturedAmbiguousKills>? AmbiguousKillGroups { get; set; }
 
     /// <summary>v4: <see cref="CreditedKills"/> made while the active quest list was known, keyed like <see cref="KillsByActiveQuestSet"/>.</summary>
     public Dictionary<string, long> CreditedKillsByActiveQuestSet { get; set; } = new(StringComparer.Ordinal);
@@ -670,6 +688,20 @@ public sealed class CapturedDropStat
 
     /// <summary>Quest names from monsterDrops "questObjective".</summary>
     public HashSet<string> QuestObjectives { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// v8: monsterDrops "bQuestGated" without any quest name or ID: the drop depends on story progress (the item's
+    /// <see cref="CapturedItem.QuestStringIndex"/>), which is account data and not recorded. Its measured rate counts every
+    /// kill, so it is a lower bound.
+    /// </summary>
+    public bool StoryGated { get; set; }
+
+    /// <summary>v8: monsterDrops "bEventDrop": the drop only exists while an event runs.</summary>
+    public bool EventDrop { get; set; }
+
+    /// <summary>v8: monsterDrops "iQty" and "bVaryQty"; null = not listed yet.</summary>
+    public int? OfficialQuantity { get; set; }
+    public bool? VaryQuantity { get; set; }
 
     /// <summary>Drop events recorded while the active quest list was known (numerator for quest-gated rates).</summary>
     public long TrackedDropEvents { get; set; }
@@ -854,7 +886,8 @@ public static class DropRates
             {
                 var eligible = CreditedQuestActiveEligibleKills(monster, drop.RequiredQuestIds);
                 drop.CreditedEligibleKills = Math.Max(eligible, drop.CreditedTrackedDropEvents);
-                drop.CreditedRateBasis = drop.CreditedTrackedDropEvents > 0 ? QuestActiveKills : Unverified;
+                // Gated by a quest known only by name: no kill can be matched, and drops over themselves would read 100 %.
+                drop.CreditedRateBasis = drop.CreditedTrackedDropEvents > 0 && drop.RequiredQuestIds.Count > 0 ? QuestActiveKills : Unverified;
             }
             else
             {
@@ -916,6 +949,21 @@ public sealed class CapturedItem
 
     /// <summary>Quest IDs that use this item (AQW "sReqQuests"); a non-empty set marks a quest-gated item.</summary>
     public HashSet<int> RequiredByQuestIds { get; set; } = new();
+
+    // v8: the rest of the item keys sent by the server; null = not seen yet.
+    /// <summary><c>iCost</c> of an item packet outside a shop.</summary>
+    public int? Cost { get; set; }
+    /// <summary><c>sIcon</c>.</summary>
+    public string? Icon { get; set; }
+    /// <summary><c>sElmt</c>.</summary>
+    public string? Element { get; set; }
+    /// <summary>Raw <c>bStaff</c>, <c>bPTR</c> and <c>bQuest</c>.</summary>
+    public bool? Staff { get; set; }
+    public bool? Ptr { get; set; }
+    public bool? Quest { get; set; }
+    /// <summary><c>iQSIndex</c>/<c>iQSValue</c>: the quest string (story progress) the item is tied to by their name; index -1 = none.</summary>
+    public int? QuestStringIndex { get; set; }
+    public int? QuestStringValue { get; set; }
 }
 
 public sealed class CapturedShop
@@ -961,9 +1009,15 @@ public sealed class CapturedItemRequirement
 
     /// <summary>Quest rewards only: drop chance in percent from getQuests "reward[].iRate" (100 = guaranteed).</summary>
     public double? RatePercent { get; set; }
+
+    /// <summary>Quest rewards only (v8): the group of "oRewards" that holds the item, e.g. "itemsS" (iType 0), "itemsR" (iType 1).</summary>
+    public string? RewardGroup { get; set; }
 }
 
-/// <summary>Base quest turn-in reward from "ccqr" "rewardObj" (last observed values; they are fixed per quest).</summary>
+/// <summary>
+/// Base quest turn-in reward from "ccqr" "rewardObj", for ONE turn-in (last observed values; they are fixed per quest).
+/// The server sends the total of a batch; since v8 it is divided by the batch size (<see cref="CapturedQuest.BatchMultiples"/>).
+/// </summary>
 public sealed class CapturedQuestReward
 {
     public long Samples { get; set; }
@@ -974,6 +1028,9 @@ public sealed class CapturedQuestReward
     public int ClassPoints { get; set; }
     public int Coins { get; set; }
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
+
+    /// <summary>v8: no request and no base value told the batch size, so the values may be a multiple of one turn-in.</summary>
+    public bool BatchUnknown { get; set; }
 }
 
 public sealed class CapturedSellPrice
@@ -985,6 +1042,10 @@ public sealed class CapturedSellPrice
     public int Quantity { get; set; }
     public long Samples { get; set; }
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
+
+    /// <summary>v8: last amount by quantity sold.</summary>
+    public Dictionary<int, int>? AmountByQuantity { get; set; }
+    public const int MaxQuantities = 20;
 }
 
 /// <summary>A map's room player cap and where it came from.</summary>
@@ -1042,8 +1103,48 @@ public sealed class CapturedQuest
     /// </summary>
     public CapturedQuestReward? ObservedReward { get; set; }
 
+    /// <summary>
+    /// Legacy, frozen since v8: these two counted most accepts and turn-ins twice (the packet and Skua's own event; 1432 of
+    /// 1678 quests had exactly twice the turn-ins of their reward samples). Use <see cref="Accepts"/> and <see cref="TurnIns"/>.
+    /// </summary>
     public long AcceptedCount { get; set; }
+    /// <inheritdoc cref="AcceptedCount"/>
     public long TurnInCount { get; set; }
+
+    /// <summary>v8: successful "acceptQuest" answers of the server.</summary>
+    public long Accepts { get; set; }
+
+    /// <summary>
+    /// v8: successful "ccqr" answers, a batch counted once. For older data it starts at <see cref="CapturedQuestReward.Samples"/>,
+    /// which counted the same packet once (a lower bound: the samples are newer than the first counters).
+    /// </summary>
+    public long TurnIns { get; set; }
+
+    /// <summary>v8: the part of <see cref="TurnIns"/> taken from older data (no reward statistics for them).</summary>
+    public long TurnInsBeforeV8 { get; set; }
+
+    /// <summary>v8: how many times one request turned the quest in (1, 2, …; 0 = unknown) → requests.</summary>
+    public Dictionary<int, long>? BatchMultiples { get; set; }
+    public const int MaxBatchMultiples = 60;
+
+    /// <summary>v8: what the turn-ins offered.</summary>
+    public CapturedQuestRewardStats? RewardStats { get; set; }
+
+    /// <summary>v8: reward rows of an item that is already in <see cref="Rewards"/> (one item can be listed several times).</summary>
+    public List<CapturedItemRequirement>? RepeatedRewards { get; set; }
+
+    // v8, raw getQuests keys; null = not seen yet.
+    /// <summary><c>iRep</c>: base reputation of the turn-in.</summary>
+    public int? Rep { get; set; }
+    /// <summary><c>iDaily</c> (seen: 3 on a quest of field "id4"; meaning not mapped yet).</summary>
+    public int? Daily { get; set; }
+    /// <summary><c>iWar</c>.</summary>
+    public int? War { get; set; }
+    /// <summary><c>bGuild</c>, <c>bStaff</c>.</summary>
+    public bool? Guild { get; set; }
+    public bool? Staff { get; set; }
+    /// <summary><c>sFaction</c>.</summary>
+    public string? Faction { get; set; }
     public HashSet<string> MapsAcceptedOn { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> MapsTurnedInOn { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;

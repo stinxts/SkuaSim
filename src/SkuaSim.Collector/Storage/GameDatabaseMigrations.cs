@@ -77,8 +77,127 @@ public static class GameDatabaseMigrations
             lines.Add(MigrateToV6(db));
         if (db.SchemaVersion < 7)
             lines.Add(MigrateToV7(db));
+        if (db.SchemaVersion < 8)
+            lines.Add(MigrateToV8(db));
         return lines;
     }
+
+    /// <summary>
+    /// v7 → v8. Deletes nothing. Four things change:
+    /// <list type="bullet">
+    /// <item>turn-ins: <see cref="CapturedQuest.TurnIns"/> starts at the reward samples (one per successful "ccqr"); the old
+    /// AcceptedCount and TurnInCount, which counted most events twice, stay frozen as they are.</item>
+    /// <item>batch values: a base reward whose gold and XP are the same whole multiple (2 or more) of the quest's own gold and
+    /// XP is divided by it, and the multiple goes to <see cref="CapturedQuest.BatchMultiples"/> (so the old value can be
+    /// rebuilt). With one of the two at 0 on both sides, the other one decides.</item>
+    /// <item>level 100: an injected "levelUp" (CoreBots, army scripts) made older collectors believe the character was level
+    /// 100. Data filed under that level is marked <c>LevelUnverified</c>, except stat rows whose innate stats are exactly
+    /// those of level 100.</item>
+    /// <item>everything else is new and starts empty.</item>
+    /// </list>
+    /// </summary>
+    public static string MigrateToV8(GameDatabase db)
+    {
+        if (db.SchemaVersion >= 8)
+            return "already v8";
+
+        int turnInQuests = 0, batchFixed = 0;
+        foreach (var quest in db.Quests.Values)
+        {
+            if (quest.ObservedReward is not { Samples: > 0 } reward)
+                continue;
+            quest.TurnIns = quest.TurnInsBeforeV8 = reward.Samples;
+            turnInQuests++;
+            var multiple = RewardMultiple(quest, reward);
+            if (multiple < 2)
+                continue;
+            reward.Exp /= multiple;
+            reward.Gold /= multiple;
+            if (reward.Rep % multiple == 0 && reward.ClassPoints % multiple == 0 && reward.Coins % multiple == 0)
+            {
+                reward.Rep /= multiple;
+                reward.ClassPoints /= multiple;
+                reward.Coins /= multiple;
+            }
+            else
+            {
+                reward.BatchUnknown = true;
+            }
+            (quest.BatchMultiples ??= new())[multiple] = 1;
+            batchFixed++;
+        }
+
+        int confirmed = 0, flagged = 0;
+        foreach (var cls in db.Classes.Values)
+        {
+            foreach (var row in (cls.StatsByProfile ?? new()).Where(p => p.Key.StartsWith("100|", StringComparison.Ordinal)).Select(p => p.Value)
+                         .Concat((cls.StatsByLevel ?? new()).Where(p => p.Key == 100).Select(p => p.Value)))
+            {
+                if (row == null)
+                    continue;
+                if (ClassCategories.Matching(row.BaseStats, 100).Count > 0)
+                {
+                    confirmed++;
+                    continue;
+                }
+                row.LevelUnverified = true;
+                flagged++;
+            }
+            foreach (var (key, stats) in cls.CombatByProfile ?? new())
+                if (stats != null && key.StartsWith("L91-100|", StringComparison.Ordinal))
+                    (stats.LevelUnverified, flagged) = (true, flagged + 1);
+            foreach (var (key, stats) in cls.SkillCombatByProfile ?? new())
+                if (stats != null && key.StartsWith("100|", StringComparison.Ordinal))
+                    (stats.LevelUnverified, flagged) = (true, flagged + 1);
+            foreach (var (key, stats) in cls.ManaByProfile ?? new())
+                if (stats != null && key.StartsWith("L91-100|", StringComparison.Ordinal))
+                    (stats.LevelUnverified, flagged) = (true, flagged + 1);
+        }
+        foreach (var monster in db.Monsters.Values)
+        {
+            if (monster.KillRewards is not { } rewards)
+                continue;
+            if (rewards.CpByPlayerLevel?.GetValueOrDefault(100) is { } atCap)
+                (atCap.LevelUnverified, flagged) = (true, flagged + 1);
+            // Key "rank|gap" with gap = player level - monster level: at the false level 100 the gap is 100 - monster level.
+            var falseGap = "|" + (100 - monster.Level).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            foreach (var (key, stat) in rewards.CpByRankAndLevelGap ?? new())
+                if (stat != null && monster.Level > 0 && key.EndsWith(falseGap, StringComparison.Ordinal))
+                    (stat.LevelUnverified, flagged) = (true, flagged + 1);
+        }
+
+        db.SchemaVersion = 8;
+        var summary = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z v7->v8: no records removed. Turn-ins of {turnInQuests} quest(s) restarted " +
+                      "from their reward samples (the old accepted/turn-in counters counted most events twice and stay frozen); " +
+                      $"{batchFixed} base reward(s) that held a batch total divided into one turn-in; {flagged} bucket(s) at level 100 marked " +
+                      $"LevelUnverified (an injected levelUp could fake that level), {confirmed} stat row(s) confirmed by their innate stats. " +
+                      "ItemStats of older rows may hold rounded values. New: what each turn-in offered (drops and AutoAdd items, taken or not), " +
+                      "batch multiples, ambiguous kills and unexplained items with their context (outside the rates), the remaining " +
+                      "quest/item/drop fields, enhancement and proc definitions, purchases, pickups, wheel, alchemy and boost results.";
+        db.MigrationLog.Add(summary);
+        return summary;
+    }
+
+    /// <summary>
+    /// The whole multiple of the quest's own gold and XP that a "ccqr" reward shows; 0 when it cannot be told (no base value,
+    /// or gold and XP disagree).
+    /// </summary>
+    public static int RewardMultiple(CapturedQuest quest, int gold, int exp)
+    {
+        int? One(int value, int baseValue)
+        {
+            if (baseValue <= 0)
+                return value == 0 ? null : 0; // no base to compare: says nothing, unless something came out of nothing
+            return value > 0 && value % baseValue == 0 ? value / baseValue : 0;
+        }
+        var byGold = One(gold, quest.Gold);
+        var byExp = One(exp, quest.XP);
+        if (byGold is { } g && byExp is { } x)
+            return g == x ? g : 0;
+        return byGold ?? byExp ?? 0;
+    }
+
+    private static int RewardMultiple(CapturedQuest quest, CapturedQuestReward reward) => RewardMultiple(quest, reward.Gold, reward.Exp);
 
     /// <summary>Least single-category rows a class needs before its majority category may judge the other rows.</summary>
     public const int MinRowsForCategoryMajority = 5;

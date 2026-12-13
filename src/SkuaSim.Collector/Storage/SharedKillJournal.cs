@@ -32,6 +32,9 @@ public sealed class SharedKill
     /// <summary>Set when any client saw a different monster credited within the ambiguity window: its drops are discarded.</summary>
     public bool Ambiguous { get; set; }
 
+    /// <summary>v8: keys of the other monsters credited within that window (any client), to keep the kill with its context.</summary>
+    public SortedSet<string> Partners { get; set; } = new(StringComparer.Ordinal);
+
     /// <summary>Union of the drops the clients received from this kill, one per item.</summary>
     public List<SharedDrop> Drops { get; set; } = new();
 
@@ -143,11 +146,13 @@ public sealed class KillJournalState
         return true;
     }
 
-    public void MarkAmbiguous(string killId)
+    public void MarkAmbiguous(string killId, IEnumerable<string>? partners = null)
     {
         var kill = Kills.FirstOrDefault(k => k.Id == killId);
-        if (kill != null)
-            kill.Ambiguous = true;
+        if (kill == null)
+            return;
+        kill.Ambiguous = true;
+        (kill.Partners ??= new(StringComparer.Ordinal)).UnionWith(partners ?? Array.Empty<string>());
     }
 
     /// <summary>"respawnMon": the monster is back, so the next credit for that MonMapID in the room is a new death.</summary>

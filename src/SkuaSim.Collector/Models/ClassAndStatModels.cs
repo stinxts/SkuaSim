@@ -185,6 +185,10 @@ public sealed class CapturedClassPassive
 /// </summary>
 public sealed class CapturedLevelStatSnapshot
 {
+    /// <summary>v8: holds data from before v8 recorded at level 100 (band 91-100), a level an injected "levelUp" could fake.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public bool LevelUnverified { get; set; }
+
     public int Level { get; set; }
     public int MaxHealth { get; set; }
     public int Samples { get; set; }
@@ -230,6 +234,10 @@ public sealed class CapturedLevelStatSnapshot
 /// </summary>
 public sealed class CapturedPlayerCombatStats
 {
+    /// <summary>v8: holds data from before v8 recorded at level 100 (band 91-100), a level an injected "levelUp" could fake.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public bool LevelUnverified { get; set; }
+
     public long Hits { get; set; }
     public long Crits { get; set; }
     public long Misses { get; set; }
@@ -266,6 +274,7 @@ public sealed class CapturedPlayerCombatStats
     /// <summary>Adds another set of counters (MaxSingleHit takes the maximum).</summary>
     public void Add(CapturedPlayerCombatStats o)
     {
+        LevelUnverified |= o.LevelUnverified;
         Hits += o.Hits;
         Crits += o.Crits;
         Misses += o.Misses;

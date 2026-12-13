@@ -17,6 +17,10 @@ namespace SkuaSim.Collector.Models;
 /// </summary>
 public sealed class CapturedManaStats
 {
+    /// <summary>v8: holds data from before v8 recorded at level 100 (band 91-100), a level an injected "levelUp" could fake.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public bool LevelUnverified { get; set; }
+
     /// <summary>Distinct delta values kept per histogram (mana deltas are small integers); more go to the overflow count.</summary>
     public const int MaxHistogramValues = 64;
 
@@ -53,6 +57,7 @@ public sealed class CapturedManaStats
 
     public void Add(CapturedManaStats other)
     {
+        LevelUnverified |= other.LevelUnverified;
         Observations += other.Observations;
         Unpaired += other.Unpaired;
         EndedAtMax += other.EndedAtMax;

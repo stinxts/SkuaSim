@@ -26,6 +26,22 @@ internal static class BoundedCounts
         foreach (var (key, count) in more)
             Add(map, key, count, cap, ref overflow);
     }
+
+    /// <summary>Adds to <paramref name="key"/>; false when the map is full and the key is new (nothing is added).</summary>
+    public static bool Add<TKey>(Dictionary<TKey, long> map, TKey key, long count, int cap) where TKey : notnull
+    {
+        long overflow = 0;
+        Add(map, key, count, cap, ref overflow);
+        return overflow == 0;
+    }
+
+    /// <summary>Adds every count of <paramref name="more"/>; returns the total left out because the map was full.</summary>
+    public static long Merge<TKey>(Dictionary<TKey, long> map, Dictionary<TKey, long>? more, int cap) where TKey : notnull
+    {
+        long overflow = 0;
+        AddAll(map, more, cap, ref overflow);
+        return overflow;
+    }
 }
 
 /// <summary>

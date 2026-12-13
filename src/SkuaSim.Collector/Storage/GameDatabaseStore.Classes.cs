@@ -6,6 +6,9 @@ public sealed partial class GameDatabaseStore
 {
     private static void NormalizeLoadedDatabase(GameDatabase db)
     {
+        (db.Economy ??= new CapturedEconomy()).Normalize();
+        foreach (var quest in db.Quests.Values)
+            quest?.RewardStats?.Normalize();
         db.Classes = new Dictionary<string, CapturedClassProfile>(
             db.Classes ?? new Dictionary<string, CapturedClassProfile>(),
             StringComparer.OrdinalIgnoreCase);

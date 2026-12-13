@@ -339,6 +339,7 @@ public sealed partial class GameDatabaseStore
             dstMon.CreditedKillsByActiveQuestSet ??= new(StringComparer.Ordinal);
             foreach (var (setKey, kills) in srcMon.CreditedKillsByActiveQuestSet ?? new())
                 dstMon.CreditedKillsByActiveQuestSet[setKey] = dstMon.CreditedKillsByActiveQuestSet.GetValueOrDefault(setKey) + kills;
+            dstMon.AmbiguousKillGroups = CapturedAmbiguousKills.MergeGroups(dstMon.AmbiguousKillGroups, srcMon.AmbiguousKillGroups);
             dstMon.CreditedKillsByClients = GroupDropSplit.Merge(dstMon.CreditedKillsByClients, srcMon.CreditedKillsByClients, GroupDropSplit.MaxClients + 1);
             (dstMon.KillRewards ??= new()).Merge(srcMon.KillRewards);
             (dstMon.Respawn ??= new()).Merge(srcMon.Respawn);
@@ -453,6 +454,10 @@ public sealed partial class GameDatabaseStore
                 dstDrop.CreditedDropsQuestInactive += srcDrop.CreditedDropsQuestInactive;
                 dstDrop.IsOfficialDrop |= srcDrop.IsOfficialDrop;
                 dstDrop.QuestGated |= srcDrop.QuestGated;
+                dstDrop.StoryGated |= srcDrop.StoryGated;
+                dstDrop.EventDrop |= srcDrop.EventDrop;
+                dstDrop.OfficialQuantity = srcDrop.OfficialQuantity ?? dstDrop.OfficialQuantity;
+                dstDrop.VaryQuantity = srcDrop.VaryQuantity ?? dstDrop.VaryQuantity;
                 dstDrop.RequiredQuestIds.UnionWith(srcDrop.RequiredQuestIds);
                 dstDrop.QuestGatedNames.UnionWith(srcDrop.QuestGatedNames);
                 dstDrop.QuestObjectives.UnionWith(srcDrop.QuestObjectives);
@@ -487,6 +492,14 @@ public sealed partial class GameDatabaseStore
             dstItem.ItemDps = srcItem.ItemDps ?? dstItem.ItemDps;
             dstItem.ItemLevel = srcItem.ItemLevel ?? dstItem.ItemLevel;
             dstItem.ItemRarity = srcItem.ItemRarity ?? dstItem.ItemRarity;
+            dstItem.Cost = srcItem.Cost ?? dstItem.Cost;
+            dstItem.Icon = srcItem.Icon ?? dstItem.Icon;
+            dstItem.Element = srcItem.Element ?? dstItem.Element;
+            dstItem.Staff = srcItem.Staff ?? dstItem.Staff;
+            dstItem.Ptr = srcItem.Ptr ?? dstItem.Ptr;
+            dstItem.Quest = srcItem.Quest ?? dstItem.Quest;
+            dstItem.QuestStringIndex = srcItem.QuestStringIndex ?? dstItem.QuestStringIndex;
+            dstItem.QuestStringValue = srcItem.QuestStringValue ?? dstItem.QuestStringValue;
             dstItem.RequiredByQuestIds.UnionWith(srcItem.RequiredByQuestIds);
             if (srcItem.LastSeenUtc > dstItem.LastSeenUtc) dstItem.LastSeenUtc = srcItem.LastSeenUtc;
         }
@@ -539,10 +552,26 @@ public sealed partial class GameDatabaseStore
             // Keep reward lists that carry type/rate (from getQuests) over plain ones (from the Skua Quest model).
             if (srcQuest.Rewards.Count > 0 &&
                 (srcQuest.Rewards.Any(r => r.RewardType.HasValue) || !dstQuest.Rewards.Any(r => r.RewardType.HasValue)))
+            {
                 dstQuest.Rewards = srcQuest.Rewards;
+                dstQuest.RepeatedRewards = srcQuest.RepeatedRewards; // the rest of the same packet's list
+            }
+            dstQuest.Rep = srcQuest.Rep ?? dstQuest.Rep;
+            dstQuest.Daily = srcQuest.Daily ?? dstQuest.Daily;
+            dstQuest.War = srcQuest.War ?? dstQuest.War;
+            dstQuest.Guild = srcQuest.Guild ?? dstQuest.Guild;
+            dstQuest.Staff = srcQuest.Staff ?? dstQuest.Staff;
+            if (!string.IsNullOrWhiteSpace(srcQuest.Faction)) dstQuest.Faction = srcQuest.Faction;
 
-            dstQuest.AcceptedCount += srcQuest.AcceptedCount;
+            dstQuest.AcceptedCount += srcQuest.AcceptedCount; // legacy counters: only an older tester's file adds here
             dstQuest.TurnInCount += srcQuest.TurnInCount;
+            dstQuest.Accepts += srcQuest.Accepts;
+            dstQuest.TurnIns += srcQuest.TurnIns;
+            dstQuest.TurnInsBeforeV8 += srcQuest.TurnInsBeforeV8;
+            if (srcQuest.BatchMultiples is { Count: > 0 })
+                BoundedCounts.Merge(dstQuest.BatchMultiples ??= new(), srcQuest.BatchMultiples, CapturedQuest.MaxBatchMultiples);
+            if (srcQuest.RewardStats != null)
+                (dstQuest.RewardStats ??= new()).Merge(srcQuest.RewardStats);
 
             foreach (var map in srcQuest.MapsAcceptedOn)
                 if (!string.IsNullOrWhiteSpace(map))
@@ -558,11 +587,14 @@ public sealed partial class GameDatabaseStore
             if (srcQuest.ObservedReward is { } srcReward)
             {
                 var samples = srcReward.Samples + (dstQuest.ObservedReward?.Samples ?? 0);
-                if (dstQuest.ObservedReward == null || srcReward.LastSeenUtc >= dstQuest.ObservedReward.LastSeenUtc)
+                // A value whose batch size is unknown never replaces a per-unit one.
+                if (dstQuest.ObservedReward is not { } dstReward ||
+                    (srcReward.BatchUnknown == dstReward.BatchUnknown ? srcReward.LastSeenUtc >= dstReward.LastSeenUtc : dstReward.BatchUnknown))
                     dstQuest.ObservedReward = new CapturedQuestReward
                     {
                         Exp = srcReward.Exp, Gold = srcReward.Gold, Rep = srcReward.Rep, FactionID = srcReward.FactionID,
-                        ClassPoints = srcReward.ClassPoints, Coins = srcReward.Coins, LastSeenUtc = srcReward.LastSeenUtc
+                        ClassPoints = srcReward.ClassPoints, Coins = srcReward.Coins, LastSeenUtc = srcReward.LastSeenUtc,
+                        BatchUnknown = srcReward.BatchUnknown
                     };
                 dstQuest.ObservedReward.Samples = samples;
             }
@@ -597,6 +629,9 @@ public sealed partial class GameDatabaseStore
                 dst.Quantity = src.Quantity;
                 dst.LastSeenUtc = src.LastSeenUtc;
             }
+            foreach (var (quantity, amount) in src.AmountByQuantity ?? new())
+                if ((dst.AmountByQuantity ??= new()).ContainsKey(quantity) || dst.AmountByQuantity.Count < CapturedSellPrice.MaxQuantities)
+                    dst.AmountByQuantity[quantity] = amount;
         }
 
         // 8a. Room caps (Army Farmer Joe's ArmyMapCaps.txt): the newest source write wins, like CoreArmyFJ's last line.
@@ -608,6 +643,8 @@ public sealed partial class GameDatabaseStore
             if (!target.RoomCaps.TryGetValue(map, out var dst) || src.UpdatedUtc >= dst.UpdatedUtc)
                 target.RoomCaps[map] = new CapturedRoomCap { Cap = src.Cap, Source = src.Source, UpdatedUtc = src.UpdatedUtc, Measurements = src.Measurements };
         }
+
+        (target.Economy ??= new()).Merge(source.Economy);
 
         // 8b. Collector builds that produced the data (flush counts)
         target.CollectorVersions ??= new Dictionary<string, long>(StringComparer.Ordinal);
