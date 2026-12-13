@@ -130,17 +130,24 @@ public sealed partial class PacketCollectorEngine
     /// </summary>
     public static string AnonymizeServerMessage(string text, string? selfName, IEnumerable<string>? playerNames)
     {
+        var s = MaskPlayerNames(text, selfName, playerNames);
+        s = DoubleQuoted.Replace(s, "\"<Q>\"");
+        s = SingleQuoted.Replace(s, "'<Q>'");
+        s = Digits.Replace(s, "#");
+        s = Spaces.Replace(s, " ").Trim();
+        return s.Length > MaxMessageLength ? s[..MaxMessageLength] + "…" : s;
+    }
+
+    /// <summary>Own name → <c>&lt;SELF&gt;</c>, other known names → <c>&lt;PLAYER&gt;</c>; nothing else changes.</summary>
+    public static string MaskPlayerNames(string text, string? selfName, IEnumerable<string>? playerNames)
+    {
         var s = text;
         if (!string.IsNullOrWhiteSpace(selfName))
             s = ReplaceName(s, selfName.Trim(), "<SELF>");
         if (playerNames != null)
             foreach (var name in playerNames.OrderByDescending(n => n.Length))
                 s = ReplaceName(s, name, "<PLAYER>");
-        s = DoubleQuoted.Replace(s, "\"<Q>\"");
-        s = SingleQuoted.Replace(s, "'<Q>'");
-        s = Digits.Replace(s, "#");
-        s = Spaces.Replace(s, " ").Trim();
-        return s.Length > MaxMessageLength ? s[..MaxMessageLength] + "…" : s;
+        return s;
     }
 
     private static string ReplaceName(string s, string name, string replacement) =>

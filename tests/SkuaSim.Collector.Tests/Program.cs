@@ -1478,7 +1478,7 @@ try
 
     Assert(Sum(fileDeltas, d => Mon(d, "id:170", m => m.CreditedKills)) == 1 && Sum(fileDeltas, d => Drop(d, "id:170", 898, s => s.CreditedDropEvents)) == 1,
         "Two collectors sharing the journal file count one kill");
-    Assert(journalMidway.Contains("chaoscrypt-95968") && journalMidway.Contains(f1.ClientToken) && !File.ReadAllText(journalPath).Contains("chaoscrypt-95968"),
+    Assert(journalMidway.Contains("chaoscrypt-95968") && journalMidway.Contains(f1.ClientToken) && JObject.Parse(File.ReadAllText(journalPath))["Kills"] is JArray { Count: 0 },
         "The journal file holds the open kill (room + anonymous tokens) and is emptied once it is counted");
     Console.WriteLine($"   OK: {knightKills} knight kills from 12 credits, shared drop counted once, quest union, file journal");
 
@@ -2929,6 +2929,8 @@ try
         Assert(CapturedBenchRoom.Merge(null, rooms).Count == CapturedBenchRoom.MaxRooms, "At most 16 rooms per class");
         Console.WriteLine("   OK: HP by cause with the unexplained part, +3 step period from the timeline, rest flag, breaks, targets per use, test rooms, merge/export/import, bounds");
     }
+
+    CombatWorldTests.Run(tempDir);
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }

@@ -62,6 +62,7 @@ public sealed partial class PacketCollectorEngine
             EndPvpMatchLocked(leaving: true);
         _pvpMap = _currentMapName;
 
+        val = MaskPvpValueLocked(val);
         var stats = PvpStatsFor(_currentMapName);
         var key = $"team{team}:{typ}:{val}";
         stats.Events[key] = stats.Events.GetValueOrDefault(key) + 1;

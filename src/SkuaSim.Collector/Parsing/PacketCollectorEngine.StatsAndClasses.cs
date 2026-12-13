@@ -294,6 +294,7 @@ public sealed partial class PacketCollectorEngine
         _sta.Clear();
         _tempSta = null;
         _wDps = null;
+        ResetWorldCharacterLocked();
         _lastSkillUseUtc.Clear();
         _weaponItemId = 0;
         _weaponType = string.Empty;
@@ -473,7 +474,7 @@ public sealed partial class PacketCollectorEngine
     // most of one or two keys such as "$cai" when an aura changes), so a snapshot reads this merged state, never one
     // packet alone: a partial packet once recorded every stat it did not carry as 0.
     private readonly Dictionary<string, double> _sta = new(StringComparer.Ordinal);
-    private Dictionary<string, Dictionary<string, int>>? _tempSta;
+    private Dictionary<string, Dictionary<string, double>>? _tempSta;
     private int? _wDps;
 
     /// <summary>The totals a snapshot needs: the six primary stats, attack power and spell power.</summary>
@@ -508,7 +509,7 @@ public sealed partial class PacketCollectorEngine
                 _tempSta = temp.Properties().Where(s => s.Value is JObject).ToDictionary(
                     s => s.Name,
                     s => ((JObject)s.Value).Properties().Where(v => v.Value.Type is JTokenType.Integer or JTokenType.Float)
-                        .ToDictionary(v => v.Name, v => (int)Math.Round(v.Value.Value<double>()), StringComparer.Ordinal),
+                        .ToDictionary(v => v.Name, v => v.Value.Value<double>(), StringComparer.Ordinal),
                     StringComparer.Ordinal);
             if (dataObj["wDPS"] is { Type: JTokenType.Integer or JTokenType.Float } wdps)
                 _wDps = (int)Math.Round(wdps.Value<double>());
@@ -580,7 +581,7 @@ public sealed partial class PacketCollectorEngine
             _sta.TryGetValue("$thi", out var hit) ? hit : null,
             modifiers.Count > 0 ? modifiers : null,
             bases.Count > 0 ? bases : null,
-            _tempSta?.ToDictionary(s => s.Key, s => new Dictionary<string, int>(s.Value, StringComparer.Ordinal), StringComparer.Ordinal),
+            _tempSta?.ToDictionary(s => s.Key, s => new Dictionary<string, double>(s.Value, StringComparer.Ordinal), StringComparer.Ordinal),
             _wDps);
     }
 
@@ -588,7 +589,7 @@ public sealed partial class PacketCollectorEngine
         double? HitChance,
         Dictionary<string, double>? Modifiers,
         Dictionary<string, int>? BaseStats,
-        Dictionary<string, Dictionary<string, int>>? ItemStats,
+        Dictionary<string, Dictionary<string, double>>? ItemStats,
         int? WeaponDps);
 
     internal void HandlePlayerCombatTick(JObject dataObj, HashSet<int> procsRecordedThisTick)
@@ -1129,7 +1130,7 @@ public sealed partial class PacketCollectorEngine
             HitChance = extras?.HitChance,
             Modifiers = extras?.Modifiers == null ? null : new Dictionary<string, double>(extras.Modifiers, StringComparer.Ordinal),
             BaseStats = extras?.BaseStats == null ? null : new Dictionary<string, int>(extras.BaseStats, StringComparer.Ordinal),
-            ItemStats = extras?.ItemStats?.ToDictionary(s => s.Key, s => new Dictionary<string, int>(s.Value, StringComparer.Ordinal), StringComparer.Ordinal),
+            ItemStats = extras?.ItemStats?.ToDictionary(s => s.Key, s => new Dictionary<string, double>(s.Value, StringComparer.Ordinal), StringComparer.Ordinal),
             WeaponDps = extras?.WeaponDps
         };
 

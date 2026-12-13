@@ -142,7 +142,8 @@ public sealed partial class PacketCollectorEngine
             var results = (entry["a"] as JArray)?.OfType<JObject>().ToList() ?? new List<JObject>();
             foreach (var result in results)
                 Action(result, caster);
-            if (results.Count == 0 && IsSelfEntityRef(caster ?? string.Empty))
+            // iRes 0 with no result is a refused action, not a cast (real sample in "ct_sarsa_sample").
+            if (results.Count == 0 && ParseInt(entry["iRes"], 1) != 0 && IsSelfEntityRef(caster ?? string.Empty))
                 s.Cast = true;
         }
         foreach (var entry in (dataObj["sara"] as JArray)?.OfType<JObject>() ?? Enumerable.Empty<JObject>())

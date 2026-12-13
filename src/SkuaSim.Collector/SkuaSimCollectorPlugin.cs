@@ -82,6 +82,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
 
         _store = CreateStore();
         // Collectors of the same PC count a kill they all saw once (shared drops: one roll per kill, see SharedKill).
+        _store.GameTextMask = _engine.MaskGameText;
         _engine.KillJournal = new FileKillJournal(Path.Combine(
             Path.GetDirectoryName(_store.PrimaryFilePath) ?? GetPrimaryDataDirectory(), FileKillJournal.FileName));
 
