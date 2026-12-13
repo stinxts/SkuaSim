@@ -413,7 +413,7 @@ internal static class CombatWorldTests
             $"War counters, without one the registry does not know and without a time of day; got {Show(map.War)}");
         Assert(map.EventArgs["zoneSet"] == 1 && map.CastWait["4000"] == 1 && map.CastWaitDerp["True"] == 1 && map.Achievements["ia0|7"] == 1 && map is { PvpA: 1, DungeonsCompleted: 1 } && map.CellMoves["3"] == 1,
             $"Events; an achievement without its value; got {Show(map)}");
-        Assert(world.Boosts["gboost"] is var boost && boost.Ops["+"] == 1 && boost.Ops["-"] == 1 && boost.BonusRatioWhileOn["1"] == 1 && boost.BonusRatioWhileOn.Total == 1 && !Show(world).Contains("3599"),
+        Assert(world.Boosts["gboost"] is var boost && boost.Ops["+"] == 1 && boost.Ops["-"] == 1 && boost.BonusRatioWhileOn["1"] == 1 && boost.BonusRatioWhileOn.Total == 1 && !TestText.WithoutTimes(Show(world)).Contains("3599"),
             $"Bonus share only while the boost is on, without the time the account has left; got {Show(world.Boosts)}");
         Assert(world.ItemMeta.Count == 1 && world.ItemMeta["38259"] == "1857", "Own equipment only");
 

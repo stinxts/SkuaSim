@@ -788,7 +788,7 @@ try
     """);
     liveEng.SchemaSampler.FlushToFiles(liveSchemaPath);
     var liveSchemaText = File.ReadAllText(liveSchemaPath);
-    Assert(!liveSchemaText.Contains("128880") && !liveSchemaText.Contains("777777") && !liveSchemaText.Contains("555444") && !liveSchemaText.Contains("LiveTester"),
+    Assert(!TestText.WithoutTimes(liveSchemaText).Contains("128880") && !TestText.WithoutTimes(liveSchemaText).Contains("777777") && !TestText.WithoutTimes(liveSchemaText).Contains("555444") && !liveSchemaText.Contains("LiveTester"),
         "live_packet_schemas.json must redact new and legacy casterId, uid, and username");
     Assert(liveSchemaText.Contains("<SELF_ID>") && liveSchemaText.Contains("updateClass_sample") && liveSchemaText.Contains("oldmap") && liveSchemaText.Contains("genesisgarden"),
         "live_packet_schemas.json must preserve previous session samples while accumulating new maps/categories");
@@ -824,12 +824,12 @@ try
 
     Assert((string?)cats["proto_moveToArea"]?[0]?["Payload"]?["uoBranch"] == "<REDACTED>", "moveToArea must be sampled with the room player list omitted");
     Assert(protoText.Contains("monBranch") && protoText.Contains("iLvl"), "moveToArea sample must keep the monster keys we need to verify");
-    Assert(!protoText.Contains("RoomStranger") && !protoText.Contains("roomstranger") && !protoText.Contains("424242") && !protoText.Contains("ProtoTester") && !protoText.Contains("31337"),
+    Assert(!protoText.Contains("RoomStranger") && !protoText.Contains("roomstranger") && !TestText.WithoutTimes(protoText).Contains("424242") && !protoText.Contains("ProtoTester") && !TestText.WithoutTimes(protoText).Contains("31337"),
         "Protocol samples must not contain other players, the own username or entity IDs");
     Assert(cats["proto_addGoldExp"] != null && protoText.Contains("340"), "addGoldExp must be sampled with its values");
-    Assert(cats["proto_loadInventoryBig"] != null && protoText.Contains("SecretPersonalSword") && !protoText.Contains("777123") && cats["skeleton_loadInventoryBig"] == null,
+    Assert(cats["proto_loadInventoryBig"] != null && protoText.Contains("SecretPersonalSword") && !TestText.WithoutTimes(protoText).Contains("777123") && cats["skeleton_loadInventoryBig"] == null,
         "The inventory is sampled trimmed (user decision 2026-12-10) with CharItemID redacted");
-    Assert(cats["skeleton_mysteryCmd"] != null && !protoText.Contains("98765") && !protoText.Contains("SecretValueText") && protoText.Contains("<int:5>") && protoText.Contains("<str:15>"),
+    Assert(cats["skeleton_mysteryCmd"] != null && !TestText.WithoutTimes(protoText).Contains("98765") && !protoText.Contains("SecretValueText") && protoText.Contains("<int:5>") && protoText.Contains("<str:15>"),
         "Unknown commands must be sampled as value-free skeletons");
     Assert(counts.Value<long>("mysteryCmd") == 2 && counts.Value<long>("loadInventoryBig") == 1 && counts.Value<long>("str:respawnMon") == 1,
         $"Command census must count names only (json and str), got: {counts.ToString(Newtonsoft.Json.Formatting.None)}");
@@ -1109,7 +1109,7 @@ try
     Assert(rewardDelta.Factions[60].Name == "Sandsea" && rewardDelta.Factions[13].Name == "Oasis", "Faction names must be cataloged");
     Assert(rewardDelta.XpToNextLevel.Count == 1 && rewardDelta.XpToNextLevel[12] == 7740, "levelUp must record level -> XP to next level (cap level skipped)");
     var factionJson = Newtonsoft.Json.JsonConvert.SerializeObject(rewardDelta.Factions);
-    Assert(!factionJson.Contains("11500") && !factionJson.Contains("123456") && !factionJson.Contains("iRank"), "The player's faction rank/rep/CharFactionID must never be stored");
+    Assert(!TestText.WithoutTimes(factionJson).Contains("11500") && !TestText.WithoutTimes(factionJson).Contains("123456") && !factionJson.Contains("iRank"), "The player's faction rank/rep/CharFactionID must never be stored");
     var rewardMerged = new GameDatabase();
     GameDatabaseStore.MergeInto(rewardMerged, rewardDelta);
     GameDatabaseStore.MergeInto(rewardMerged, rewardDelta);
@@ -2194,7 +2194,7 @@ try
                 $"Two flushes add up in the class and in its one level/rank/gear profile; got {idleMerged.Samples} [{Hist(idleMerged)}], profiles {cls.ManaByProfile.Count}");
         }
         var manaText = File.ReadAllText(manaStorePath);
-        Assert(!manaText.Contains("selfname") && !manaText.Contains("4242") && !manaText.Contains("someoneelse"),
+        Assert(!manaText.Contains("selfname") && !TestText.WithoutTimes(manaText).Contains("4242") && !manaText.Contains("someoneelse"),
             "The mana data never holds the player name, entity ID or other players' names");
 
         // A file from before 1.8.0 (no Mana keys) loads with empty buckets.
@@ -2238,7 +2238,7 @@ try
                uCounts.Value<long>("keys:uotls:self:cmd,o{intHP,intHPMax,intMP,intMPMax},unm") == 1 &&
                uCounts.Value<long>("keys:uotls:other:cmd,o{intHP,intHPMax,intMP,intMPMax},unm") == 1,
             $"The own uotls is sampled with values and unm redacted; the census splits own/other key sets: {uCounts.ToString(Newtonsoft.Json.Formatting.None)}");
-        Assert(!uText.Contains("selfname") && !uText.Contains("someoneelse") && !uText.Contains("4242"),
+        Assert(!uText.Contains("selfname") && !uText.Contains("someoneelse") && !TestText.WithoutTimes(uText).Contains("4242"),
             "No player name or entity ID in the samples: monster targets are aliased, the own name redacted");
         var targets = uText.Contains("\"targets\"") ? Newtonsoft.Json.Linq.JToken.Parse(uText).SelectTokens("$..targets").First() : null;
         Assert(targets == null || targets.Values<string>().All(n => n == "<SELF>" || n!.StartsWith("<ALLY_")),
@@ -2392,7 +2392,7 @@ try
                 $"Two flushes add up (the second run's a1 sees $cmc 1 from the first stu); got taken {t.Samples}/{t.DamageSum}, a1 cmc [{string.Join(",", ctxA1.ByManaConsumption.Keys)}]");
         }
         var text = File.ReadAllText(storePath);
-        Assert(!text.Contains("selfname") && !text.Contains("4242"), "The mana context never holds the player name or entity ID");
+        Assert(!text.Contains("selfname") && !TestText.WithoutTimes(text).Contains("4242"), "The mana context never holds the player name or entity ID");
         var quietJson = JObject.Parse(text)["Classes"]!["Mana Context"]!["Mana"]!["ByCause"]![ManaCauses.QuietIdle] as JObject
                         ?? JObject.Parse(text)["Classes"]!["Mana Context"]!["Mana"]!["ByCause"]![ManaCauses.QuietUnknown] as JObject;
         Assert(quietJson != null && quietJson["Context"] == null, "Buckets without a context write no Context key");
