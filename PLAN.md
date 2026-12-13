@@ -125,7 +125,7 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
 11. **Passive regen in the simulator (MoonLord; approved by the user 2026-12-12). Merged 2026-12-12.** Measured with Collector 1.10.0 in solo
    rooms (`Classes[*].Vitals`): out of combat +15 % max HP and +15 mana every ~6 s with no `restRequest`; after a
    `restRequest` the same step every ~1 s until full; in combat +3 mana every ~9 s and no HP. Replaces the synthesized rest.
-12. **Class sampler: several clients at once (Calamitas; approved by the user 2026-12-12). Merged and installed 2026-12-12; not yet seen in the real game.** Clients share one progress file and
+12. **Class sampler: several clients at once (Calamitas; approved by the user 2026-12-12). Merged and installed 2026-12-12; used in the real game with 4 clients on 2026-12-12/13 (23 class/rank entries complete).** Clients share one progress file and
    overwrite each other (also the list of weapons out of the bank). Merge on write under a lock, keep each account's weapons
    apart without storing a name, and let clients split the classes instead of repeating them.
 13. **Leaving combat (MoonLord; approved by the user 2026-12-12). Merged 2026-12-12: in combat while a living monster has aggro

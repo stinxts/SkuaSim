@@ -51,6 +51,27 @@ public sealed class GameDataCatalog
         BuildIndexes();
     }
 
+    /// <summary>
+    /// Reads a file a running Collector may be replacing: opened shared, so neither side blocks the other, and tried again
+    /// for up to about 2 s of real time while the replacement holds it.
+    /// </summary>
+    private static string ReadLiveFile(string path)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd();
+            }
+            catch (IOException) when (attempt < 20)
+            {
+                Thread.Sleep(100);
+            }
+        }
+    }
+
     public static GameDataCatalog Load(string? gameDataPath, string? questDataPath, bool includeContributions = true)
     {
         var captured = new GameDatabase();
@@ -58,7 +79,7 @@ public sealed class GameDataCatalog
         var contributions = new List<GameDataContribution>();
         if (!string.IsNullOrEmpty(gameDataPath) && File.Exists(gameDataPath))
         {
-            captured = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(gameDataPath)) ?? new GameDatabase();
+            captured = JsonConvert.DeserializeObject<GameDatabase>(ReadLiveFile(gameDataPath)) ?? new GameDatabase();
             usedCaptured = Path.GetFullPath(gameDataPath);
 
             // Other testers' shared data (data\contrib\*.json), merged in memory; gamedata.json is never changed.
