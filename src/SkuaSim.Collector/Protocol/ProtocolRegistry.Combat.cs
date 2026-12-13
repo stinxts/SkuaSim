@@ -137,7 +137,7 @@ public static partial class ProtocolRegistry
         }
 
         // ---- PvP ----
-        In("PVPE", "Match event; val is stored only when it names a monster.", "cmd", "team", "typ");
+        In("PVPE", "Match event; val is stored only when it names a monster or a known role.", "cmd", "team", "typ");
         Personal("PVPE", "unm");
         In("PVPS", "Team scores.", "cmd", "pvpScore.#.k", "pvpScore.#.m", "pvpScore.#.r", "pvpScore.#.v");
         In("PVPA", "Carries only cmd (skeleton sample).", "cmd");
