@@ -480,10 +480,14 @@ public sealed partial class GameDatabaseStore
             if (!string.IsNullOrWhiteSpace(srcItem.Description)) dstItem.Description = srcItem.Description;
             if (!string.IsNullOrWhiteSpace(srcItem.Category)) dstItem.Category = srcItem.Category;
             if (srcItem.MaxStack > 0) dstItem.MaxStack = Math.Max(dstItem.MaxStack, srcItem.MaxStack);
-            dstItem.Temp = srcItem.Temp;
-            dstItem.Coins = srcItem.Coins;
-            dstItem.Upgrade = srcItem.Upgrade;
-            dstItem.House = srcItem.House;
+            // An item seen only on somebody (worn: ID, type and files) has no name and no flags: it must not clear the known ones.
+            if (!string.IsNullOrWhiteSpace(srcItem.Name))
+            {
+                dstItem.Temp = srcItem.Temp;
+                dstItem.Coins = srcItem.Coins;
+                dstItem.Upgrade = srcItem.Upgrade;
+                dstItem.House = srcItem.House;
+            }
             if (!string.IsNullOrWhiteSpace(srcItem.ItemGroup)) dstItem.ItemGroup = srcItem.ItemGroup;
             if (!string.IsNullOrWhiteSpace(srcItem.FileName)) dstItem.FileName = srcItem.FileName;
             if (!string.IsNullOrWhiteSpace(srcItem.FileLink)) dstItem.FileLink = srcItem.FileLink;
@@ -668,6 +672,7 @@ public sealed partial class GameDatabaseStore
             }
             dstMsg.Merge(srcMsg);
         }
+        MergeGeneral(target, source);
 
         // 8c. PvP events and scores per map
         target.Pvp ??= new Dictionary<string, CapturedPvpStats>(StringComparer.OrdinalIgnoreCase);

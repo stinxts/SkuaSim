@@ -155,6 +155,7 @@ public sealed partial class PacketCollectorEngine
                 || _delta.SellPrices.Count > 0
                 || _delta.Pvp.Count > 0
                 || _delta.ServerMessages.Count > 0
+                || _delta.General.HasData
                 || _delta.RoomCaps.Count > 0
                 || !_delta.Economy.IsEmpty()
                 || !_delta.CombatWorld.IsEmpty;
@@ -181,14 +182,6 @@ public sealed partial class PacketCollectorEngine
 
         ProcessExtensionPacketJObject(root);
     }
-
-    /// <summary>JSON server commands parsed by the switch below (anything else is only counted / skeleton-sampled).</summary>
-    private static readonly HashSet<string> HandledServerCommands = new(StringComparer.Ordinal)
-    {
-        "moveToArea", "ct", "event", "updateClass", "equipItem", "sAct", "stu",
-        "dropItem", "addItems", "loadShop", "getQuests", "ccqr", "monsterDrops", "addGoldExp", "addFaction", "levelUp", "sellItem",
-        "PVPE", "PVPS"
-    };
 
     private int _lastSellRequestItemId;
     private DateTime _lastSellRequestUtc = DateTime.MinValue;
@@ -225,42 +218,56 @@ public sealed partial class PacketCollectorEngine
             // String packets: census only (command name, no payload). dataObj is ["cmd", "-1", ...].
             if (prms["dataObj"] is JArray strParts && strParts.Count > 0 && strParts[0]?.Type == JTokenType.String)
             {
-                SchemaSampler.CountCommand("str:" + strParts[0]);
+                var strName = "str:" + Protocol.ProtocolNames.Safe(strParts[0]!.ToString());
+                SchemaSampler.CountCommand(strName);
                 lock (_sync)
                 {
+                    SchemaSampler.ObserveFields(Protocol.PacketDirection.Inbound, strName,
+                        Diagnostics.PacketSchemaSampler.ArgumentObject(strParts[0]!.ToString(), strParts.Skip(2)));
+                    NotePlayersOfStringPacketLocked(strParts);
                     SchemaSampler.TryCaptureStringPacket(strParts, _selfPlayerEntityId, _selfUsername, _currentMapName);
                     HandleStringMessageLocked(strParts);
+                    HandleMapSignalLocked(strParts);
                     if (string.Equals(strParts[0]!.ToString(), "respawnMon", StringComparison.Ordinal))
                         HandleRespawnMon(strParts, CombatClockUtc());
                     HandleCombatWorldStringLocked(strParts);
                 }
             }
+            else
+                SchemaSampler.CountCommand("dropped:no-command");
             return;
         }
         if (!string.Equals(type, "json", StringComparison.OrdinalIgnoreCase))
+        {
+            SchemaSampler.CountCommand("dropped:other-type");
             return;
+        }
 
-        if (prms["dataObj"] is not JObject dataObj)
+        var dataObj = prms["dataObj"] as JObject;
+        var cmd = dataObj?["cmd"]?.ToString();
+        if (dataObj == null || string.IsNullOrEmpty(cmd))
+        {
+            SchemaSampler.CountCommand("dropped:no-command");
             return;
-
-        var cmd = dataObj["cmd"]?.ToString();
-        if (string.IsNullOrEmpty(cmd))
-            return;
+        }
 
         lock (_sync)
         {
             SessionPacketsProcessed++;
-            SchemaSampler.CountCommand(cmd);
+            NotePlayersOfPacketLocked(cmd, dataObj);
+            SchemaSampler.CountCommand(Protocol.ProtocolNames.Safe(cmd));
+            SchemaSampler.ObserveFields(Protocol.PacketDirection.Inbound, cmd, dataObj);
             SchemaSampler.CountKeySet(cmd, dataObj);
             if (cmd == Diagnostics.PacketSchemaSampler.UserUpdateCommand)
                 SchemaSampler.CountUserUpdateKeySet(dataObj, _selfUsername);
             CommitEndedPvpMatchIfDueLocked();
             FinalizeDueCreditedKillsLocked(PacketTimeUtc);
             HandleJsonMessageLocked(cmd, dataObj);
+            HandleGeneralPacketLocked(cmd, dataObj);
             var sampleMap = cmd == "moveToArea"
                 ? GameDatabase.NormalizeMapName(dataObj["strMapName"]?.ToString())
                 : _currentMapName;
-            SchemaSampler.TryCaptureProtocol(cmd, dataObj, HandledServerCommands.Contains(cmd), _selfPlayerEntityId, _selfUsername, sampleMap);
+            SchemaSampler.TryCaptureProtocol(cmd, dataObj, _selfPlayerEntityId, _selfUsername, sampleMap);
             ArchiveLocked(PacketDirection.Inbound, cmd, dataObj, sampleMap);
 
             switch (cmd)
@@ -366,18 +373,21 @@ public sealed partial class PacketCollectorEngine
             return;
 
         // Format: %xt%zm%<cmd>%<areaId>%<arg0>%<arg1>%...
-        var parts = packet.Split('%', StringSplitOptions.RemoveEmptyEntries);
+        var parts = SplitClientPacket(packet);
         if (parts.Length < 4)
+        {
+            SchemaSampler.CountCommand("dropped:short-client-packet");
             return;
+        }
 
         var cmd = parts[2];
 
         lock (_sync)
         {
             SessionPacketsProcessed++;
+            var arguments = ObserveClientPacketLocked(parts);
             NoteClientCommandLocked(parts);
-            if (Archive != null && RawPacketArchive.Accepts(PacketDirection.Outbound, cmd))
-                ArchiveLocked(PacketDirection.Outbound, cmd, ArgumentObject(parts.Skip(4)), _currentMapName);
+            ArchiveLocked(PacketDirection.Outbound, cmd, arguments, _currentMapName);
 
             switch (cmd)
             {

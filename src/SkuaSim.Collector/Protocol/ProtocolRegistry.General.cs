@@ -11,7 +11,7 @@ public static partial class ProtocolRegistry
     private const string GeneralOwner = "general";
 
     /// <summary>Equipment slots of <c>data.eqp</c> (the <c>sES</c>/<c>strES</c> values of item packets).</summary>
-    private static readonly string[] EquipSlots = { "Weapon", "ar", "co", "he", "ba", "pe", "am", "mi", "hi", "ho" };
+    private static readonly string[] EquipSlots = { "Weapon", "ar", "co", "he", "ba", "pe", "am", "mi" };
 
     static partial void RegisterGeneral()
     {
@@ -125,7 +125,7 @@ public static partial class ProtocolRegistry
         {
             In(command, "Characters of the room: only the items they wear, for the item catalog; no owner, room or count (client: data.eqp).",
                 EquipSlots.SelectMany(slot => new[] { "ItemID", "sType", "sFile", "sLink", "sMeta" }.Select(f => $"{root}.eqp.{slot}.{f}")).ToArray());
-            account(command, new[] { "strUsername", "strUserName", "UserID", "CharID", "ID", "uid", "guild", "guildRank", "strQuests", "sHouseInfo", "strHomeTown" }
+            account(command, new[] { "strUsername", "strUserName", "UserID", "CharID", "ID", "uid", "guild", "guildRank", "strQuests", "sHouseInfo", "strHomeTown", "eqp.ho", "eqp.hi" }
                 .Select(f => root + "." + f).Append(root == "data" ? "uid" : "a.#.uid").ToArray());
         }
 
@@ -180,7 +180,7 @@ public static partial class ProtocolRegistry
         Command(PacketDirection.Inbound, "world.myAvatar.items", GeneralOwner, "Own items in the client's memory.");
         Fields(PacketDirection.Inbound, "world.myAvatar.items", DataVerdict.Game,
             ItemDefinitionKeys.Select(f => "items.#." + f).Append("source").Append("equippedWeaponIndex").ToArray());
-        Fields(PacketDirection.Inbound, "world.myAvatar.items", DataVerdict.Account, Under("items.#", OwnedItemStateKeys));
+        Fields(PacketDirection.Inbound, "world.myAvatar.items", DataVerdict.Account, Under("items.#", OwnedItemStateKeys).Concat(new[] { "items.#._aqn", "items.#.iQty", "items.#.dPurchase", "items.#.CharID" }).ToArray());
         foreach (var probe in ClientMemoryObjects)
             Command(PacketDirection.Inbound, ClientObjectPrefix + probe, GeneralOwner, "Client memory probe: key names and types only, once per session.");
     }

@@ -78,7 +78,7 @@ public static class RawPacketReplay
     {
         if (packet.Direction == PacketDirection.Outbound)
         {
-            var args = ((JObject)packet.Payload).Properties().Select(p => p.Value.ToString());
+            var args = ((JObject)packet.Payload).Properties().Where(p => p.Name != "cmd").Select(p => p.Value.ToString());
             engine.ProcessClientPacket($"%xt%zm%{packet.Command}%0%{string.Join("%", args)}%");
         }
         else if (packet.Command.StartsWith("str:", StringComparison.Ordinal))

@@ -116,6 +116,9 @@ public sealed class GameDatabase
     /// <summary>Monster attacks, aura effects, full skill definitions, own state and map facts (additive).</summary>
     public CapturedCombatWorld CombatWorld { get; set; } = new();
 
+    /// <summary>Hair shops, NPC friends, mail attachments and map signals (additive; empty in older files).</summary>
+    public CapturedGeneralData General { get; set; } = new();
+
     /// <summary>
     /// Set only in a file exported for sharing: a random ID made once per collector install (not derived from the
     /// account, the PC or the user), so SkuaSim can replace a tester's older export with the newer one instead of

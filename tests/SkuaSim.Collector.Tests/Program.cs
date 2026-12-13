@@ -826,14 +826,14 @@ try
     var cats = (Newtonsoft.Json.Linq.JObject)protoDoc["Categories"]!;
     var counts = (Newtonsoft.Json.Linq.JObject)protoDoc["CommandCounts"]!;
 
-    Assert(cats["proto_moveToArea"] != null && protoText.Contains("<OMITTED 1 room player(s)>"), "moveToArea must be sampled with the room player list omitted");
+    Assert((string?)cats["proto_moveToArea"]?[0]?["Payload"]?["uoBranch"] == "<REDACTED>", "moveToArea must be sampled with the room player list omitted");
     Assert(protoText.Contains("monBranch") && protoText.Contains("iLvl"), "moveToArea sample must keep the monster keys we need to verify");
     Assert(!protoText.Contains("RoomStranger") && !protoText.Contains("roomstranger") && !protoText.Contains("424242") && !protoText.Contains("ProtoTester") && !protoText.Contains("31337"),
         "Protocol samples must not contain other players, the own username or entity IDs");
     Assert(cats["proto_addGoldExp"] != null && protoText.Contains("340"), "addGoldExp must be sampled with its values");
     Assert(cats["proto_loadInventoryBig"] != null && protoText.Contains("SecretPersonalSword") && !protoText.Contains("777123") && cats["skeleton_loadInventoryBig"] == null,
         "The inventory is sampled trimmed (user decision 2026-12-10) with CharItemID redacted");
-    Assert(cats["skeleton_mysteryCmd"] != null && !protoText.Contains("98765") && !protoText.Contains("SecretValueText") && protoText.Contains("<int>"),
+    Assert(cats["skeleton_mysteryCmd"] != null && !protoText.Contains("98765") && !protoText.Contains("SecretValueText") && protoText.Contains("<int:5>") && protoText.Contains("<str:15>"),
         "Unknown commands must be sampled as value-free skeletons");
     Assert(counts.Value<long>("mysteryCmd") == 2 && counts.Value<long>("loadInventoryBig") == 1 && counts.Value<long>("str:respawnMon") == 1,
         $"Command census must count names only (json and str), got: {counts.ToString(Newtonsoft.Json.Formatting.None)}");
@@ -924,6 +924,7 @@ try
     [ { "CapturedUtc": "2026-11-20T00:00:00Z", "Command": "moveToArea", "MapContext": "house", "ShapeKey": "legacy-house",
         "Payload": { "cmd": "moveToArea", "strMapName": "house", "areaName": "house-74055984", "houseData": { "x": 1 } } } ]
     """);
+    legacyDoc.Remove("FilteredWith"); // an older Collector does not write the mark
     File.WriteAllText(realSchemaPath, legacyDoc.ToString());
     var cleanupEng = new PacketCollectorEngine();
     cleanupEng.SchemaSampler.Enabled = true;
@@ -1169,9 +1170,9 @@ try
     // key census records key names per command even when samples are full.
     var keySampler = new SkuaSim.Collector.Diagnostics.PacketSchemaSampler { Enabled = true };
     for (var i = 0; i < SkuaSim.Collector.Diagnostics.PacketSchemaSampler.MaxSamplesPerCategory + 3; i++)
-        keySampler.TryCaptureProtocol("addGoldExp", Newtonsoft.Json.Linq.JObject.Parse("""{"cmd":"addGoldExp","typ":"m","intExp":50,"intGold":30,"id":2}"""), true, 0, null, $"map{i}");
+        keySampler.TryCaptureProtocol("addGoldExp", Newtonsoft.Json.Linq.JObject.Parse("""{"cmd":"addGoldExp","typ":"m","intExp":50,"intGold":30,"id":2}"""), 0, null, $"map{i}");
     var withCp = Newtonsoft.Json.Linq.JObject.Parse("""{"cmd":"addGoldExp","typ":"m","intExp":50,"intGold":30,"id":2,"iCP":12}""");
-    keySampler.TryCaptureProtocol("addGoldExp", withCp, true, 0, null, "map99");
+    keySampler.TryCaptureProtocol("addGoldExp", withCp, 0, null, "map99");
     keySampler.CountKeySet("addGoldExp", withCp);
     var keyPath = Path.Combine(v3Dir, "key_schemas.json");
     keySampler.FlushToFiles(keyPath);
@@ -1206,8 +1207,8 @@ try
     // skeletons: PVPE {cmd,team,typ,unm,val}, PVPS {cmd,pvpScore[{k,m,r,v}]}); the player name in "unm" is redacted.
     var pvpSampler = new SkuaSim.Collector.Diagnostics.PacketSchemaSampler { Enabled = true };
     pvpSampler.TryCaptureStringPacket(Newtonsoft.Json.Linq.JArray.Parse("""["mtcid","-1","5"]"""), 0, null, "bludrutbrawl");
-    pvpSampler.TryCaptureProtocol("PVPE", Newtonsoft.Json.Linq.JObject.Parse("""{"cmd":"PVPE","team":0,"typ":"kill","unm":"SomePlayer","val":"3"}"""), false, 0, "SomePlayer", "bludrutbrawl");
-    pvpSampler.TryCaptureProtocol("PVPS", Newtonsoft.Json.Linq.JObject.Parse("""{"cmd":"PVPS","pvpScore":[{"k":1,"m":2,"r":3,"v":4},{"k":0,"m":1,"r":0,"v":2}]}"""), false, 0, null, "bludrutbrawl");
+    pvpSampler.TryCaptureProtocol("PVPE", Newtonsoft.Json.Linq.JObject.Parse("""{"cmd":"PVPE","team":0,"typ":"kill","unm":"SomePlayer","val":"3"}"""), 0, "SomePlayer", "bludrutbrawl");
+    pvpSampler.TryCaptureProtocol("PVPS", Newtonsoft.Json.Linq.JObject.Parse("""{"cmd":"PVPS","pvpScore":[{"k":1,"m":2,"r":3,"v":4},{"k":0,"m":1,"r":0,"v":2}]}"""), 0, null, "bludrutbrawl");
     var pvpPath = Path.Combine(v3Dir, "pvp_schemas.json");
     pvpSampler.FlushToFiles(pvpPath);
     var pvpText = File.ReadAllText(pvpPath);
@@ -1579,7 +1580,8 @@ try
             "SmartFox samples must never keep user names, variables or message text");
         var sysDoc = JObject.Parse(sysText);
         long Count(string k) => (long?)sysDoc["CommandCounts"]?[k] ?? 0;
-        Assert(Count("sysxml:sys:roomAdd") == 2 && Count("sysxml:sys:joinOK") == 1 && Count("sysxml:sys:pubMsg") == 1 && Count("sysxml:<unreadable>") == 1,
+        Assert(Count("sysxml:in:sys:roomAdd") == 2 && Count("sysxml:in:sys:joinOK") == 1 && Count("sysxml:in:sys:pubMsg") == 1 &&
+               Count("dropped:sysxml-unreadable") == 1 && Count("dropped:sysxml-other") == 1,
             $"Every system action is counted by name; got {sysDoc["CommandCounts"]}");
         var roomAdds = sysDoc["Categories"]?["sysxml_roomAdd"] as JArray;
         var rooms = roomAdds?.SelectMany(s => s["Payload"]?["rooms"] as JArray ?? new JArray()).OfType<JObject>().ToList() ?? new();
@@ -1953,7 +1955,7 @@ try
         // here; the item parser waits for a real loadInventoryBig sample.
         var inv = JObject.Parse("{\"cmd\":\"loadInventoryBig\",\"items\":[{\"ItemID\":1},{\"ItemID\":2},{\"ItemID\":3},{\"ItemID\":4},{\"ItemID\":5}],\"hitems\":[{\"ItemID\":9}]}");
         var trimmed = SkuaSim.Collector.Diagnostics.PacketSchemaSampler.TrimInventoryPayload(inv);
-        Assert((trimmed["items"] as JArray)?.Count == SkuaSim.Collector.Diagnostics.PacketSchemaSampler.InventoryItemsPerList && (int?)trimmed["items#count"] == 5 &&
+        Assert((trimmed["items"] as JArray)?.Count == SkuaSim.Collector.Diagnostics.PacketSchemaSampler.InventoryItemsPerList && trimmed["items#count"] == null &&
                trimmed["hitems"]?.Type == JTokenType.String,
             $"The inventory sample keeps the first items of each list and omits house items; got {trimmed}");
         Console.WriteLine("   OK: per-actRef uses/hits/crits/heals/intervals, DoT/HoT buckets, capped samples, sAct keys kept, v5->v6 adds only, aura samples private, inventory sample trimmed");
@@ -2024,7 +2026,7 @@ try
         var ownedPayload = ownedSamples?[0]?["Payload"];
         var sampledIds = (ownedPayload?["items"] as JArray)?.Select(i => (int?)i["ItemID"]).ToList() ?? new();
         Assert(ownedSamples?.Count == 1 && sampledIds.SequenceEqual(new int?[] { 1029, 44504, 6953, 1066 }) &&
-               (int?)ownedPayload?["items#count"] == 4 && (int?)ownedPayload?["equippedWeaponIndex"] == 3,
+               ownedPayload?["items#count"] == null && (int?)ownedPayload?["equippedWeaponIndex"] == 3,
             $"One sample with the first 3 owned items + the equipped weapon; got [{string.Join(",", sampledIds)}]");
         Assert(!ownedText.Contains("48151623") && !ownedText.Contains("\"iQty\": 37") && !ownedText.Contains("Elemental Attempt Guard") &&
                !ownedText.Contains("selfname") && (string?)ownedPayload?["items"]?[0]?["iQty"] == "<REDACTED>" &&
@@ -2507,7 +2509,7 @@ try
         var bGateSchemas = JObject.Parse(File.ReadAllText(bGatePath));
         var bAfterEquip = bGateSchemas["Categories"]?[PacketCollectorEngine.StuAfterEquipCategory] as JArray;
         Assert(bAfterEquip is { Count: 1 } && bAfterEquip[0]["Payload"]?["sta"]?["$LCK"]?.Value<int>() == 630 &&
-               SkuaSim.Collector.Diagnostics.PacketSchemaSampler.ProtocolStringCommands.Contains("spcs") && SkuaSim.Collector.Diagnostics.PacketSchemaSampler.ProtocolCommands.Contains("getDrop") &&
+               SkuaSim.Collector.Protocol.ProtocolRegistry.FindCommand(SkuaSim.Collector.Protocol.PacketDirection.Inbound, "str:spcs") is { CountOnly: false } && SkuaSim.Collector.Diagnostics.PacketSchemaSampler.ProtocolCommands.Contains("getDrop") &&
                !File.ReadAllText(bGatePath).Contains("selfname"),
             "The first stu after an own equip is sampled (to verify what the server sends); spcs and getDrop are allowlisted");
 
@@ -2940,6 +2942,7 @@ try
     QuestEconomyTests.ItemsAndMigration(Assert, tempDir);
     QuestEconomyTests.Archive(Assert, tempDir);
     CombatWorldTests.Run(tempDir);
+    ProtocolTests.Run(Assert, tempDir);
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }

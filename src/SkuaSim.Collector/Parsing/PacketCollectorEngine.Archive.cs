@@ -16,13 +16,4 @@ public sealed partial class PacketCollectorEngine
     }
 
     private RedactionNames NamesToHideLocked() => new(_selfPlayerEntityId, _selfUsername, _knownPlayerNames);
-
-    /// <summary>Positional arguments as the registry names them: arg0 is the first one after the room ID.</summary>
-    private static JObject ArgumentObject(IEnumerable<string> args)
-    {
-        var obj = new JObject();
-        foreach (var arg in args)
-            obj[$"arg{obj.Count}"] = long.TryParse(arg, out var number) ? number : arg;
-        return obj;
-    }
 }

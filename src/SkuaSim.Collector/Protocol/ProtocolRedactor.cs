@@ -14,6 +14,9 @@ public sealed record RedactionNames(int SelfEntityId = 0, string? SelfName = nul
 /// </summary>
 public static class ProtocolRedactor
 {
+    /// <summary>Raise it when the masking itself changes, so the stored samples are filtered again.</summary>
+    public const int Version = 1;
+
     public const string Redacted = "<REDACTED>";
 
     private static readonly Regex Placeholder = new(@"^<[^<>]{1,80}>$", RegexOptions.CultureInvariant);
@@ -90,6 +93,9 @@ public static class ProtocolRedactor
             var verdict = path.Count == 0 ? DataVerdict.Unknown : ProtocolRegistry.Classify(direction, command, path);
             if (key != null && EntityIdKeys.Contains(key) && token is JValue)
                 return EntityAlias(token, key, owner);
+            // A monster's targets (ct.m.<id>.targets) are player names: aliases still tell the own character from the others.
+            if (string.Equals(key, "targets", StringComparison.OrdinalIgnoreCase) && token is JArray targets)
+                return new JArray(targets.Take(maxArrayItems).Select(t => t.Type == JTokenType.String ? Alias(t.Value<string>()!) : Redacted));
             if (verdict == DataVerdict.Account)
                 return Redacted;
 
@@ -102,13 +108,7 @@ public static class ProtocolRedactor
                     var copy = new JArray();
                     path.Add(ProtocolRegistry.IndexSegment);
                     foreach (var item in arr.Take(maxArrayItems))
-                    {
-                        // A monster's targets (ct.m.<id>.targets) are player names.
-                        if (string.Equals(key, "targets", StringComparison.OrdinalIgnoreCase) && item.Type == JTokenType.String)
-                            copy.Add(Alias(item.Value<string>()!));
-                        else
-                            copy.Add(Copy(item, path, null, null));
-                    }
+                        copy.Add(Copy(item, path, null, null));
                     path.RemoveAt(path.Count - 1);
                     return copy;
                 }
