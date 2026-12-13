@@ -84,7 +84,7 @@ public sealed partial class PacketCollectorEngine
                 _currentClassName = trimmed;
                 _classSyncPending = false;
             }
-            if (level > 0)
+            if (level > 0 && !_clientLevelFaked) // see ReceiveExtensionPacket: a script can make the client show level 100
                 _currentLevel = Math.Clamp(level, 1, 100);
             if (maxHealth > 0)
                 _currentMaxHealth = _selfMaxHp = maxHealth;
@@ -676,7 +676,13 @@ public sealed partial class PacketCollectorEngine
     }
 
     /// <summary>Clock for the time between two uses of a skill; replaceable by tests.</summary>
-    public Func<DateTime> CombatClockUtc { get; set; } = () => DateTime.UtcNow;
+    public Func<DateTime> CombatClockUtc
+    {
+        get => _combatClockUtc ?? (() => PacketTimeUtc);
+        set => _combatClockUtc = value;
+    }
+
+    private Func<DateTime>? _combatClockUtc;
 
     // v6: the equipped weapon (RAM only) and the stats of items seen in item packets this session (game data, bounded).
     private int _weaponItemId;

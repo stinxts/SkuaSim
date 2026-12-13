@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using SkuaSim.Collector.Protocol;
 
 namespace SkuaSim.Collector.Diagnostics;
 
@@ -10,46 +11,18 @@ namespace SkuaSim.Collector.Diagnostics;
 /// Persistent, cross-process-safe diagnostic sampler that accumulates strictly anonymized sample payloads
 /// per combat/boss/event packet category into `packet_schemas.json` across sessions (never touching `gamedata.json`).
 /// Deduplicates by (MapContext + structural shape) so new maps, Ultra Bosses, and packet variants accumulate cleanly
-/// without unbounded file growth. Strips all player usernames, entity/account IDs, chat text, and session tokens.
+/// without unbounded file growth. A value is written only when <see cref="ProtocolRegistry"/> lists its field as game data
+/// (<see cref="ProtocolRedactor"/>); the samples already in the file go through the same filter at every flush. The
+/// <see cref="ProtocolFieldRegister"/> keeps every field of every command as name, type and count.
 /// </summary>
-public sealed class PacketSchemaSampler
+public sealed partial class PacketSchemaSampler
 {
     public const int MaxSamplesPerCategory = 12;
-
-    private static readonly Regex PlayerRefRegex = new(@"\bp:(\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly HashSet<string> RedactedKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "strUsername", "uoName", "unm", "strName", "guild", "strGuild", "chat", "sToken", "token",
-        "userId", "charId", "intCharID",
-        // Personal inventory state carried by addItems/getDrop (per-character item record ID, owned quantity, bank flag)
-        "CharItemID", "iQtyNow", "bBank",
-        // The player's own house layout
-        "houseData"
-    };
-
-    /// <summary>String (str) server packets sampled for protocol verification. Their arguments are numbers/cells only.</summary>
-    public static readonly IReadOnlySet<string> ProtocolStringCommands = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "respawnMon", "resTimed",
-        // Move-to-cell-by-number reply (CoreBots.PvPMove), to confirm what the server sends back
-        "mtcid",
-        // 1.9: monster slot swap (client: the slot gets another monster that starts dead; census str:spcs 3,543, never sampled)
-        "spcs"
-    };
-
-    private static readonly HashSet<string> EntityIdKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "uid", "casterId"
-    };
 
     /// <summary>Unknown commands only get a few value-free skeleton samples each.</summary>
     public const int MaxSkeletonSamplesPerCommand = 3;
 
-    /// <summary>
-    /// Protocol packets sampled in full (anonymized) to verify the real key names the parsers rely on
-    /// (Phase 3.5 Step 1). They describe the world (maps, monsters, rewards, quests, drops), never the player's own
-    /// inventory/bank/social data.
-    /// </summary>
+    /// <summary>Commands whose top-level key sets are counted in the census ("keys:&lt;command&gt;:...").</summary>
     public static readonly IReadOnlySet<string> ProtocolCommands = new HashSet<string>(StringComparer.Ordinal)
     {
         "moveToArea", "addGoldExp", "dropItem", "addItems", "ccqr", "getQuests", "monsterDrops",
@@ -74,8 +47,8 @@ public sealed class PacketSchemaSampler
     private const int MaxKnownAuraNames = 4096;
 
     /// <summary>
-    /// Commands whose name suggests personal or social data. They are counted by the census but never sampled,
-    /// not even as value-free skeletons.
+    /// A command without a registry rule whose name suggests personal or social data is only counted, until someone
+    /// classifies it. (A registered command follows its rule, e.g. the NPC "friendship" commands.)
     /// </summary>
     private static readonly Regex PersonalCommandRegex = new(
         "inv|bank|house|friend|chat|whisper|message|msg|guild|mail|login|user|party|ignore|char|account|password|report|trade",
@@ -98,7 +71,7 @@ public sealed class PacketSchemaSampler
         var parts = new List<string>();
         foreach (var prop in payload.Properties().OrderBy(p => p.Name, StringComparer.Ordinal))
         {
-            if (prop.Value is JObject nested && nested.Properties().Any() && nested.Properties().All(p => !char.IsDigit(p.Name[0])))
+            if (prop.Value is JObject nested && nested.Properties().Any() && nested.Properties().All(p => p.Name.Length > 0 && !char.IsDigit(p.Name[0]) && p.Name != ProtocolRegistry.IndexSegment))
                 parts.Add($"{prop.Name}{{{string.Join(",", nested.Properties().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal))}}}");
             else
                 parts.Add(prop.Name);
@@ -113,7 +86,27 @@ public sealed class PacketSchemaSampler
     public void CountKeySet(string cmd, JObject dataObj)
     {
         if (Enabled && dataObj != null && cmd != "moveToArea" && (ProtocolCommands.Contains(cmd) || KeyCensusExtraCommands.Contains(cmd)))
-            CountCommand($"keys:{cmd}:{KeySignature(dataObj)}");
+            CountCommand($"keys:{cmd}:{KeySignature(KeyNamesOnly(cmd, dataObj))}");
+    }
+
+    /// <summary>The first two levels of a payload with every key that may be somebody's name written as "&lt;key&gt;".</summary>
+    private static JObject KeyNamesOnly(string cmd, JObject dataObj)
+    {
+        var shown = new JObject();
+        foreach (var prop in dataObj.Properties())
+        {
+            var key = ProtocolRegistry.DisplayKey(PacketDirection.Inbound, cmd, Array.Empty<string>(), prop.Name, prop.Value is JContainer);
+            JToken value = JValue.CreateNull();
+            if (prop.Value is JObject nested)
+            {
+                var names = new JObject();
+                foreach (var child in nested.Properties())
+                    names[ProtocolRegistry.DisplayKey(PacketDirection.Inbound, cmd, new[] { key }, child.Name, child.Value is JContainer)] = JValue.CreateNull();
+                value = names;
+            }
+            shown[key] = value;
+        }
+        return shown;
     }
 
     /// <summary>Player update packet: <c>{cmd, unm, o:{...}}</c> (skeleton sample: o carries intHP/intHPMax/intMP/intMPMax).</summary>
@@ -134,7 +127,7 @@ public sealed class PacketSchemaSampler
     public void CountUserUpdateKeySet(JObject dataObj, string? selfUsername)
     {
         if (Enabled && dataObj != null)
-            CountCommand($"keys:{UserUpdateCommand}:{(IsOwnUserUpdate(dataObj, selfUsername) ? "self" : "other")}:{KeySignature(dataObj)}");
+            CountCommand($"keys:{UserUpdateCommand}:{(IsOwnUserUpdate(dataObj, selfUsername) ? "self" : "other")}:{KeySignature(KeyNamesOnly(UserUpdateCommand, dataObj))}");
     }
 
     /// <summary>Non-sampled commands whose key names are counted too (class points / selling / factions).</summary>
@@ -149,6 +142,9 @@ public sealed class PacketSchemaSampler
     private bool _dirty;
 
     public bool Enabled { get; set; }
+
+    /// <summary>Names of other players seen in rooms (RAM only): masked wherever they appear in a sampled text.</summary>
+    public IReadOnlyCollection<string>? KnownPlayers { get; set; }
 
     public int TotalSamplesCaptured
     {
@@ -179,7 +175,7 @@ public sealed class PacketSchemaSampler
         if (!Enabled || string.IsNullOrWhiteSpace(category) || dataObj == null)
             return;
         NoteAuraNames(dataObj);
-        CaptureCore(category, cmd, dataObj, selfEntityId, selfUsername, mapContext, MaxSamplesFor(category), skeletonOnly: false);
+        CaptureCore(category, cmd, dataObj, selfEntityId, selfUsername, mapContext, MaxSamplesFor(category));
     }
 
     private static readonly HashSet<string> AuraCommands = new(StringComparer.Ordinal) { "aura-", "auSnap", "clearAuras" };
@@ -288,8 +284,8 @@ public sealed class PacketSchemaSampler
     public const int InventoryItemsPerList = 3;
 
     /// <summary>
-    /// Copy of the inventory packet with every list cut to its first <see cref="InventoryItemsPerList"/> entries (the
-    /// full count is kept in "&lt;list&gt;#count") and any house list ("hitems", or a key containing "house") omitted. The normal
+    /// Copy of the inventory packet with every list cut to its first <see cref="InventoryItemsPerList"/> entries (how
+    /// many the character has is not kept) and any house list ("hitems", or a key containing "house") omitted. The normal
     /// sanitizer then redacts CharItemID, quantities and names as in every sample.
     /// </summary>
     public static JObject TrimInventoryPayload(JObject dataObj)
@@ -306,7 +302,6 @@ public sealed class PacketSchemaSampler
             if (prop.Value is JArray list)
             {
                 dst[prop.Name] = new JArray(list.Take(InventoryItemsPerList).Select(RedactOwnedItemState));
-                dst[prop.Name + "#count"] = list.Count;
             }
             else
                 dst[prop.Name] = prop.Value.DeepClone();
@@ -341,7 +336,7 @@ public sealed class PacketSchemaSampler
     /// <summary>
     /// 1.7.1: samples the client's owned items (<c>world.myAvatar.items</c>, read like Skua's Inventory.Items) so the
     /// next session confirms its keys: the first <see cref="InventoryItemsPerList"/> non-house items plus the equipped
-    /// weapon, the full count in "items#count", per-character amounts and CharItemID redacted. One sample per equipped
+    /// weapon, per-character amounts and CharItemID redacted. One sample per equipped
     /// weapon type (kept as the sample's map context), at most <see cref="MaxOwnedItemsSamples"/>.
     /// </summary>
     public void TryCaptureOwnedItems(JArray items, int equippedWeaponId, int selfEntityId, string? selfUsername)
@@ -361,12 +356,11 @@ public sealed class PacketSchemaSampler
         {
             ["source"] = "world.myAvatar.items",
             ["items"] = new JArray(picked.Select(RedactOwnedItemState)),
-            ["items#count"] = owned.Count,
             ["equippedWeaponIndex"] = weapon == null ? -1 : picked.IndexOf(weapon)
         };
         var context = "equipped:" + (weapon?["sType"]?.ToString() ?? "none");
         CaptureCore(OwnedItemsCategory, "world.myAvatar.items", payload, selfEntityId, selfUsername, context,
-            MaxOwnedItemsSamples, skeletonOnly: false);
+            MaxOwnedItemsSamples);
     }
 
     /// <summary>True when a client item object is a house item (never sampled or read).</summary>
@@ -379,83 +373,79 @@ public sealed class PacketSchemaSampler
     }
 
     /// <summary>
-    /// Samples a JSON server packet for protocol verification: allowlisted world packets in full (anonymized),
-    /// any other non-personal command as a value-free skeleton (key names only). Personal commands are never sampled.
+    /// Samples a JSON server packet. A registered command is sampled with the values its rules allow; a count-only one is
+    /// never looked at; one without a rule gets a few samples of types and sizes, unless its name sounds personal.
     /// </summary>
-    public void TryCaptureProtocol(string cmd, JObject dataObj, bool handledByCollector, int selfEntityId, string? selfUsername, string? mapContext)
+    public void TryCaptureProtocol(string cmd, JObject dataObj, int selfEntityId, string? selfUsername, string? mapContext)
     {
         if (!Enabled || string.IsNullOrWhiteSpace(cmd) || dataObj == null)
             return;
+        var rule = ProtocolRegistry.FindCommand(PacketDirection.Inbound, cmd);
+        if (rule is { CountOnly: true } || (rule == null && PersonalCommandRegex.IsMatch(cmd)))
+            return;
 
         NoteAuraNames(dataObj);
+        if (cmd == "ct")
+            return; // sampled by combat situation (ct_* categories)
 
+        var category = (rule == null ? "skeleton_" : "proto_") + ProtocolNames.Safe(cmd);
+        var payload = dataObj;
+        var max = MaxSamplesFor(category);
         if (cmd == InventoryCommand)
         {
             // User decision 2026-12-10: the inventory may be read (item stats of owned weapons). Sampled trimmed (first
-            // items of each list) so the item parser can be built from the real packet; house items are never sampled.
-            CaptureCore("proto_" + cmd, cmd, TrimInventoryPayload(dataObj), selfEntityId, selfUsername, mapContext,
-                MaxInventorySamples, skeletonOnly: false);
-            return;
+            // items of each list); house items are never sampled.
+            payload = TrimInventoryPayload(dataObj);
+            max = MaxInventorySamples;
         }
-
-        if (cmd == UserUpdateCommand && IsOwnUserUpdate(dataObj, selfUsername))
+        else if (cmd == UserUpdateCommand && IsOwnUserUpdate(dataObj, selfUsername))
+            category = OwnUserUpdateCategory; // 1.8.0: the own mana arrives here
+        else if (AuraCommands.Contains(cmd))
         {
-            // 1.8.0: the own player's updates are sampled in full ("unm" redacted) to confirm whether the server sends the
-            // own mana there (mana study); other players' updates stay value-free skeletons below.
-            CaptureCore(OwnUserUpdateCategory, cmd, dataObj, selfEntityId, selfUsername, mapContext, MaxSamplesPerCategory, skeletonOnly: false);
-            return;
+            lock (_sync)
+                payload = MaskAuraPayload(dataObj, _knownAuraNames);
         }
-
-        if (ProtocolCommands.Contains(cmd))
+        else if (cmd == "moveToArea")
         {
-            var payload = dataObj;
-            if (AuraCommands.Contains(cmd))
+            // Never sample the player's own house (layout + owner-specific area name).
+            if (IsHousePayload(dataObj, mapContext))
+                return;
+            payload = (JObject)dataObj.DeepClone();
+            foreach (var key in RoomPlayerKeys)
             {
-                lock (_sync)
-                    payload = MaskAuraPayload(dataObj, _knownAuraNames);
+                if (payload[key] is JArray players)
+                    payload[key] = $"<OMITTED {players.Count} room player(s)>";
+                else if (payload[key] != null)
+                    payload[key] = "<OMITTED room players>";
             }
-            else if (cmd == "moveToArea")
-            {
-                // Never sample the player's own house (layout + owner-specific area name).
-                if (IsHousePayload(dataObj, mapContext))
-                    return;
-                payload = (JObject)dataObj.DeepClone();
-                foreach (var key in RoomPlayerKeys)
-                {
-                    if (payload[key] is JArray players)
-                        payload[key] = $"<OMITTED {players.Count} room player(s)>";
-                    else if (payload[key] != null)
-                        payload[key] = "<OMITTED room players>";
-                }
-            }
-            CaptureCore("proto_" + cmd, cmd, payload, selfEntityId, selfUsername, mapContext, MaxSamplesFor("proto_" + cmd), skeletonOnly: false);
-            return;
         }
-
-        if (handledByCollector || PersonalCommandRegex.IsMatch(cmd))
-            return;
-
-        CaptureCore("skeleton_" + cmd, cmd, dataObj, selfEntityId, selfUsername, mapContext: null, MaxSkeletonSamplesPerCommand, skeletonOnly: true);
+        CaptureCore(category, cmd, payload, selfEntityId, selfUsername, rule == null ? null : mapContext, max);
     }
 
     /// <summary>
-    /// Samples an allowlisted string (str) server packet, e.g. ["respawnMon", "-1", "3"], as
-    /// <c>{ "cmd": ..., "args": [...] }</c>. Other str packets (chat, warnings) are never sampled.
+    /// Samples a string (str) server packet, e.g. ["respawnMon", "-1", "3"], as <c>{ "cmd": ..., "arg0": ... }</c> (arg0 = first
+    /// argument after the room), under the rules of "str:&lt;command&gt;".
     /// </summary>
     public void TryCaptureStringPacket(JArray parts, int selfEntityId, string? selfUsername, string? mapContext)
     {
         if (!Enabled || parts == null || parts.Count == 0 || parts[0]?.Type != JTokenType.String)
             return;
-        var cmd = parts[0]!.ToString();
-        if (!ProtocolStringCommands.Contains(cmd))
+        var cmd = ProtocolNames.Safe(parts[0]!.ToString());
+        var rule = ProtocolRegistry.FindCommand(PacketDirection.Inbound, "str:" + cmd);
+        if (rule is { CountOnly: true } || (rule == null && PersonalCommandRegex.IsMatch(cmd)))
             return;
+        CaptureCore((rule == null ? "skeleton_str_" : "proto_str_") + cmd, cmd, ArgumentObject(cmd, parts.Skip(2)), selfEntityId, selfUsername,
+            mapContext, MaxSamplesPerCategory);
+    }
 
-        var payload = new JObject
-        {
-            ["cmd"] = cmd,
-            ["args"] = new JArray(parts.Skip(1).Select(p => p.DeepClone()))
-        };
-        CaptureCore("proto_str_" + cmd, cmd, payload, selfEntityId, selfUsername, mapContext, MaxSamplesPerCategory, skeletonOnly: false);
+    /// <summary>"{"cmd": name, "arg0": ..., "arg1": ...}": a string or sent packet in the form the registry's paths use.</summary>
+    public static JObject ArgumentObject(string command, IEnumerable<JToken> arguments)
+    {
+        var obj = new JObject { ["cmd"] = command };
+        var i = 0;
+        foreach (var argument in arguments)
+            obj["arg" + i++] = argument.DeepClone();
+        return obj;
     }
 
     private static bool IsHousePayload(JObject payload, string? mapContext) =>
@@ -470,8 +460,7 @@ public sealed class PacketSchemaSampler
         int selfEntityId,
         string? selfUsername,
         string? mapContext,
-        int maxSamples,
-        bool skeletonOnly)
+        int maxSamples)
     {
         lock (_sync)
         {
@@ -493,10 +482,7 @@ public sealed class PacketSchemaSampler
             if (seenShapes.Count >= maxSamples && (!newKeySet || seenShapes.Count >= maxSamples * 2))
                 return;
 
-            var playerAliasMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var sanitized = (JObject)SanitizeToken(dataObj.DeepClone(), selfEntityId, selfUsername, playerAliasMap, parentKey: null);
-            if (skeletonOnly)
-                sanitized = (JObject)ToSkeleton(sanitized);
+            var sanitized = Sanitize(category, cmd, dataObj, new RedactionNames(selfEntityId, selfUsername, KnownPlayers));
             var normalizedMap = (mapContext ?? string.Empty).Trim().ToLowerInvariant();
             var shapeKey = ComputeShapeKey(cmd, normalizedMap, sanitized);
 
@@ -523,177 +509,6 @@ public sealed class PacketSchemaSampler
         }
     }
 
-    public void FlushToFiles(string primarySchemaPath, IEnumerable<string>? mirrorSchemaPaths = null)
-    {
-        Dictionary<string, List<PacketSchemaSample>> pendingSnapshot;
-        Dictionary<string, long> pendingCounts;
-        lock (_sync)
-        {
-            if (!_dirty || (_pendingBuckets.Count == 0 && _pendingCommandCounts.Count == 0))
-                return;
-
-            pendingSnapshot = new Dictionary<string, List<PacketSchemaSample>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (cat, list) in _pendingBuckets)
-            {
-                if (list.Count > 0)
-                    pendingSnapshot[cat] = new List<PacketSchemaSample>(list);
-            }
-            _pendingBuckets.Clear();
-            pendingCounts = new Dictionary<string, long>(_pendingCommandCounts, StringComparer.Ordinal);
-            _pendingCommandCounts.Clear();
-            _countsSinceFlush = 0;
-            _dirty = false;
-        }
-
-        if (pendingSnapshot.Count == 0 && pendingCounts.Count == 0)
-            return;
-
-        var mutexName = BuildMutexName(primarySchemaPath);
-        using var mutex = new Mutex(false, mutexName);
-        var lockAcquired = false;
-
-        try
-        {
-            try
-            {
-                lockAcquired = mutex.WaitOne(TimeSpan.FromSeconds(10));
-            }
-            catch (AbandonedMutexException)
-            {
-                lockAcquired = true;
-            }
-
-            var existingDoc = LoadExistingDocument(primarySchemaPath);
-            var existing = existingDoc.Categories;
-
-            // Retroactively re-sanitize any legacy samples already on disk (e.g. redacting legacy casterId/uid)
-            // and index their structural shapes so merging across sessions never duplicates them.
-            var existingShapes = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-            var existingKeySets = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (cat, list) in existing)
-            {
-                var shapeSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var cleanedList = new List<PacketSchemaSample>(list.Count);
-                foreach (var sample in list)
-                {
-                    if (sample?.Payload == null)
-                        continue;
-                    // Retroactively drop any sample of the player's own house (older builds sampled it).
-                    if (IsHousePayload(sample.Payload, sample.MapContext))
-                        continue;
-
-                    var aliasMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    sample.Payload = (JObject)SanitizeToken(sample.Payload, 0, null, aliasMap, parentKey: null);
-                    sample.MapContext = (sample.MapContext ?? string.Empty).Trim().ToLowerInvariant();
-                    if (string.IsNullOrWhiteSpace(sample.ShapeKey))
-                        sample.ShapeKey = ComputeShapeKey(sample.Command, sample.MapContext, sample.Payload);
-
-                    var keySet = KeySignature(sample.Payload);
-                    var keySets = existingKeySets.TryGetValue(cat, out var ks) ? ks : existingKeySets[cat] = new HashSet<string>(StringComparer.Ordinal);
-                    if (shapeSet.Add(sample.ShapeKey) &&
-                        (cleanedList.Count < MaxSamplesFor(cat) || (!keySets.Contains(keySet) && cleanedList.Count < MaxSamplesFor(cat) * 2)))
-                    {
-                        cleanedList.Add(sample);
-                        keySets.Add(keySet);
-                    }
-                }
-                existing[cat] = cleanedList;
-                existingShapes[cat] = shapeSet;
-            }
-
-            // Merge new session samples into persistent categories across sessions & clients
-            foreach (var (cat, samples) in pendingSnapshot)
-            {
-                if (!existing.TryGetValue(cat, out var dst))
-                {
-                    dst = new List<PacketSchemaSample>();
-                    existing[cat] = dst;
-                }
-                if (!existingShapes.TryGetValue(cat, out var shapeSet))
-                {
-                    shapeSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    existingShapes[cat] = shapeSet;
-                }
-
-                var keySets = existingKeySets.TryGetValue(cat, out var ks) ? ks : existingKeySets[cat] = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var s in samples)
-                {
-                    var keySet = KeySignature(s.Payload);
-                    var fits = dst.Count < MaxSamplesFor(cat) || (!keySets.Contains(keySet) && dst.Count < MaxSamplesFor(cat) * 2);
-                    if (!fits)
-                        continue;
-                    var key = string.IsNullOrWhiteSpace(s.ShapeKey)
-                        ? ComputeShapeKey(s.Command, s.MapContext, s.Payload)
-                        : s.ShapeKey;
-                    if (shapeSet.Add(key))
-                    {
-                        s.ShapeKey = key;
-                        dst.Add(s);
-                        keySets.Add(keySet);
-                    }
-                }
-            }
-
-            var commandCounts = new Dictionary<string, long>(existingDoc.CommandCounts ?? new Dictionary<string, long>(), StringComparer.Ordinal);
-            foreach (var (name, count) in pendingCounts)
-                commandCounts[name] = commandCounts.GetValueOrDefault(name) + count;
-
-            var doc = new PacketSchemaDocument
-            {
-                Note = "Anonymized AQW packet samples accumulated across sessions for SkuaSim protocol calibration. Contains zero usernames or account/entity IDs. 'skeleton_*' samples keep key names only; CommandCounts holds command names and counts only.",
-                LastUpdatedUtc = DateTime.UtcNow,
-                TotalFlushesMerged = existingDoc.TotalFlushesMerged + 1,
-                CommandCounts = commandCounts
-                    .OrderByDescending(kv => kv.Value)
-                    .ThenBy(kv => kv.Key, StringComparer.Ordinal)
-                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal),
-                Categories = existing
-            };
-
-            var serialized = JsonConvert.SerializeObject(doc, Formatting.Indented);
-            WriteAtomic(primarySchemaPath, serialized);
-            if (mirrorSchemaPaths != null)
-            {
-                foreach (var mirror in mirrorSchemaPaths)
-                {
-                    if (string.IsNullOrWhiteSpace(mirror) ||
-                        string.Equals(Path.GetFullPath(mirror), Path.GetFullPath(primarySchemaPath), StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    try { WriteAtomic(mirror, serialized); } catch { }
-                }
-            }
-        }
-        finally
-        {
-            if (lockAcquired)
-            {
-                try { mutex.ReleaseMutex(); } catch { }
-            }
-        }
-    }
-
-    private static PacketSchemaDocument LoadExistingDocument(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                var json = File.ReadAllText(path, Encoding.UTF8);
-                var doc = JsonConvert.DeserializeObject<PacketSchemaDocument>(json);
-                if (doc != null)
-                {
-                    doc.Categories = new Dictionary<string, List<PacketSchemaSample>>(
-                        doc.Categories ?? new Dictionary<string, List<PacketSchemaSample>>(),
-                        StringComparer.OrdinalIgnoreCase);
-                    return doc;
-                }
-            }
-        }
-        catch { }
-
-        return new PacketSchemaDocument();
-    }
-
     /// <summary>1.7.0: categories for the aura timeline and DoT attribution keep more samples than the default.</summary>
     public const int MaxAuraTimelineSamplesPerCategory = 48;
 
@@ -706,33 +521,6 @@ public sealed class PacketSchemaSampler
         category.StartsWith("skeleton_", StringComparison.OrdinalIgnoreCase) ? MaxSkeletonSamplesPerCommand
         : AuraTimelineCategories.Contains(category) ? MaxAuraTimelineSamplesPerCategory
         : MaxSamplesPerCategory;
-
-    /// <summary>Replaces every leaf value with its type ("&lt;int&gt;", "&lt;str&gt;", ...); keeps at most 2 array items.</summary>
-    private static JToken ToSkeleton(JToken token)
-    {
-        switch (token.Type)
-        {
-            case JTokenType.Object:
-            {
-                var dst = new JObject();
-                foreach (var prop in ((JObject)token).Properties())
-                    dst[prop.Name] = ToSkeleton(prop.Value);
-                return dst;
-            }
-            case JTokenType.Array:
-            {
-                var dst = new JArray();
-                foreach (var item in ((JArray)token).Take(2))
-                    dst.Add(ToSkeleton(item));
-                return dst;
-            }
-            case JTokenType.Integer: return new JValue("<int>");
-            case JTokenType.Float: return new JValue("<float>");
-            case JTokenType.Boolean: return new JValue("<bool>");
-            case JTokenType.Null: return new JValue("<null>");
-            default: return new JValue("<str>");
-        }
-    }
 
     private static string ComputeShapeKey(string cmd, string mapContext, JObject payload)
     {
@@ -815,164 +603,6 @@ public sealed class PacketSchemaSampler
         File.WriteAllText(tmp, content, new UTF8Encoding(false));
         File.Move(tmp, filePath, overwrite: true);
     }
-
-    private static JToken SanitizeToken(
-        JToken token,
-        int selfEntityId,
-        string? selfUsername,
-        Dictionary<string, string> playerAliasMap,
-        string? parentKey)
-    {
-        switch (token.Type)
-        {
-            case JTokenType.Object:
-            {
-                var src = (JObject)token;
-                var dst = new JObject();
-                var isPlayerDict = string.Equals(parentKey, "p", StringComparison.OrdinalIgnoreCase);
-
-                foreach (var prop in src.Properties())
-                {
-                    var key = prop.Name;
-                    if (isPlayerDict)
-                    {
-                        key = AnonymizePlayerName(prop.Name, selfUsername, playerAliasMap);
-                    }
-                    else if (RedactedKeys.Contains(prop.Name))
-                    {
-                        dst[key] = "<REDACTED>";
-                        continue;
-                    }
-                    else if (EntityIdKeys.Contains(prop.Name))
-                    {
-                        // Keep small monster map IDs when casterType is explicitly "m"; redact all player entity IDs
-                        if (string.Equals(prop.Name, "casterId", StringComparison.OrdinalIgnoreCase) &&
-                            string.Equals(src["casterType"]?.ToString(), "m", StringComparison.OrdinalIgnoreCase))
-                        {
-                            dst[key] = prop.Value;
-                            continue;
-                        }
-
-                        // Already redacted placeholder? Preserve it on re-sanitization passes.
-                        if (prop.Value.Type == JTokenType.String)
-                        {
-                            var strVal = prop.Value.Value<string>() ?? string.Empty;
-                            if (strVal.StartsWith('<') && strVal.EndsWith('>'))
-                            {
-                                dst[key] = strVal;
-                                continue;
-                            }
-                        }
-
-                        var rawId = prop.Value.Type == JTokenType.Integer
-                            ? prop.Value.Value<int>()
-                            : (int.TryParse(prop.Value.ToString(), out var parsedId) ? parsedId : 0);
-
-                        if (selfEntityId > 0 && rawId == selfEntityId)
-                            dst[key] = "<SELF_ID>";
-                        else if (rawId > 0)
-                        {
-                            var aliasKey = "uid:" + rawId;
-                            if (!playerAliasMap.TryGetValue(aliasKey, out var alias))
-                            {
-                                alias = $"<ALLY_{playerAliasMap.Count + 1}_ID>";
-                                playerAliasMap[aliasKey] = alias;
-                            }
-                            dst[key] = alias;
-                        }
-                        else
-                            dst[key] = "<REDACTED_ID>";
-                        continue;
-                    }
-
-                    dst[key] = SanitizeToken(prop.Value, selfEntityId, selfUsername, playerAliasMap, prop.Name);
-                }
-                return dst;
-            }
-            case JTokenType.Array:
-            {
-                var arr = (JArray)token;
-                var dst = new JArray();
-                // Keep arrays compact (max 8 items per sample)
-                var limit = Math.Min(arr.Count, 8);
-                // A monster's "targets" (ct.m.<id>.targets) lists player names: each becomes <SELF> or an <ALLY_n> alias
-                // (1.8.0 fix: older builds kept other players' names there; legacy samples are cleaned on the next flush).
-                var playerNames = string.Equals(parentKey, "targets", StringComparison.OrdinalIgnoreCase);
-                for (var i = 0; i < limit; i++)
-                {
-                    if (playerNames && arr[i].Type == JTokenType.String)
-                        dst.Add(new JValue(AnonymizePlayerName(arr[i].Value<string>() ?? string.Empty, selfUsername, playerAliasMap)));
-                    else
-                        dst.Add(SanitizeToken(arr[i], selfEntityId, selfUsername, playerAliasMap, parentKey));
-                }
-                return dst;
-            }
-            case JTokenType.String:
-            {
-                var s = token.Value<string>() ?? string.Empty;
-                var sanitized = SanitizeStringValue(s, selfEntityId, selfUsername, playerAliasMap);
-                return new JValue(sanitized);
-            }
-            default:
-                return token;
-        }
-    }
-
-    private static string SanitizeStringValue(
-        string value,
-        int selfEntityId,
-        string? selfUsername,
-        Dictionary<string, string> playerAliasMap)
-    {
-        if (string.IsNullOrEmpty(value))
-            return value;
-
-        var result = PlayerRefRegex.Replace(value, m =>
-        {
-            if (int.TryParse(m.Groups[1].Value, out var uid))
-            {
-                if (selfEntityId > 0 && uid == selfEntityId)
-                    return "p:<SELF>";
-                var key = "uid:" + uid;
-                if (!playerAliasMap.TryGetValue(key, out var alias))
-                {
-                    alias = $"p:<ALLY_{playerAliasMap.Count + 1}>";
-                    playerAliasMap[key] = alias;
-                }
-                return alias;
-            }
-            return "p:<PLAYER>";
-        });
-
-        if (!string.IsNullOrWhiteSpace(selfUsername) &&
-            result.Contains(selfUsername, StringComparison.OrdinalIgnoreCase))
-        {
-            result = Regex.Replace(result, Regex.Escape(selfUsername), "<SELF>", RegexOptions.IgnoreCase);
-        }
-
-        return result;
-    }
-
-    private static string AnonymizePlayerName(
-        string rawName,
-        string? selfUsername,
-        Dictionary<string, string> playerAliasMap)
-    {
-        if (rawName.StartsWith('<') && rawName.EndsWith('>'))
-            return rawName;
-
-        if (!string.IsNullOrWhiteSpace(selfUsername) &&
-            string.Equals(rawName, selfUsername, StringComparison.OrdinalIgnoreCase))
-            return "<SELF>";
-
-        var key = "name:" + rawName;
-        if (!playerAliasMap.TryGetValue(key, out var alias))
-        {
-            alias = $"<ALLY_{playerAliasMap.Count + 1}>";
-            playerAliasMap[key] = alias;
-        }
-        return alias;
-    }
 }
 
 public sealed class PacketSchemaDocument
@@ -980,8 +610,12 @@ public sealed class PacketSchemaDocument
     public string Note { get; set; } = string.Empty;
     public DateTime LastUpdatedUtc { get; set; } = DateTime.UtcNow;
     public int TotalFlushesMerged { get; set; }
+    /// <summary><see cref="ProtocolRegistry.Fingerprint"/> the stored samples were last filtered with.</summary>
+    public string? FilteredWith { get; set; }
     /// <summary>Server command name -> times seen (names and counts only, no payloads).</summary>
     public Dictionary<string, long> CommandCounts { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Every field seen: "in:ct" / "out:loadShop" / "client:world.mondef" -> path -> types, counts, range of game numbers.</summary>
+    public Dictionary<string, Dictionary<string, FieldObservation>> Fields { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, List<PacketSchemaSample>> Categories { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 

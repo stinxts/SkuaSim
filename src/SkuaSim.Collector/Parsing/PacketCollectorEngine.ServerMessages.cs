@@ -11,8 +11,8 @@ namespace SkuaSim.Collector.Parsing;
 /// </summary>
 public sealed partial class PacketCollectorEngine
 {
-    private static readonly HashSet<string> StringMessageCommands = new(StringComparer.Ordinal) { "warning", "server", "multiLoginWarning" };
-    private static readonly string[] JsonMessageFields = { "strMessage", "msg" };
+    private static readonly HashSet<string> StringMessageCommands = new(StringComparer.Ordinal) { "warning", "server", "multiLoginWarning", "notify", "popup", "serverf", "logoutWarning" };
+    private static readonly string[] JsonMessageFields = { "strMessage", "msg", "s" };
 
     // Client commands aimed at other players: a message right after them may name that player, so it is never stored.
     private static readonly HashSet<string> PlayerTargetedClientCommands = new(StringComparer.OrdinalIgnoreCase)
@@ -44,7 +44,7 @@ public sealed partial class PacketCollectorEngine
             ? GameDatabase.NormalizeMapName(parts[6]) ?? string.Empty
             : string.Empty;
         _lastClientCommand = cmd;
-        _lastClientCommandUtc = DateTime.UtcNow;
+        _lastClientCommandUtc = PacketTimeUtc;
         if (string.Equals(cmd, "restRequest", StringComparison.Ordinal))
             NoteRestRequestLocked();
     }
@@ -70,7 +70,9 @@ public sealed partial class PacketCollectorEngine
         }
         if (!StringMessageCommands.Contains(cmd))
             return;
-        var text = string.Join(" | ", strParts.Skip(2).Where(t => t?.Type == JTokenType.String).Select(t => t!.ToString()).Where(s => s.Trim().Length > 0));
+        // popup: [kind, text]; logoutWarning: [text, seconds] (client code). The others are all text.
+        var words = cmd == "popup" ? strParts.Skip(3) : cmd == "logoutWarning" ? strParts.Skip(2).Take(1) : strParts.Skip(2);
+        var text = string.Join(" | ", words.Where(t => t?.Type == JTokenType.String).Select(t => t!.ToString()).Where(s => s.Trim().Length > 0));
         RecordServerMessageLocked(cmd, text);
     }
 
@@ -81,6 +83,8 @@ public sealed partial class PacketCollectorEngine
             NotePlayerNameLocked(unm.ToString());
         foreach (var field in JsonMessageFields)
         {
+            if (field == "s" && cmd != "umsg") // another command's "s" is not a message (gettimes: it can name a player)
+                continue;
             if (dataObj[field] is JValue { Type: JTokenType.String } v && v.ToString().Trim().Length > 0)
                 RecordServerMessageLocked("json:" + cmd, v.ToString());
         }
@@ -91,7 +95,7 @@ public sealed partial class PacketCollectorEngine
         if (string.IsNullOrWhiteSpace(rawText))
             return;
 
-        var recent = (DateTime.UtcNow - _lastClientCommandUtc).TotalSeconds <= PrecedingCommandWindowSeconds;
+        var recent = (PacketTimeUtc - _lastClientCommandUtc).TotalSeconds <= PrecedingCommandWindowSeconds;
         var preceding = recent && _lastClientCommand.Length > 0 ? _lastClientCommand : "none";
         if (PlayerTargetedClientCommands.Contains(preceding) ||
             (preceding.StartsWith("cmd:", StringComparison.Ordinal) && !string.Equals(preceding, "cmd:tfer", StringComparison.OrdinalIgnoreCase)))
@@ -100,7 +104,14 @@ public sealed partial class PacketCollectorEngine
             return;
         }
 
+        if (BroadcastKinds.Contains(kind) && SocialWords.IsMatch(rawText))
+        {
+            SessionServerMessagesSkipped++;
+            return;
+        }
         var text = AnonymizeServerMessage(rawText, _selfUsername, _knownPlayerNames);
+        if (BroadcastKinds.Contains(kind))
+            text = LeadingName.Replace(text, "<PLAYER>");
         if (text.Length == 0)
             return;
         var key = kind + "|" + text;
@@ -118,6 +129,19 @@ public sealed partial class PacketCollectorEngine
             CapturedServerMessage.AddCount(msg.TargetMaps, _lastJoinTargetMap);
         SessionServerMessagesCaptured++;
     }
+
+    /// <summary>
+    /// Lines that can be about a player the Collector never met in a room. The name at the start of "Somebody has won…" is
+    /// masked by its position, and lines about parties, guilds, friends, duels or trades are not stored.
+    /// </summary>
+    private static readonly HashSet<string> BroadcastKinds = new(StringComparer.Ordinal) { "notify", "popup", "serverf", "json:umsg" };
+
+    private static readonly Regex SocialWords = new(@"\b(party|guild|friend|friends|duel|trade|whisper|invite[ds]?|ignore[ds]?)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex LeadingName = new(
+        @"^(?!(?:You|Your|This|That|It|There|Item|Items|Quest|Server|AQW|Map|Room|Monster|Boss|The|A|An)\b)[^<\s]\S*(?=\s+(?:has|have|had|is|was|just|won|wins|joined|left|got|received|found|defeated|killed|opened|sent|wants|challenged|accepted|declined)\b)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly Regex DoubleQuoted = new("\"[^\"]{0,120}\"", RegexOptions.Compiled);
     private static readonly Regex SingleQuoted = new(@"(?<=^|[\s(\[])'[^']{1,120}'(?=$|[\s.,!?:;)\]])", RegexOptions.Compiled);
