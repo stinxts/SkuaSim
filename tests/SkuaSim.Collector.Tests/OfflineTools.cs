@@ -32,7 +32,7 @@ internal static class OfflineTools
         JObject root;
         using (var reader = new JsonTextReader(File.OpenText(samplesPath)) { DateParseHandling = DateParseHandling.None })
             root = JObject.Load(reader);
-        var byCommand = ((JObject)root["Categories"]!).Properties().Where(p => p.Name.StartsWith("proto_", StringComparison.Ordinal) || p.Name.StartsWith("combat", StringComparison.OrdinalIgnoreCase))
+        var byCommand = ((JObject)root["Categories"]!).Properties().Where(p => !p.Name.StartsWith("skeleton_", StringComparison.Ordinal))
             .SelectMany(p => p.Value.OfType<JObject>())
             .Where(s => s["Payload"] is JObject payload && payload["cmd"]?.Type == JTokenType.String && !payload["cmd"]!.ToString().StartsWith('<'))
             .GroupBy(s => s["Payload"]!["cmd"]!.ToString())
@@ -47,6 +47,10 @@ internal static class OfflineTools
                 engine.SchemaSampler.Enabled = false;
                 if (archive)
                     engine.Archive = new RawPacketArchive(Path.Combine(Path.GetTempPath(), "skuasim-bench-never-flushed"), "bench");
+                // A room and the class of the samples first, so the combat path really finds its monsters.
+                foreach (var context in new[] { "moveToArea", "updateClass" })
+                    if (byCommand.TryGetValue(context, out var first))
+                        engine.ProcessExtensionPacketJObject(first[0]);
                 void Feed(int count)
                 {
                     for (var i = 0; i < count; i++)
