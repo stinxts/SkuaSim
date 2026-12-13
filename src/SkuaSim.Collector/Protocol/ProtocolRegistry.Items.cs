@@ -42,14 +42,16 @@ public static partial class ProtocolRegistry
 
         // ---- Quests ----
         Command(In, "ccqr", ItemsOwner, "quest turn-in result; rewardObj is the base reward times the batch size");
-        Fields(In, "ccqr", Game, "cmd", "QuestID", "bSuccess", "msg", "sName", "rewardObj.typ", "rewardObj.intExp",
+        // "msg" and "strMessage" of these answers are free server text, which can name a player: they stay unregistered (type
+        // and size only). Their reasons are counted as masked templates (AnonymizeServerMessage).
+        Fields(In, "ccqr", Game, "cmd", "QuestID", "bSuccess", "sName", "rewardObj.typ", "rewardObj.intExp",
             "rewardObj.intGold", "rewardObj.intCoins", "rewardObj.iCP", "rewardObj.iRep", "rewardObj.FactionID");
 
         Command(In, "turnIn", ItemsOwner, "items taken by a turn-in (only the key is sampled; format of sItems not seen yet)");
         Fields(In, "turnIn", Game, "cmd", "sItems");
 
         Command(In, "acceptQuest", ItemsOwner);
-        Fields(In, "acceptQuest", Game, "cmd", "QuestID", "bSuccess", "msg");
+        Fields(In, "acceptQuest", Game, "cmd", "QuestID", "bSuccess");
 
         Command(In, "updateQuest", ItemsOwner, "story progress of the account", countOnly: true);
 
@@ -70,7 +72,7 @@ public static partial class ProtocolRegistry
         foreach (var cmd in new[] { "dropItem", "addItems" })
         {
             Command(In, cmd, ItemsOwner);
-            Fields(In, cmd, Game, "cmd", "msg", "items.#.iQty");
+            Fields(In, cmd, Game, "cmd", "items.#.iQty");
             Fields(In, cmd, Game, Under("items.#", ItemDefinitionKeys));
             Fields(In, cmd, Account, Under("items.#", OwnedItemStateKeys));
         }
@@ -99,7 +101,7 @@ public static partial class ProtocolRegistry
         Fields(In, "loadShop", Account, Under("shopinfo.items.#", "CharItemID", "iQtyNow", "bBank"));
 
         Command(In, "buyItem", ItemsOwner);
-        Fields(In, "buyItem", Game, "cmd", "ItemID", "iQty", "bitSuccess", "strMessage");
+        Fields(In, "buyItem", Game, "cmd", "ItemID", "iQty", "bitSuccess");
         Fields(In, "buyItem", Account, OwnedItemStateKeys);
 
         Command(In, "sellItem", ItemsOwner);

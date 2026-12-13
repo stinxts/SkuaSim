@@ -180,19 +180,19 @@ public sealed partial class PacketCollectorEngine
             turnIn.PickupRequested = true;
     }
 
+    internal static readonly string[] RefusedItemWarnings = { "Already have a full stack", "Item already in your" };
+
     /// <summary>The server refused an item without naming it ("full stack", "already in your Bank"…).</summary>
     private void NoteRefusedItemWarningLocked(string text)
     {
-        if (_openTurnIns.Count == 0 ||
-            !(text.StartsWith("Already have a full stack", StringComparison.OrdinalIgnoreCase) ||
-              text.StartsWith("Item already in your", StringComparison.OrdinalIgnoreCase)))
+        if (_openTurnIns.Count == 0 || !RefusedItemWarnings.Any(w => text.StartsWith(w, StringComparison.OrdinalIgnoreCase)))
             return;
         var now = PacketTimeUtc;
         var open = _openTurnIns.Where(t => t.AcceptsItemsAt(now)).ToList();
         if (open.Count == 0)
             return;
-        // Millions of these answer pickups; only the ones that concern a turn-in are archived.
-        Archive?.Add(now, PacketDirection.Inbound, "str:warning", _currentMapName, ArgumentObject(new[] { text }), NamesToHideLocked());
+        // Millions of these answer pickups; only that one came during a turn-in is archived, not its text.
+        Archive?.Add(now, PacketDirection.Inbound, "str:warning", _currentMapName, new JObject(), NamesToHideLocked());
         foreach (var turnIn in open)
         {
             if (turnIn.PickupRequested)

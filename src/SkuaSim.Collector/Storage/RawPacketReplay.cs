@@ -84,8 +84,8 @@ public static class RawPacketReplay
         else if (packet.Command.StartsWith("str:", StringComparison.Ordinal))
         {
             var parts = new JArray(packet.Command[4..], "-1");
-            foreach (var arg in ((JObject)packet.Payload).Properties())
-                parts.Add(arg.Value);
+            // The only string packet archived is a refused item during a turn-in, without its text: both texts mean the same.
+            parts.Add(PacketCollectorEngine.RefusedItemWarnings[0]);
             engine.ProcessExtensionPacketJObject(new JObject { ["params"] = new JObject { ["type"] = "str", ["dataObj"] = parts } });
         }
         else

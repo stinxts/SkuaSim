@@ -2193,8 +2193,10 @@ try
                 $"Two flushes add up in the class and in its one level/rank/gear profile; got {idleMerged.Samples} [{Hist(idleMerged)}], profiles {cls.ManaByProfile.Count}");
         }
         var manaText = File.ReadAllText(manaStorePath);
-        Assert(!manaText.Contains("selfname") && !manaText.Contains("4242") && !manaText.Contains("someoneelse"),
-            "The mana data never holds the player name, entity ID or other players' names");
+        // Bounded like tests 17 and 22: a bare "4242" also matches the fraction of a timestamp (".4242123Z") once in a while.
+        var manaLeak = System.Text.RegularExpressions.Regex.Match(manaText, @"(?<![0-9.])4242(?![0-9])|selfname|someoneelse");
+        Assert(!manaLeak.Success,
+            $"The mana data never holds the player name, entity ID or other players' names; found near '{(manaLeak.Success ? manaText.Substring(Math.Max(0, manaLeak.Index - 40), Math.Min(80, manaText.Length - Math.Max(0, manaLeak.Index - 40))) : "")}'");
 
         // A file from before 1.8.0 (no Mana keys) loads with empty buckets.
         var oldClassPath = Path.Combine(tempDir, "pre180.json");
@@ -2237,7 +2239,7 @@ try
                uCounts.Value<long>("keys:uotls:self:cmd,o{intHP,intHPMax,intMP,intMPMax},unm") == 1 &&
                uCounts.Value<long>("keys:uotls:other:cmd,o{intHP,intHPMax,intMP,intMPMax},unm") == 1,
             $"The own uotls is sampled with values and unm redacted; the census splits own/other key sets: {uCounts.ToString(Newtonsoft.Json.Formatting.None)}");
-        Assert(!uText.Contains("selfname") && !uText.Contains("someoneelse") && !uText.Contains("4242"),
+        Assert(!uText.Contains("selfname") && !uText.Contains("someoneelse") && !System.Text.RegularExpressions.Regex.IsMatch(uText, @"(?<![0-9.])4242(?![0-9])"),
             "No player name or entity ID in the samples: monster targets are aliased, the own name redacted");
         var targets = uText.Contains("\"targets\"") ? Newtonsoft.Json.Linq.JToken.Parse(uText).SelectTokens("$..targets").First() : null;
         Assert(targets == null || targets.Values<string>().All(n => n == "<SELF>" || n!.StartsWith("<ALLY_")),
@@ -2391,7 +2393,7 @@ try
                 $"Two flushes add up (the second run's a1 sees $cmc 1 from the first stu); got taken {t.Samples}/{t.DamageSum}, a1 cmc [{string.Join(",", ctxA1.ByManaConsumption.Keys)}]");
         }
         var text = File.ReadAllText(storePath);
-        Assert(!text.Contains("selfname") && !text.Contains("4242"), "The mana context never holds the player name or entity ID");
+        Assert(!text.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(text, @"(?<![0-9.])4242(?![0-9])"), "The mana context never holds the player name or entity ID");
         var quietJson = JObject.Parse(text)["Classes"]!["Mana Context"]!["Mana"]!["ByCause"]![ManaCauses.QuietIdle] as JObject
                         ?? JObject.Parse(text)["Classes"]!["Mana Context"]!["Mana"]!["ByCause"]![ManaCauses.QuietUnknown] as JObject;
         Assert(quietJson != null && quietJson["Context"] == null, "Buckets without a context write no Context key");
@@ -2930,6 +2932,10 @@ try
         Assert(CapturedBenchRoom.Merge(null, rooms).Count == CapturedBenchRoom.MaxRooms, "At most 16 rooms per class");
         Console.WriteLine("   OK: HP by cause with the unexplained part, +3 step period from the timeline, rest flag, breaks, targets per use, test rooms, merge/export/import, bounds");
     }
+
+    QuestEconomyTests.TurnIns(Assert);
+    QuestEconomyTests.ItemsAndMigration(Assert, tempDir);
+    QuestEconomyTests.Archive(Assert, tempDir);
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }
