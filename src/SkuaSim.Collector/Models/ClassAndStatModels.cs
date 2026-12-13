@@ -221,8 +221,11 @@ public sealed class CapturedLevelStatSnapshot
     /// <summary>"_STR", "_INT"…: the base primary stats (without "_"). Null until a full stu packet was seen.</summary>
     public Dictionary<string, int>? BaseStats { get; set; }
 
-    /// <summary>"tempSta": stats given by each piece ("Weapon", "ar", "he", "ba" as sent) → stat → value.</summary>
-    public Dictionary<string, Dictionary<string, int>>? ItemStats { get; set; }
+    /// <summary>
+    /// "tempSta": stats given by each piece ("Weapon", "ar", "he", "ba" as sent) → stat → value. Collectors up to 1.10 rounded
+    /// them to whole numbers, so an old "$thi" 0.1 or "$cai" -0.25 reads 0.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, double>>? ItemStats { get; set; }
 
     /// <summary>"wDPS" of the character's weapon as sent with stu. Null when not seen.</summary>
     public int? WeaponDps { get; set; }

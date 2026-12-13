@@ -156,7 +156,8 @@ public sealed partial class PacketCollectorEngine
                 || _delta.Pvp.Count > 0
                 || _delta.ServerMessages.Count > 0
                 || _delta.RoomCaps.Count > 0
-                || !_delta.Economy.IsEmpty();
+                || !_delta.Economy.IsEmpty()
+                || !_delta.CombatWorld.IsEmpty;
         }
     }
 
@@ -230,7 +231,8 @@ public sealed partial class PacketCollectorEngine
                     SchemaSampler.TryCaptureStringPacket(strParts, _selfPlayerEntityId, _selfUsername, _currentMapName);
                     HandleStringMessageLocked(strParts);
                     if (string.Equals(strParts[0]!.ToString(), "respawnMon", StringComparison.Ordinal))
-                        HandleRespawnMon(strParts, PacketTimeUtc);
+                        HandleRespawnMon(strParts, CombatClockUtc());
+                    HandleCombatWorldStringLocked(strParts);
                 }
             }
             return;
@@ -351,6 +353,7 @@ public sealed partial class PacketCollectorEngine
                     HandleEconomyPacketLocked(cmd, dataObj);
                     break;
             }
+            HandleCombatWorldPacketLocked(cmd, dataObj);
         }
     }
 
@@ -913,7 +916,7 @@ public sealed partial class PacketCollectorEngine
         // 4. Animations / special boss messages "anims" (captures non-generic animStr and msg)
         if (dataObj["anims"] is JArray animsArray)
         {
-            HandleCombatAnimations(animsArray, now, monsterAurasThisTick);
+            HandleCombatAnimations(dataObj, animsArray, now, monsterAurasThisTick);
         }
 
         // 5. Monster HP state updates "m"
@@ -1562,7 +1565,7 @@ public sealed partial class PacketCollectorEngine
 
     private void RegisterMonsterKillInternal(int monMapId)
     {
-        var now = PacketTimeUtc;
+        var now = CombatClockUtc();
         if (_mapMonsters.TryGetValue(monMapId, out var active))
         {
             // Deduplicate if both "ct.m" and MonsterKilledMessage report the same death within 400ms
@@ -2122,6 +2125,7 @@ public sealed partial class PacketCollectorEngine
             _currentCell = cell;
         if (!string.IsNullOrWhiteSpace(pad))
             _currentPad = pad;
+        NotePositionChangeLocked();
 
         if (string.IsNullOrEmpty(normMap) || string.IsNullOrWhiteSpace(cell))
             return;

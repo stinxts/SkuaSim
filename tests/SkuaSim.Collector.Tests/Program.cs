@@ -14,6 +14,9 @@ AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
     return File.Exists(p) ? Assembly.LoadFrom(p) : null;
 };
 
+if (OfflineTools.TryRun(args))
+    return;
+
 void Assert(bool condition, string message)
 {
     if (!condition)
@@ -1479,7 +1482,7 @@ try
 
     Assert(Sum(fileDeltas, d => Mon(d, "id:170", m => m.CreditedKills)) == 1 && Sum(fileDeltas, d => Drop(d, "id:170", 898, s => s.CreditedDropEvents)) == 1,
         "Two collectors sharing the journal file count one kill");
-    Assert(journalMidway.Contains("chaoscrypt-95968") && journalMidway.Contains(f1.ClientToken) && !File.ReadAllText(journalPath).Contains("chaoscrypt-95968"),
+    Assert(journalMidway.Contains("chaoscrypt-95968") && journalMidway.Contains(f1.ClientToken) && JObject.Parse(File.ReadAllText(journalPath))["Kills"] is JArray { Count: 0 },
         "The journal file holds the open kill (room + anonymous tokens) and is emptied once it is counted");
     Console.WriteLine($"   OK: {knightKills} knight kills from 12 credits, shared drop counted once, quest union, file journal");
 
@@ -2936,6 +2939,7 @@ try
     QuestEconomyTests.TurnIns(Assert);
     QuestEconomyTests.ItemsAndMigration(Assert, tempDir);
     QuestEconomyTests.Archive(Assert, tempDir);
+    CombatWorldTests.Run(tempDir);
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }

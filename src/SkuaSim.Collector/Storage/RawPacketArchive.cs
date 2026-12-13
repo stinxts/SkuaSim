@@ -166,7 +166,7 @@ public sealed class RawPacketArchive : IDisposable
             Maintain();
         var now = DateTime.UtcNow;
         // Open for the whole life of the file and never shared for writing: a file that can be opened for writing has no owner.
-        _file = new FileStream(Path.Combine(_directory, FormattableString.Invariant($"raw_{now:yyyyMMdd-HHmmss}_{_session}_{++_part:0000}.jsonl")),
+        _file = new FileStream(Path.Combine(_directory, FormattableString.Invariant($"raw_{now:yyyyMMdd-HHmmssfff}_{_session}_{++_part:0000}.jsonl")),
             FileMode.CreateNew, FileAccess.Write, FileShare.Read);
         var header = new JObject { ["format"] = FormatVersion, ["session"] = _session, ["part"] = _part, ["collector"] = _collectorVersion };
         _file.Write(Encoding.UTF8.GetBytes(header.ToString(Formatting.None) + "\n"));

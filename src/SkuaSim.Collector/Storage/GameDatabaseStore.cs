@@ -138,6 +138,7 @@ public sealed partial class GameDatabaseStore
             GameDatabaseMigrations.MigrateToCurrent(current, SafeHints());
         }
         MergeInto(current, batch);
+        MaskStoredGameTexts(current);
         current.TotalFlushesMerged += flushes;
         current.LastUpdatedUtc = DateTime.UtcNow;
 
@@ -602,6 +603,7 @@ public sealed partial class GameDatabaseStore
 
         // 6. Merge Classes & Enhancements
         MergeClassesAndEnhancements(target, source);
+        (target.CombatWorld ??= new()).Merge(source.CombatWorld);
 
         // 7. AQW XP table (level -> XP to next level; fixed game data)
         target.XpToNextLevel ??= new();

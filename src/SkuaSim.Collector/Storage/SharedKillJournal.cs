@@ -75,6 +75,9 @@ public sealed class KillJournalState
     public List<SharedKill> Kills { get; set; } = new();
     public long NextId { get; set; }
 
+    /// <summary>Which collectors are in which room cell (<see cref="RoomPresenceRules"/>).</summary>
+    public List<RoomPresence> Presence { get; set; } = new();
+
     /// <summary>
     /// Adds a client's credited kill: joins the open kill of that room and MonMapID, or opens a new one. A client that
     /// is already in the open kill is credited with a new death (it missed the respawn), so that kill is closed first.

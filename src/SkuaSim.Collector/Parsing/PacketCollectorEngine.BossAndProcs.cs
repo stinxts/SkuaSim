@@ -298,7 +298,7 @@ public sealed partial class PacketCollectorEngine
         return proc;
     }
 
-    private void HandleCombatAnimations(JArray animsArray, DateTime now, HashSet<string> monsterAurasThisTick)
+    private void HandleCombatAnimations(JObject dataObj, JArray animsArray, DateTime now, HashSet<string> monsterAurasThisTick)
     {
         foreach (var anim in animsArray.OfType<JObject>())
         {
@@ -321,6 +321,7 @@ public sealed partial class PacketCollectorEngine
 
             if (!string.IsNullOrWhiteSpace(msg))
             {
+                msg = MaskGameTextLocked(msg, dataObj, targetMon.Name);
                 targetMon.SpecialMessages[msg] = targetMon.SpecialMessages.GetValueOrDefault(msg) + 1;
                 if (msg.Contains("counter attack", StringComparison.OrdinalIgnoreCase))
                     targetMon.Combat.CounterAttacksObserved++;

@@ -1,0 +1,91 @@
+using System.Diagnostics;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using SkuaSim.Collector.Models;
+using SkuaSim.Collector.Parsing;
+using SkuaSim.Collector.Storage;
+
+/// <summary>
+/// Developer modes of this runner, on files given by path:
+/// <c>--bench packet_schemas.json</c> (cost per packet), <c>--migrate copy-of-gamedata.json</c> (what a migration changes; never
+/// give it the live file) and <c>--replay archive-folder out.json</c> (the raw archive through the current parsers).
+/// </summary>
+internal static class OfflineTools
+{
+    public static bool TryRun(string[] args)
+    {
+        switch (args)
+        {
+            case ["--bench", var samples]: Bench(samples); return true;
+            case ["--migrate", var copy]: Migrate(copy); return true;
+            case ["--replay", var archive, var output]:
+                File.WriteAllText(output, JsonConvert.SerializeObject(RawPacketReplay.Rebuild(archive), Formatting.Indented));
+                Console.WriteLine($"Written: {output}");
+                return true;
+            default: return false;
+        }
+    }
+
+    /// <summary>Feeds the stored samples of each command again and again; placeholders are dropped, numbers stay real.</summary>
+    private static void Bench(string samplesPath)
+    {
+        JObject root;
+        using (var reader = new JsonTextReader(File.OpenText(samplesPath)) { DateParseHandling = DateParseHandling.None })
+            root = JObject.Load(reader);
+        var byCommand = ((JObject)root["Categories"]!).Properties().Where(p => p.Name.StartsWith("proto_", StringComparison.Ordinal) || p.Name.StartsWith("combat", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(p => p.Value.OfType<JObject>())
+            .Where(s => s["Payload"] is JObject payload && payload["cmd"]?.Type == JTokenType.String && !payload["cmd"]!.ToString().StartsWith('<'))
+            .GroupBy(s => s["Payload"]!["cmd"]!.ToString())
+            .ToDictionary(g => g.Key, g => g.Select(s => new JObject { ["params"] = new JObject { ["type"] = "json", ["dataObj"] = s["Payload"]!.DeepClone() } }).ToList());
+
+        Console.WriteLine($"{"command",-18}{"samples",8}{"archive",9}{"us/packet",11}{"KB/packet",11}");
+        foreach (var (command, packets) in byCommand.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            foreach (var archive in new[] { false, true })
+            {
+                var engine = new PacketCollectorEngine { KillJournal = null };
+                engine.SchemaSampler.Enabled = false;
+                if (archive)
+                    engine.Archive = new RawPacketArchive(Path.Combine(Path.GetTempPath(), "skuasim-bench-never-flushed"), "bench");
+                void Feed(int count)
+                {
+                    for (var i = 0; i < count; i++)
+                        engine.ProcessExtensionPacketJObject(packets[i % packets.Count]);
+                }
+                Feed(2000);
+                engine.TakeDeltaSnapshot();
+                var allocated = GC.GetAllocatedBytesForCurrentThread();
+                var watch = Stopwatch.StartNew();
+                Feed(5000);
+                watch.Stop();
+                allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+                Console.WriteLine($"{command,-18}{packets.Count,8}{(archive ? "on" : "off"),9}{watch.Elapsed.TotalMicroseconds / 5000,11:F1}{allocated / 5000.0 / 1024,11:F1}");
+                if (!archive && !RawPacketArchive.Accepts(SkuaSim.Collector.Protocol.PacketDirection.Inbound, command))
+                    break;
+            }
+        }
+    }
+
+    private static void Migrate(string copy)
+    {
+        var before = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(copy))!;
+        var watch = Stopwatch.StartNew();
+        var after = new GameDatabaseStore(copy).FlushDelta(new GameDatabase());
+        Console.WriteLine($"v{before.SchemaVersion} -> v{after.SchemaVersion} in {watch.Elapsed.TotalSeconds:F1} s; file {new FileInfo(copy).Length / 1e6:F1} MB; backups: {string.Join(", ", Directory.GetFiles(Path.GetDirectoryName(copy)!, "*backup*").Select(Path.GetFileName))}");
+        Console.WriteLine(after.MigrationLog.LastOrDefault());
+        Console.WriteLine($"quests {before.Quests.Count}/{after.Quests.Count}, monsters {before.Monsters.Count}/{after.Monsters.Count}, items {before.Items.Count}/{after.Items.Count}, classes {before.Classes.Count}/{after.Classes.Count}, shops {before.Shops.Count}/{after.Shops.Count}");
+        foreach (var (id, quest) in after.Quests)
+        {
+            var old = before.Quests[id].ObservedReward;
+            if (old != null && (old.Gold != quest.ObservedReward!.Gold || old.Exp != quest.ObservedReward.Exp))
+                Console.WriteLine($"  reward of {id}: gold {old.Gold} -> {quest.ObservedReward.Gold}, XP {old.Exp} -> {quest.ObservedReward.Exp}");
+        }
+        var changed = 0;
+        foreach (var (key, monster) in before.Monsters)
+            foreach (var (item, drop) in monster.Drops)
+                if (after.Monsters[key].Drops[item] is var now && (now.EstimatedDropChance != drop.EstimatedDropChance || now.CreditedDropEvents != drop.CreditedDropEvents))
+                    if (changed++ < 10)
+                        Console.WriteLine($"  drop {key}/{item}: {drop.EstimatedDropChance} ({drop.RateSource}) -> {now.EstimatedDropChance} ({now.RateSource})");
+        Console.WriteLine($"drop rates changed: {changed}");
+    }
+}

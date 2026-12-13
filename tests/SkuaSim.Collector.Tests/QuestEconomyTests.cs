@@ -284,6 +284,7 @@ internal static class QuestEconomyTests
 
         // Over the limit the oldest files go, and every file reads alone.
         next.Dispose();
+        dir = Path.Combine(directory, "small");
         var small = new RawPacketArchive(dir, "test", totalBytes: 3000, fileBytes: 2000);
         for (var i = 0; i < 40; i++)
         {
@@ -292,8 +293,9 @@ internal static class QuestEconomyTests
         }
         small.Dispose();
         var files = new DirectoryInfo(dir).GetFiles("raw_*");
-        assert(files.Sum(f => f.Length) <= 3000 + 4000 && files.Length < 43 && files.All(f => RawPacketReplay.Read(f.FullName).All(p => p.Payload["quests"]?["8814"]?["sName"] != null)),
-            "The size limit holds and each file carries its own definitions");
+        assert(files.Where(f => f.Name.EndsWith(".gz")).Sum(f => f.Length) <= 3000 && files.Length is > 0 and < 20 &&
+               files.Max(f => RawPacketReplay.Read(f.FullName).Max(p => p.Utc)) == T0.AddSeconds(39) && files.All(f => RawPacketReplay.Read(f.FullName).All(p => p.Payload["quests"]?["8814"]?["sName"] != null)),
+            $"The size limit holds for finished files ({string.Join(",", files.Select(f => f.Length))}) and each file carries its own definitions");
         Console.WriteLine("   OK: redacted, one file per client, definitions once, compressed leftovers, size limit, replay = live result");
     }
 }
