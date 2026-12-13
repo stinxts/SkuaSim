@@ -103,7 +103,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
 
         RegisterMessengerHandlers();
 
-        _processExitHandler = (_, _) => FlushSafe();
+        _processExitHandler = (_, _) => FinishSession();
         AppDomain.CurrentDomain.ProcessExit += _processExitHandler;
 
         try
@@ -150,10 +150,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
 
         try
         {
+            FinishSession();
             _cts?.Cancel();
-            _workChannel?.Writer.TryComplete();
-            if (_workerTask != null)
-                Task.WaitAny(new[] { _workerTask }, TimeSpan.FromSeconds(2));
         }
         catch { }
         finally
@@ -162,8 +160,19 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
             _cts = null;
         }
 
-        FlushSafe();
         Log("[SkuaSim Collector] Passive data collector stopped and data saved.");
+    }
+
+    /// <summary>Handles the packets still queued (up to 3 s), then saves everything, also what a periodic flush leaves out.</summary>
+    private void FinishSession()
+    {
+        _workChannel?.Writer.TryComplete();
+        // The queue is closed, so a finished worker means it is empty; only then may this thread touch the ingress.
+        if (_workerTask == null || _workerTask.Wait(TimeSpan.FromSeconds(3)))
+            _engine.CloseIngress();
+        else
+            _engine.SchemaSampler.CountCommand("dropped:queue-not-finished");
+        FlushSafe(final: true);
     }
 
     private void RegisterMessengerHandlers()
@@ -188,11 +197,13 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         if (!IsCollectingActive() || args == null || args.Length == 0)
             return;
 
+        // This runs on the Flash thread, as the packet arrives: the worker may handle it later.
+        var arrivalUtc = DateTime.UtcNow;
         if (string.Equals(name, "pext", StringComparison.Ordinal))
         {
             if (args[0] is string rawJson && !string.IsNullOrWhiteSpace(rawJson))
             {
-                EnqueueWork(() => _engine.ProcessExtensionPacketJson(rawJson));
+                EnqueueWork(() => _engine.ReceiveExtensionPacket(rawJson, arrivalUtc));
                 if (rawJson.Contains("\"updateClass\"", StringComparison.Ordinal) ||
                     rawJson.Contains("\"equipItem\"", StringComparison.Ordinal) ||
                     rawJson.Contains("\"sAct\"", StringComparison.Ordinal))
@@ -208,15 +219,15 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         }
         else if (string.Equals(name, "packetFromServer", StringComparison.Ordinal))
         {
-            // Raw server messages; only SmartFox XML system messages are read (room caps, step 1: sampled, not stored).
-            if (args[0] is string rawServer && rawServer.StartsWith("<", StringComparison.Ordinal))
-                EnqueueWork(() => _engine.ProcessServerXml(rawServer));
+            // Raw messages of both ways: they prove that a "pext" came from the server, and XML ones are read here.
+            if (args[0] is string rawServer)
+                EnqueueWork(() => _engine.ReceiveRawMessage(rawServer, arrivalUtc));
         }
         else if (string.Equals(name, "packet", StringComparison.Ordinal))
         {
             if (args[0] is string rawPacket && !string.IsNullOrWhiteSpace(rawPacket))
             {
-                EnqueueWork(() => _engine.ProcessClientPacket(rawPacket));
+                EnqueueWork(() => _engine.AtPacketTime(arrivalUtc, () => _engine.ProcessClientPacket(rawPacket)));
                 if (rawPacket.Contains("%mtcid%", StringComparison.Ordinal))
                     ScheduleCellNumberCheck(rawPacket);
             }
@@ -440,7 +451,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
     /// </summary>
     private void ScheduleCellNumberCheck(string rawPacket)
     {
-        var parts = rawPacket.Split('%', StringSplitOptions.RemoveEmptyEntries);
+        var parts = PacketCollectorEngine.SplitClientPacket(rawPacket);
         if (parts.Length < 5 || !string.Equals(parts[2], "mtcid", StringComparison.Ordinal) || !int.TryParse(parts[4], out var number))
             return;
         var token = _cts?.Token ?? CancellationToken.None;
@@ -464,6 +475,25 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                 // Never propagate exceptions from background reads
             }
         }, token);
+    }
+
+    // Client objects still to probe this session (key names and types only), with the tries left for an empty one.
+    private readonly Queue<(string Path, int Tries)> _clientProbes =
+        new(Protocol.ProtocolRegistry.ClientMemoryObjects.Select(path => (path, 5)));
+
+    /// <summary>
+    /// Reads one plain object of the client per flush and registers its key names and types, once per session: fields the
+    /// packets do not show. Read-only, nothing is sent and no value is kept.
+    /// </summary>
+    private void ProbeClientMemory(IScriptInterface bot)
+    {
+        if (!_engine.SchemaSampler.Enabled || !_clientProbes.TryDequeue(out var probe))
+            return;
+        string? raw = null;
+        try { raw = bot.Flash?.GetGameObject(probe.Path); }
+        catch { /* the client is changing maps */ }
+        if (!_engine.SchemaSampler.ObserveClientObject(probe.Path, raw) && probe.Tries > 1)
+            _clientProbes.Enqueue((probe.Path, probe.Tries - 1));
     }
 
     private void SchedulePlayerStateRefresh(int delayMs)
@@ -531,9 +561,10 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                     {
                         work();
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        // Swallow individual packet parsing errors to keep worker alive
+                        // One packet that fails must not stop the worker; the census shows that it was lost.
+                        _engine.SchemaSampler.CountCommand("dropped:handler-error:" + ex.GetType().Name);
                     }
                 }
             }
@@ -562,6 +593,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                     CaptureLivePlayerSnapshot(_bot);
                     SyncActiveQuests(_bot);
                     SamplePlayerCount(_bot);
+                    ProbeClientMemory(_bot);
                     await Task.Delay(150, token).ConfigureAwait(false);
                 }
                 FlushSafe();
@@ -605,14 +637,16 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         }
     }
 
-    public GameDatabase? FlushSafe()
+    public GameDatabase? FlushSafe() => FlushSafe(final: false);
+
+    private GameDatabase? FlushSafe(bool final)
     {
         try
         {
             var store = _store ?? CreateStore();
             _store = store;
 
-            if (_engine.SchemaSampler.HasPendingFlush)
+            if (final ? _engine.SchemaSampler.HasUnsavedData : _engine.SchemaSampler.HasPendingFlush)
             {
                 try
                 {
@@ -623,8 +657,15 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                         .Where(d => !string.IsNullOrWhiteSpace(d))
                         .Select(d => Path.Combine(d!, "packet_schemas.json"));
                     _engine.SchemaSampler.FlushToFiles(primarySchema, mirrorSchemas);
+                    _lastSchemaProblem = null;
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    // The sampler keeps what is pending and never replaces a file it cannot read.
+                    if (_lastSchemaProblem != ex.Message)
+                        Log($"[SkuaSim Collector] packet_schemas.json not saved, samples kept in memory: {ex.Message}");
+                    _lastSchemaProblem = ex.Message;
+                }
             }
 
             ImportArmyMapCapsIfChanged();
@@ -653,6 +694,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
     }
 
     private volatile string? _lastFlushProblem;
+    private volatile string? _lastSchemaProblem;
     private volatile string? _lastStoreWarning;
 
     private void OnMenuButtonClicked()
@@ -686,6 +728,11 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                 var saveProblem = store.HasPendingDelta && _lastFlushProblem is { } p
                     ? $"WARNING: the last save failed; the data is kept in memory and retried every flush.\n{p}\n\n"
                     : "";
+                if (_lastSchemaProblem is { } schemaProblem)
+                    saveProblem += $"WARNING: packet_schemas.json was not saved (nothing was written over it).\n{schemaProblem}\n\n";
+                var coverage = _engine.SchemaSampler.LastCoverage is { } c
+                    ? $"• Protocol: {c.NewCommands} new commands, {c.NewFields} new fields ({Diagnostics.PacketSchemaSampler.CoverageFileName})\n"
+                    : "";
                 var summary =
                     saveProblem +
                     $"Status: {(active ? "ACTIVE (Collecting in background)" : "PAUSED")}\n\n" +
@@ -696,7 +743,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                     $"• Captured Shops: {db.Shops.Count}\n" +
                     $"• Captured Quests: {db.Quests.Count}\n" +
                     $"• Captured Classes: {db.Classes.Count} ({db.Procs.Count} procs)\n" +
-                    $"• Packet Schemas: {(_engine.SchemaSampler.Enabled ? $"ON ({_engine.SchemaSampler.TotalSamplesCaptured} session samples)" : "OFF")}\n\n" +
+                    $"• Packet Schemas: {(_engine.SchemaSampler.Enabled ? $"ON ({_engine.SchemaSampler.TotalSamplesCaptured} session samples)" : "OFF")}\n{coverage}\n" +
                     $"=== Current Session (PID {Environment.ProcessId}) ===\n" +
                     $"• Processed Packets: {_engine.SessionPacketsProcessed}\n" +
                     $"• Visited Maps: {_engine.SessionMapsVisited}\n" +

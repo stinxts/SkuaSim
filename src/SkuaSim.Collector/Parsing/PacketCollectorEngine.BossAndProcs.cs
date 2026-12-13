@@ -15,7 +15,9 @@ public sealed partial class PacketCollectorEngine
     private int _lastSelfHp = -1;
     private DateTime _lastSelfHpUtc = DateTime.MinValue;
 
-    public PacketSchemaSampler SchemaSampler { get; } = new();
+    public PacketSchemaSampler SchemaSampler { get; }
+
+    public PacketCollectorEngine() => SchemaSampler = new PacketSchemaSampler { KnownPlayers = _knownPlayerNames };
 
     private static bool IsAuraOnlyAction(JObject act)
     {

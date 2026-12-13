@@ -17,7 +17,7 @@ public sealed partial class GameDatabaseStore
 
     /// <summary>
     /// Writes <c>skuasim_share_&lt;date&gt;.zip</c> with a sanitized copy of gamedata.json (+ packet_schemas.json when
-    /// present) and a manifest. Sanitized: every date is cut to the day (no play times), the migration log (local
+    /// present, filtered again by the protocol registry) and a manifest. Sanitized: every date is cut to the day (no play times), the migration log (local
     /// file names) is dropped, and a random per-install contributor ID is added so a later export from the same
     /// tester replaces this one instead of counting its kills twice. The file never had account names, inventories,
     /// chat or IPs.
@@ -40,8 +40,8 @@ public sealed partial class GameDatabaseStore
             var schemas = Path.Combine(dataDir, "packet_schemas.json");
             if (File.Exists(schemas))
             {
-                try { WriteEntry(archive, "packet_schemas.json", File.ReadAllText(schemas, Encoding.UTF8)); }
-                catch { /* being written by another client: skip it */ }
+                try { WriteEntry(archive, "packet_schemas.json", Diagnostics.PacketSchemaSampler.RedactDocument(File.ReadAllText(schemas, Encoding.UTF8))); }
+                catch { /* unreadable, or being written by another client: it stays out of the package */ }
             }
 
             var manifest = new

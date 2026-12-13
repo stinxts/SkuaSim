@@ -84,7 +84,7 @@ public sealed partial class PacketCollectorEngine
                 _currentClassName = trimmed;
                 _classSyncPending = false;
             }
-            if (level > 0)
+            if (level > 0 && !_clientLevelFaked) // see ReceiveExtensionPacket: a script can make the client show level 100
                 _currentLevel = Math.Clamp(level, 1, 100);
             if (maxHealth > 0)
                 _currentMaxHealth = _selfMaxHp = maxHealth;
