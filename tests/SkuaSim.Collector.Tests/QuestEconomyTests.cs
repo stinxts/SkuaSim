@@ -171,6 +171,90 @@ internal static class QuestEconomyTests
         Console.WriteLine("   OK: one count per server answer, offers before/after the ccqr, zero-item, quick, batch, chosen, contested, blocked, refused, unanswered, across a flush");
     }
 
+    /// <summary>
+    /// The worker can be late: packets keep their arrival time, the save timer may run while some are still queued, and other
+    /// clients go on. The result must be the one of a worker that is never late.
+    /// </summary>
+    public static void LateQueue(Action<bool, string> assert)
+    {
+        Console.WriteLine("27. Testing a late work queue (same windows, saves in between, shared kills of a late client)...");
+        const string room = """{"cmd":"moveToArea","strMapName":"streamwar","areaName":"streamwar-1","mondef":[{"MonID":1,"strMonName":"A","intLevel":5,"intHPMax":10},{"MonID":2,"strMonName":"B","intLevel":5,"intHPMax":10}],"monmap":[{"MonMapID":1,"strFrame":"r1"},{"MonMapID":2,"strFrame":"r1"}],"monbranch":[{"MonMapID":1,"MonID":1,"intHP":10,"intHPMax":10},{"MonMapID":2,"MonID":2,"intHP":10,"intHPMax":10}]}""";
+        static string Dead(int id) => "{\"cmd\":\"ct\",\"m\":{\"" + id + "\":{\"intHP\":0}}}";
+        static string Credit(int id) => "{\"cmd\":\"addGoldExp\",\"typ\":\"m\",\"intExp\":0,\"intGold\":0,\"id\":" + id + "}";
+        (double Ms, string Packet)[] packets =
+        {
+            (0, room), (1000, Dead(1)), (1000, Credit(1)), (1100, TreasureChest),       // a clean kill with its drop
+            (9000, Dead(1)), (9000, Credit(1)), (9200, Dead(2)), (9200, Credit(2)),     // two kills 200 ms apart: ambiguous
+            (9300, TreasureChest), (20_000, TreasureChest)                              // discarded; and one without a kill
+        };
+        GameDatabase Play(bool savesBetween, bool tellQueue)
+        {
+            var s = new Session();
+            var total = new GameDatabase();
+            var left = packets.Length;
+            if (tellQueue)
+                s.Engine.WorkQueued = () => left > 0;
+            foreach (var (ms, packet) in packets)
+            {
+                s.In(ms, packet); // handled now, months after T0: as late as it gets
+                left--;
+                if (savesBetween)
+                    GameDatabaseStore.MergeInto(total, s.Engine.TakeDeltaSnapshot());
+            }
+            GameDatabaseStore.MergeInto(total, s.End(60_000));
+            return total;
+        }
+        static string Facts(GameDatabase db) => string.Join("; ", db.Monsters.Values.OrderBy(m => m.Key, StringComparer.Ordinal).Select(m =>
+            $"{m.Key} credited {m.CreditedKills} ambiguous {m.AmbiguousCreditedKills} chest {m.Drops.GetValueOrDefault(8940)?.CreditedDropEvents ?? 0}")) +
+            $"; unexplained {db.Economy.Unattributed.GetValueOrDefault(8940)?.Count ?? 0}";
+        var onTime = Facts(Play(savesBetween: false, tellQueue: true));
+        assert(onTime == "id:1 credited 1 ambiguous 1 chest 1; id:2 credited 0 ambiguous 1 chest 0; unexplained 1", $"On time: {onTime}");
+        assert(Facts(Play(savesBetween: true, tellQueue: true)) == onTime, $"Saves while packets are queued change nothing; got {Facts(Play(true, true))}");
+        assert(Facts(Play(savesBetween: true, tellQueue: false)) != onTime, "Without knowing about the queue the save timer closes windows too early (what this test guards)");
+
+        // Two clients see the same deaths; the second handles everything 3 s later, after the respawn and the next death.
+        var journal = new InMemoryKillJournal();
+        var wall = T0;
+        var clients = new[] { new Session(), new Session() };
+        foreach (var c in clients)
+        {
+            c.Engine.KillJournal = journal;
+            c.Engine.PresenceClockUtc = () => wall;
+            c.Engine.PresenceRunner = action => action();
+        }
+        void Death(Session c, double ms)
+        {
+            c.In(ms, Dead(1));
+            c.In(ms, Credit(1));
+            c.In(ms + 100, TreasureChest);
+        }
+        void Respawn(Session c, double ms) => c.Engine.AtPacketTime(T0.AddMilliseconds(ms), () => c.Engine.ProcessExtensionPacketJObject(
+            JObject.Parse("""{"params":{"type":"str","dataObj":["respawnMon","-1","1"]}}""")));
+        foreach (var c in clients) c.In(0, room);
+        wall = T0.AddMilliseconds(1000); Death(clients[0], 1000);
+        wall = T0.AddMilliseconds(2500); Respawn(clients[0], 2500);
+        wall = T0.AddMilliseconds(3000); Death(clients[0], 3000);
+        wall = T0.AddMilliseconds(6000); Death(clients[1], 1000); Respawn(clients[1], 2500); Death(clients[1], 3000);
+        wall = T0.AddMilliseconds(30_000);
+        var shared = new GameDatabase();
+        foreach (var c in clients) GameDatabaseStore.MergeInto(shared, c.End(30_000));
+        var a = shared.Monsters["id:1"];
+        assert(a.CreditedKills == 2 && a.Drops[8940].CreditedDropEvents == 2 && shared.DropAttribution["kills:shared_clients:2"] == 2 && !shared.DropAttribution.ContainsKey("drops:shared_late"),
+            $"A late client joins the right deaths: {Facts(shared)}; {string.Join(", ", shared.DropAttribution.Select(p => p.Key + "=" + p.Value))}");
+
+        // Known only to a late client: its drop, handled 1 s after the credit, still finds the kill although 6 s have passed since the death.
+        wall = T0.AddMilliseconds(60_000);
+        clients[1].In(50_000, Dead(1));
+        clients[1].In(50_000, Credit(1));
+        wall = T0.AddMilliseconds(61_000);
+        GameDatabaseStore.MergeInto(shared, clients[0].End(61_000));
+        clients[1].In(50_100, TreasureChest);
+        wall = T0.AddMilliseconds(80_000);
+        GameDatabaseStore.MergeInto(shared, clients[1].End(80_000));
+        assert(shared.Monsters["id:1"] is { CreditedKills: 3 } late && late.Drops[8940].CreditedDropEvents == 3, $"The commit delay runs from the contribution: {Facts(shared)}");
+        Console.WriteLine("   OK: windows follow the arrival times, saves wait for the queue, late clients join the right kill");
+    }
+
     public static void ItemsAndMigration(Action<bool, string> assert, string directory)
     {
         Console.WriteLine("24. Testing unexplained items, ambiguous kills, monsterDrops/item fields, crafting answers and the v7->v8 migration...");
@@ -265,7 +349,7 @@ internal static class QuestEconomyTests
         assert(Directory.GetFiles(dir, "*.jsonl").Length == 2, "One file per client");
         string ReadAll(string p) { using var r = new StreamReader(new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)); return r.ReadToEnd(); }
         var text = string.Concat(Directory.GetFiles(dir, "*.jsonl").Select(ReadAll));
-        assert(!text.Contains("Artix") && !text.Contains("987654321") && !text.Contains("424242") && !text.Contains("getDrop") && !text.Contains("house") && !text.Contains("Sofa") && !text.Contains("555001") && text.Contains("<str:15>"),
+        assert(!text.Contains("Artix") && !TestText.WithoutTimes(text).Contains("987654321") && !TestText.WithoutTimes(text).Contains("424242") && !text.Contains("getDrop") && !text.Contains("house") && !text.Contains("Sofa") && !TestText.WithoutTimes(text).Contains("555001") && text.Contains("<str:15>"),
             "No name, CharItemID or owned quantity is written; an unknown key keeps only its type; pickups are not archived: " + string.Join("\n", text.Split('\n').Where(l => l.Contains("addItems"))));
         assert(text.Split("\"def\"").Length - 1 < 2 * 4 && text.Split("$ref").Length > text.Split("\"def\"").Length, "Repeated objects are written once per file");
 

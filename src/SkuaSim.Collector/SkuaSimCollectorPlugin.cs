@@ -78,7 +78,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
 
         _engine = new PacketCollectorEngine
         {
-            CollectCombatDetails = GetBoolOption(OptCombatDetails, true)
+            CollectCombatDetails = GetBoolOption(OptCombatDetails, true),
+            WorkQueued = () => Volatile.Read(ref _queuedWork) > 0
         };
         _engine.SchemaSampler.Enabled = GetBoolOption(OptPacketSchemas, true);
 
@@ -104,7 +105,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         _workerTask = Task.Run(() => ProcessQueueLoopAsync(_cts.Token));
         // Reward lists, base rewards and known drops of earlier sessions: a quest already loaded in the client is not sent again.
         var savedData = _store;
-        EnqueueWork(() =>
+        EnqueueRaw(() =>
         {
             try { _engine.LearnFrom(savedData.LoadCurrent()); }
             catch (Exception ex) { Log($"[SkuaSim Collector] Saved database not read at start: {ex.GetType().Name}"); }
@@ -219,7 +220,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         {
             if (args[0] is string rawJson && !string.IsNullOrWhiteSpace(rawJson))
             {
-                EnqueueWork(() => _engine.ReceiveExtensionPacket(rawJson, arrivalUtc));
+                EnqueueRaw(() => _engine.ReceiveExtensionPacket(rawJson, arrivalUtc));
                 if (rawJson.Contains("\"updateClass\"", StringComparison.Ordinal) ||
                     rawJson.Contains("\"equipItem\"", StringComparison.Ordinal) ||
                     rawJson.Contains("\"sAct\"", StringComparison.Ordinal))
@@ -237,13 +238,13 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         {
             // Raw messages of both ways: they prove that a "pext" came from the server, and XML ones are read here.
             if (args[0] is string rawServer)
-                EnqueueWork(() => _engine.ReceiveRawMessage(rawServer, arrivalUtc));
+                EnqueueRaw(() => _engine.ReceiveRawMessage(rawServer, arrivalUtc));
         }
         else if (string.Equals(name, "packet", StringComparison.Ordinal))
         {
             if (args[0] is string rawPacket && !string.IsNullOrWhiteSpace(rawPacket))
             {
-                EnqueueWork(() => _engine.AtPacketTime(arrivalUtc, () => _engine.ProcessClientPacket(rawPacket)));
+                EnqueueRaw(() => _engine.AtPacketTime(arrivalUtc, () => _engine.ProcessClientPacket(rawPacket)));
                 if (rawPacket.Contains("%mtcid%", StringComparison.Ordinal))
                     ScheduleCellNumberCheck(rawPacket);
             }
@@ -317,12 +318,13 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
             return;
 
         var questId = message.QuestID;
-        EnqueueWork(() =>
+        var happenedUtc = DateTime.UtcNow;
+        EnqueueRaw(() => // the quest is read from the client first, outside the engine's lock
         {
             var quest = TryFindQuestInTree(questId);
             if (quest != null)
             {
-                _engine.RecordQuestModel(quest, accepted: true, turnedIn: false);
+                _engine.AtPacketTime(happenedUtc, () => _engine.RecordQuestModel(quest, accepted: true, turnedIn: false));
             }
         });
         if (_bot != null)
@@ -394,12 +396,13 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
             return;
 
         var questId = message.QuestID;
-        EnqueueWork(() =>
+        var happenedUtc = DateTime.UtcNow;
+        EnqueueRaw(() => // the quest is read from the client first, outside the engine's lock
         {
             var quest = TryFindQuestInTree(questId);
             if (quest != null)
             {
-                _engine.RecordQuestModel(quest, accepted: false, turnedIn: true);
+                _engine.AtPacketTime(happenedUtc, () => _engine.RecordQuestModel(quest, accepted: false, turnedIn: true));
             }
         });
         if (_bot != null)
@@ -556,10 +559,22 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         }
     }
 
+    /// <summary>Queues engine work, stamped with the time it happened (a packet reads its own time on the Flash thread).</summary>
     private void EnqueueWork(Action action)
     {
-        _workChannel?.Writer.TryWrite(action);
+        var happenedUtc = DateTime.UtcNow;
+        EnqueueRaw(() => _engine.AtPacketTime(happenedUtc, action));
     }
+
+    /// <summary>Queues work that keeps its own time or must not hold the engine's lock.</summary>
+    private void EnqueueRaw(Action work)
+    {
+        Interlocked.Increment(ref _queuedWork);
+        if (_workChannel?.Writer.TryWrite(work) != true)
+            Interlocked.Decrement(ref _queuedWork);
+    }
+
+    private int _queuedWork; // until handled, the one being handled included
 
     private async Task ProcessQueueLoopAsync(CancellationToken token)
     {
@@ -581,6 +596,10 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                     {
                         // One packet that fails must not stop the worker; the census shows that it was lost.
                         _engine.SchemaSampler.CountCommand("dropped:handler-error:" + ex.GetType().Name);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref _queuedWork);
                     }
                 }
             }

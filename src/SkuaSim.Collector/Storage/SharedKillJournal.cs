@@ -17,8 +17,15 @@ public sealed class SharedKill
     public string Id { get; set; } = string.Empty;
     public string Room { get; set; } = string.Empty;
     public int MonMapId { get; set; }
+    /// <summary>When the first credit reached its client (packet time, not when a late queue handled it).</summary>
     public DateTime OpenedUtc { get; set; }
     public bool JoinClosed { get; set; }
+
+    /// <summary>v8: packet time of what closed it; a credit that arrived before it still belongs to this death.</summary>
+    public DateTime? JoinClosedUtc { get; set; }
+
+    /// <summary>v8: wall time of the last contribution: a client whose queue is late still has its drops to add.</summary>
+    public DateTime ContributedUtc { get; set; }
     public int MonsterId { get; set; }
     public string Name { get; set; } = string.Empty;
     public List<string> Clients { get; set; } = new();
@@ -81,22 +88,23 @@ public sealed class KillJournalState
     /// <summary>
     /// Adds a client's credited kill: joins the open kill of that room and MonMapID, or opens a new one. A client that
     /// is already in the open kill is credited with a new death (it missed the respawn), so that kill is closed first.
+    /// <paramref name="now"/> is when the credit arrived, so clients with a late queue still find the right death;
+    /// <paramref name="wallUtc"/> is the current time.
     /// </summary>
     public SharedKill Contribute(string room, int monMapId, string client, DateTime now, int monsterId, string name,
-        bool questsKnown, IEnumerable<int> activeQuests)
+        bool questsKnown, IEnumerable<int> activeQuests, DateTime? wallUtc = null)
     {
-        var open = Kills.FirstOrDefault(k => !k.JoinClosed && k.MonMapId == monMapId &&
+        var open = Kills.FirstOrDefault(k => (!k.JoinClosed || now < k.JoinClosedUtc) && k.MonMapId == monMapId &&
                                              string.Equals(k.Room, room, StringComparison.OrdinalIgnoreCase) &&
-                                             now - k.OpenedUtc <= JoinWindow);
+                                             (now - k.OpenedUtc).Duration() <= JoinWindow);
         if (open != null && open.Clients.Contains(client))
         {
-            open.JoinClosed = true;
+            (open.JoinClosed, open.JoinClosedUtc) = (true, now);
             open = null;
         }
         if (open == null)
         {
-            foreach (var stale in Kills.Where(k => k.MonMapId == monMapId && string.Equals(k.Room, room, StringComparison.OrdinalIgnoreCase)))
-                stale.JoinClosed = true;
+            CloseJoin(room, monMapId, now);
             open = new SharedKill
             {
                 Id = (++NextId).ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -109,6 +117,7 @@ public sealed class KillJournalState
             Kills.Add(open);
         }
         open.Clients.Add(client);
+        open.ContributedUtc = wallUtc ?? now;
         if (open.MonsterId <= 0 && monsterId > 0) open.MonsterId = monsterId;
         if (string.IsNullOrWhiteSpace(open.Name) && !string.IsNullOrWhiteSpace(name)) open.Name = name;
         open.QuestsKnown &= questsKnown;
@@ -159,16 +168,16 @@ public sealed class KillJournalState
     }
 
     /// <summary>"respawnMon": the monster is back, so the next credit for that MonMapID in the room is a new death.</summary>
-    public void CloseJoin(string room, int monMapId)
+    public void CloseJoin(string room, int monMapId, DateTime at)
     {
-        foreach (var kill in Kills.Where(k => k.MonMapId == monMapId && string.Equals(k.Room, room, StringComparison.OrdinalIgnoreCase)))
-            kill.JoinClosed = true;
+        foreach (var kill in Kills.Where(k => !k.JoinClosed && k.OpenedUtc <= at && k.MonMapId == monMapId && string.Equals(k.Room, room, StringComparison.OrdinalIgnoreCase)))
+            (kill.JoinClosed, kill.JoinClosedUtc) = (true, at);
     }
 
-    /// <summary>Removes and returns the kills ready to be counted (older than <see cref="CommitDelay"/> at <paramref name="now"/>).</summary>
+    /// <summary>Removes and returns the kills ready to be counted (no contribution for <see cref="CommitDelay"/> at wall time <paramref name="now"/>).</summary>
     public List<SharedKill> TakeDue(DateTime now)
     {
-        var due = Kills.Where(k => now - k.OpenedUtc >= CommitDelay).ToList();
+        var due = Kills.Where(k => now - (k.ContributedUtc > k.OpenedUtc ? k.ContributedUtc : k.OpenedUtc) >= CommitDelay).ToList();
         if (due.Count > 0)
             Kills.RemoveAll(due.Contains);
         return due;

@@ -30,7 +30,7 @@ public sealed partial class PacketCollectorEngine
         if (!_classSyncPending)
             return false;
         // Safety auto-clear after 2s so a missed updateClass packet never stalls collection
-        if ((DateTime.UtcNow - _classSyncPendingSinceUtc).TotalSeconds > 2.0)
+        if ((PacketTimeUtc - _classSyncPendingSinceUtc).TotalSeconds > 2.0)
         {
             _classSyncPending = false;
             return false;
@@ -149,7 +149,7 @@ public sealed partial class PacketCollectorEngine
                 return;
 
             var cls = GetOrCreateClassDelta(_currentClassName);
-            var now = DateTime.UtcNow;
+            var now = PacketTimeUtc;
             cls.LastSeenUtc = now;
 
             if (skills != null)
@@ -300,7 +300,7 @@ public sealed partial class PacketCollectorEngine
         _weaponType = string.Empty;
         ResetBenchCharacterStateLocked();
         // Drops after a login never belong to the previous character's kills.
-        FinalizeDueCreditedKillsLocked(DateTime.UtcNow, all: true);
+        FinalizeDueCreditedKillsLocked(PacketTimeUtc, all: true);
         _lastCreditedKill = null;
         CharacterContextResets++;
     }
@@ -336,7 +336,7 @@ public sealed partial class PacketCollectorEngine
             {
                 // Class swap started; pause class attribution briefly until updateClass / live snapshot provides the new class name
                 _classSyncPending = true;
-                _classSyncPendingSinceUtc = DateTime.UtcNow;
+                _classSyncPendingSinceUtc = PacketTimeUtc;
             }
             _lastSelfHp = -1;
             if (enhPat >= 0) _classEnhPattern = enhPat;
@@ -396,7 +396,7 @@ public sealed partial class PacketCollectorEngine
                 return;
 
             var cls = GetOrCreateClassDelta(className.Trim());
-            cls.LastSeenUtc = DateTime.UtcNow;
+            cls.LastSeenUtc = PacketTimeUtc;
 
             if (actions["active"] is JArray activeArr && activeArr.Count > 0)
             {
@@ -609,7 +609,7 @@ public sealed partial class PacketCollectorEngine
 
             var cls = GetOrCreateClassDelta(_currentClassName);
             var level = Math.Max(1, _currentLevel);
-            var now = DateTime.UtcNow;
+            var now = PacketTimeUtc;
             // The tick updates the class aggregate; what changed is also added to the level/rank/gear profile below.
             var combatBefore = cls.Combat.Clone();
             var sawExplicitHeal = false;
@@ -1073,8 +1073,8 @@ public sealed partial class PacketCollectorEngine
             cls = new CapturedClassProfile
             {
                 Name = className,
-                FirstSeenUtc = DateTime.UtcNow,
-                LastSeenUtc = DateTime.UtcNow
+                FirstSeenUtc = PacketTimeUtc,
+                LastSeenUtc = PacketTimeUtc
             };
             _delta.Classes[className] = cls;
         }
@@ -1110,7 +1110,7 @@ public sealed partial class PacketCollectorEngine
             return;
 
         cls.SamplesObserved++;
-        cls.LastSeenUtc = DateTime.UtcNow;
+        cls.LastSeenUtc = PacketTimeUtc;
 
         cls.InferredStatModel = InferStatModel(intl, str, dex, wis, lck, end);
 

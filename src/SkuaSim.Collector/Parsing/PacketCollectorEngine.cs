@@ -124,7 +124,7 @@ public sealed partial class PacketCollectorEngine
         {
             CommitEndedPvpMatchIfDueLocked();
             FinalizeDueCreditedKillsLocked(PacketTimeUtc);
-            CommitDueSharedKillsLocked(PacketTimeUtc);
+            CommitDueSharedKillsLocked(PresenceClockUtc());
             CloseTurnInsLocked(PacketTimeUtc);
             var snapshot = _delta;
             _delta = new GameDatabase();
@@ -139,7 +139,7 @@ public sealed partial class PacketCollectorEngine
         {
             CommitEndedPvpMatchIfDueLocked();
             FinalizeDueCreditedKillsLocked(PacketTimeUtc);
-            CommitDueSharedKillsLocked(PacketTimeUtc);
+            CommitDueSharedKillsLocked(PresenceClockUtc());
             CloseTurnInsLocked(PacketTimeUtc);
             return _delta.Maps.Count > 0
                 || _delta.DropAttribution.Count > 0
@@ -1652,7 +1652,7 @@ public sealed partial class PacketCollectorEngine
         {
             return KillJournal.Update(s =>
             {
-                var shared = s.Contribute(room, active.MapID, ClientToken, now, kill.MonsterId, kill.Name, kill.QuestsKnown, quests);
+                var shared = s.Contribute(room, active.MapID, ClientToken, now, kill.MonsterId, kill.Name, kill.QuestsKnown, quests, PresenceClockUtc());
                 if (kill.Ambiguous)
                     s.MarkAmbiguous(shared.Id, kill.Partners);
                 foreach (var other in nowAmbiguous.Where(k => k.SharedId != null))
@@ -1676,7 +1676,7 @@ public sealed partial class PacketCollectorEngine
         RequiredQuestIds = d.RequiredQuestIds
     };
 
-    /// <summary>Counts the shared kills due at <paramref name="now"/> (from every client of this PC) into this delta.</summary>
+    /// <summary>Counts the shared kills due at <paramref name="now"/> (wall time; from every client of this PC) into this delta.</summary>
     private void CommitDueSharedKillsLocked(DateTime now)
     {
         if (KillJournal == null)
@@ -1920,7 +1920,7 @@ public sealed partial class PacketCollectorEngine
         if (KillJournal != null && !string.IsNullOrEmpty(_currentRoom))
         {
             var room = _currentRoom;
-            try { KillJournal.Update(s => { s.CloseJoin(room, monMapId); return 0; }); }
+            try { KillJournal.Update(s => { s.CloseJoin(room, monMapId, nowUtc); return 0; }); }
             catch { }
         }
         if (!_mapMonsters.TryGetValue(monMapId, out var active))

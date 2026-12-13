@@ -211,7 +211,7 @@ internal static class ProtocolTests
             }
         }.ToString();
         var exported = PacketSchemaSampler.RedactDocument(legacy);
-        assert(!exported.Contains("58123456") && !exported.Contains("777") && PacketSchemaSampler.RedactDocument(exported) == exported, "stored samples are filtered again, and doing it twice changes nothing");
+        assert(!exported.Contains("58123456") && !TestText.WithoutTimes(exported).Contains("777") && PacketSchemaSampler.RedactDocument(exported) == exported, "stored samples are filtered again, and doing it twice changes nothing");
         var clean = JObject.Parse(exported);
         assert((long?)clean["CommandCounts"]?["sysxml:out:sys:login"] == 4 && (long?)clean["CommandCounts"]?["sysxml:in:sys:joinOK"] == 2 &&
                clean.SelectToken("Categories.proto_str_respawnMon[0].Payload.arg0")?.ToString() == "3", $"old counts get a direction and old arguments their names; got {exported}");
@@ -303,7 +303,7 @@ internal static class ProtocolTests
         assert(lines.Contains("<PLAYER> has entered the arena.") && lines.Contains("<PLAYER> has opened the gate of wave #!") && lines.Count == 2,
             $"umsg lines are templates without names, social lines and other commands' \"s\" are not stored; got {string.Join(" / ", lines)}");
 
-        var json = Newtonsoft.Json.JsonConvert.SerializeObject(delta);
+        var json = TestText.WithoutTimes(Newtonsoft.Json.JsonConvert.SerializeObject(delta));
         foreach (var secret in new[] { "SecretHero", "RoomStranger", "Unmet", "9911", "Dear", "Hello", "iHearts", "888", "777" })
             assert(!json.Contains(secret), $"'{secret}' is not game data");
 

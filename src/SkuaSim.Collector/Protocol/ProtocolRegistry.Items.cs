@@ -63,10 +63,15 @@ public static partial class ProtocolRegistry
             "bOnce", "bUpg", "bGuild", "bStaff", "turnin.#.ItemID", "turnin.#.iQty",
             "reward.#.ItemID", "reward.#.iQty", "reward.#.iType", "reward.#.iRate", "metaValues.autoadd"));
         Fields(In, "getQuests", Game, Under(quest + ".oItems.#", ItemDefinitionKeys));
+        // 0 in all 20 sampled items, whatever amount the quest needs: the slot of the owned amount, not the needed one.
+        Fields(In, "getQuests", Account, quest + ".oItems.#.iQty");
         // "oReqd" is read by Skua's Quest model (items needed to accept); no sample yet.
         Fields(In, "getQuests", Game, Under(quest + ".oReqd.#", ItemDefinitionKeys));
         foreach (var group in new[] { "itemsS", "itemsR" })
+        {
             Fields(In, "getQuests", Game, Under($"{quest}.oRewards.{group}.#", ItemDefinitionKeys));
+            Fields(In, "getQuests", Game, $"{quest}.oRewards.{group}.#.iQty"); // equal to the "reward" row in every sample
+        }
 
         // ---- Drops ----
         foreach (var cmd in new[] { "dropItem", "addItems" })
@@ -81,6 +86,7 @@ public static partial class ProtocolRegistry
         Command(In, "getDrop", ItemsOwner, "answer to a pickup: never an offer, so never a drop or a reward");
         Fields(In, "getDrop", Game, "cmd", "ItemID", "bSuccess", "iQty", "showDrop");
         Fields(In, "getDrop", Account, OwnedItemStateKeys);
+        Fields(In, "getDrop", Account, "EnhPatternID"); // like EnhID and EnhLvl: the enhancement on the character's own copy
 
         Command(In, "monsterDrops", ItemsOwner);
         Fields(In, "monsterDrops", Game, "cmd", "MonMapID", "items.#.iQty", "items.#.bVaryQty", "items.#.bEventDrop",
@@ -133,8 +139,9 @@ public static partial class ProtocolRegistry
 
         Command(In, "alchStart", ItemsOwner);
         Fields(In, "alchStart", Game, "cmd", "ok");
-        Command(In, "alchDone", ItemsOwner, "rep stays unknown: it may be the account's reputation");
+        Command(In, "alchDone", ItemsOwner, "no sample with values yet");
         Fields(In, "alchDone", Game, "cmd", "ok", "stat", "derp", "derpNew", "q");
+        Fields(In, "alchDone", Account, "rep"); // either the reputation gained or the account's total: not told apart yet
 
         // ---- Requests of the client (formats from Skua's scripts; arg0 = first argument after the room) ----
         Command(Out, "tryQuestComplete", ItemsOwner, "quest, chosen item (-1 none), special, batch size, wvz");

@@ -23,7 +23,13 @@ public sealed partial class PacketCollectorEngine
     private DateTime _pvpEndedMatchUtc;
 
     /// <summary>Clock for the PvP grace window; replaceable by tests.</summary>
-    public Func<DateTime> PvpClockUtc { get; set; } = () => DateTime.UtcNow;
+    public Func<DateTime> PvpClockUtc
+    {
+        get => _pvpClockUtc ?? (() => PacketTimeUtc);
+        set => _pvpClockUtc = value;
+    }
+
+    private Func<DateTime>? _pvpClockUtc;
 
     private CapturedPvpStats PvpStatsFor(string map)
     {

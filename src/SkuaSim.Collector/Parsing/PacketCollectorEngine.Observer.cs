@@ -28,7 +28,7 @@ public sealed partial class PacketCollectorEngine
     /// <summary>Facts about others dropped this session (another client counts them, or the role was not certain).</summary>
     public long SessionRoomFactsDropped { get; private set; }
 
-    /// <summary>Clock of the presence rows (shared by the clients of the PC, so never a packet time); replaceable by tests.</summary>
+    /// <summary>Clock of the presence rows and of the journal's commit delay (shared by the clients of the PC, so never a packet time); replaceable by tests.</summary>
     public Func<DateTime> PresenceClockUtc { get; set; } = () => DateTime.UtcNow;
 
     /// <summary>Runs a renewal outside the packet lock, because the journal file can be busy; replaceable by tests.</summary>

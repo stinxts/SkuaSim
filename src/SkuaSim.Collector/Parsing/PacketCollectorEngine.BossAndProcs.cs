@@ -259,7 +259,7 @@ public sealed partial class PacketCollectorEngine
 
         var proc = GetOrCreateProcDelta(_weaponProcId);
         proc.PlayerHitsWhileEquipped++;
-        proc.LastSeenUtc = DateTime.UtcNow;
+        proc.LastSeenUtc = PacketTimeUtc;
     }
 
     private void RecordProcTriggerDelta(int procId, string auraName, int durationSec, DateTime now)
@@ -292,8 +292,8 @@ public sealed partial class PacketCollectorEngine
             {
                 ProcID = procId,
                 Name = WeaponProcCatalog.GetProcName(procId),
-                FirstSeenUtc = DateTime.UtcNow,
-                LastSeenUtc = DateTime.UtcNow
+                FirstSeenUtc = PacketTimeUtc,
+                LastSeenUtc = PacketTimeUtc
             };
             _delta.Procs[procId] = proc;
         }
@@ -399,7 +399,7 @@ public sealed partial class PacketCollectorEngine
         if (args == null || args["zoneSet"] == null)
             return;
 
-        var now = DateTime.UtcNow;
+        var now = PacketTimeUtc;
         var rawZone = args["zoneSet"]?.ToString() ?? string.Empty;
         var zoneKey = string.IsNullOrWhiteSpace(rawZone) ? "(clear)" : rawZone.Trim();
         var bossHpPct = TryGetActiveBossHpPercent();
