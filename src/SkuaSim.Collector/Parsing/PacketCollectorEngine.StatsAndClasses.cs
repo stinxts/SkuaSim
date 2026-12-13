@@ -675,7 +675,13 @@ public sealed partial class PacketCollectorEngine
     }
 
     /// <summary>Clock for the time between two uses of a skill; replaceable by tests.</summary>
-    public Func<DateTime> CombatClockUtc { get; set; } = () => DateTime.UtcNow;
+    public Func<DateTime> CombatClockUtc
+    {
+        get => _combatClockUtc ?? (() => PacketTimeUtc);
+        set => _combatClockUtc = value;
+    }
+
+    private Func<DateTime>? _combatClockUtc;
 
     // v6: the equipped weapon (RAM only) and the stats of items seen in item packets this session (game data, bounded).
     private int _weaponItemId;
