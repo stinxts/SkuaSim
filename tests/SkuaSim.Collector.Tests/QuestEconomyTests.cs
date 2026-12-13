@@ -245,8 +245,13 @@ internal static class QuestEconomyTests
             s.In(1, """{"cmd":"getQuests","quests":{}}""");
             s.In(2, Quest8814);
             s.In(3, Seams.Replace("\"CharItemID\":\"<REDACTED>\"", "\"CharItemID\":987654321").Replace("\"iQtyNow\":\"<REDACTED>\"", "\"iQtyNow\":424242").Replace("\"msg\":\"\"", $"\"msg\":\"{self}\",\"newKey\":\"{self}\""));
+            s.In(3, """{"cmd":"loadInventoryBig","items":[{"ItemID":71952,"sName":"Prismatic Seams","iQty":777,"CharItemID":987654321}],"hitems":[{"ItemID":555001,"sName":"Sofa of Somebody","iQty":1,"CharItemID":987654321}]}""");
             s.In(4, """{"cmd":"getDrop","ItemID":4709,"bSuccess":1,"iQty":1,"showDrop":1}""");
         }
+        // A visit to a house leaves nothing.
+        sessions[0].In(5, """{"cmd":"moveToArea","strMapName":"house","areaName":"house-4242424","houseData":"x"}""");
+        sessions[0].In(6, """{"cmd":"addGoldExp","typ":"m","intExp":0,"intGold":0,"id":1}""");
+        sessions[0].In(7, """{"cmd":"moveToArea","strMapName":"streamwar","areaName":"streamwar-1"}""");
         // Two clients write at the same time, each in its own file, in several flushes.
         foreach (var s in sessions) s.Engine.Archive!.Flush();
         foreach (var s in sessions)
@@ -260,7 +265,7 @@ internal static class QuestEconomyTests
         assert(Directory.GetFiles(dir, "*.jsonl").Length == 2, "One file per client");
         string ReadAll(string p) { using var r = new StreamReader(new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)); return r.ReadToEnd(); }
         var text = string.Concat(Directory.GetFiles(dir, "*.jsonl").Select(ReadAll));
-        assert(!text.Contains("Artix") && !text.Contains("987654321") && !text.Contains("424242") && !text.Contains("getDrop") && text.Contains("<str:15>"),
+        assert(!text.Contains("Artix") && !text.Contains("987654321") && !text.Contains("424242") && !text.Contains("getDrop") && !text.Contains("house") && !text.Contains("Sofa") && !text.Contains("555001") && text.Contains("<str:15>"),
             "No name, CharItemID or owned quantity is written; an unknown key keeps only its type; pickups are not archived: " + string.Join("\n", text.Split('\n').Where(l => l.Contains("addItems"))));
         assert(text.Split("\"def\"").Length - 1 < 2 * 4 && text.Split("$ref").Length > text.Split("\"def\"").Length, "Repeated objects are written once per file");
 

@@ -448,7 +448,7 @@ public sealed partial class PacketSchemaSampler
         return obj;
     }
 
-    private static bool IsHousePayload(JObject payload, string? mapContext) =>
+    internal static bool IsHousePayload(JObject payload, string? mapContext) =>
         string.Equals((mapContext ?? string.Empty).Trim(), "house", StringComparison.OrdinalIgnoreCase) ||
         payload["houseData"] != null ||
         string.Equals(payload["strMapName"]?.ToString(), "house", StringComparison.OrdinalIgnoreCase);

@@ -11,7 +11,9 @@ public sealed partial class PacketCollectorEngine
 
     private void ArchiveLocked(PacketDirection direction, string command, JObject payload, string? map)
     {
-        if (Archive is { Enabled: true } archive && RawPacketArchive.Accepts(direction, command))
+        // Packets of and inside a house are never stored (same rule as the sampler).
+        if (Archive is { Enabled: true } archive && RawPacketArchive.Accepts(direction, command) &&
+            !Diagnostics.PacketSchemaSampler.IsHousePayload(payload, map))
             archive.Add(PacketTimeUtc, direction, command, map, payload, NamesToHideLocked());
     }
 
