@@ -6,11 +6,18 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
+    <VibeSkuaDir Condition="'$(VibeSkuaDir)' == ''">$(LOCALAPPDATA)\VibeSkua\current\Assemblies</VibeSkuaDir>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\SkuaSim.Core\SkuaSim.Core.csproj" />
     <ProjectReference Include="..\..\src\SkuaSim.Collector\SkuaSim.Collector.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Source scan in WorldLockTests; loaded from the Skua install at run time, like SkuaSim.Core does. -->
+    <Reference Include="Microsoft.CodeAnalysis"><HintPath>$(VibeSkuaDir)\Microsoft.CodeAnalysis.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.CodeAnalysis.CSharp"><HintPath>$(VibeSkuaDir)\Microsoft.CodeAnalysis.CSharp.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
   <ItemGroup>

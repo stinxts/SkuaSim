@@ -36,7 +36,11 @@ internal static class MeasuredDamageTests
         }
         """);
 
-        WorldSnapshotView Fight(string mode, int weaponId, int dummies)
+        // The same bucket after an older Collector added as many uses without 10-second windows.
+        var mixedData = Path.Combine(dir, "gamedata_mixed.json");
+        File.WriteAllText(mixedData, JsonSerializer.Serialize(Database(mixed: true)));
+
+        WorldSnapshotView Fight(string mode, int weaponId, int dummies, string? gameData = null)
         {
             var skills = Path.Combine(dir, $"UserAdvancedSkills_{mode}.json");
             File.WriteAllText(skills, $$"""
@@ -46,7 +50,7 @@ internal static class MeasuredDamageTests
             { Name = name, Category = category, Id = id, Meta = meta, Equipped = true, EnhancementLevel = 100, EnhancementPatternID = 9 };
             var report = new SimulationRunner(installation).Run(new SimulationRunOptions
             {
-                ScriptPath = script, GameDataPath = data, AdvancedSkillsPaths = [skills],
+                ScriptPath = script, GameDataPath = gameData ?? data, AdvancedSkillsPaths = [skills],
                 Scenario = new Scenario
                 {
                     Name = "Measured damage",
@@ -82,6 +86,11 @@ internal static class MeasuredDamageTests
         // Skill 2 reaches 3 targets: three of the five dummies take it.
         var area = Fight("UseIfAvailable", 991, 5);
         Assert(Math.Abs(area.Damage / Expected(area, 3) - 1) < 0.05, $"An area skill must hit MaxTargets monsters: got {area.Damage}, expected about {Expected(area, 3)}");
+
+        // Uses without windows have no known duration: they must not read as haste (that doubled the pace). The gear's own haste
+        // (about 11 %) applies instead, so a few more attacks than with the measured haste are right.
+        var mixed = Fight("UseIfAvailable", 991, 1, mixedData);
+        Assert(mixed.Uses[0] <= free.Uses[0] * 1.25, $"Uses recorded without windows must not speed up the class: {mixed.Uses[0]} auto attacks against {free.Uses[0]}");
         Console.WriteLine($"   OK: uses wait {string.Join("/", wait.Uses.Take(3))}, free {string.Join("/", free.Uses.Take(3))}; damage {free.Damage:N0}, +50 % weapon {boosted.Damage:N0}, five dummies {area.Damage:N0}");
     }
 
@@ -93,7 +102,7 @@ internal static class MeasuredDamageTests
 
     private sealed record WorldSnapshotView(long Damage, long[] Uses);
 
-    private static GameDatabase Database()
+    private static GameDatabase Database(bool mixed = false)
     {
         CapturedSkillUseStats Uses(long uses, long damage) => new() { Uses = uses, Results = uses, Hits = uses, HitDamageSum = uses * damage };
         var cls = new CapturedClassProfile
@@ -112,6 +121,8 @@ internal static class MeasuredDamageTests
             ByActRef = { ["aa"] = Uses(90, 100), ["a1"] = Uses(60, 500), ["a2"] = Uses(15, 1000) },
             Fights = new() { Windows = 18, WindowDamageSum = 54_000 }
         };
+        if (mixed)
+            cls.SkillCombatByProfile[Gear + "|I991"].ByActRef = new() { ["aa"] = Uses(180, 100), ["a1"] = Uses(120, 500), ["a2"] = Uses(30, 1000) };
         var db = new GameDatabase { SchemaVersion = GameDatabase.CurrentSchemaVersion };
         db.Classes[cls.Name] = cls;
         db.Items[991] = new() { ID = 991, Name = "Blade", Category = "Sword", ItemRange = 10 };

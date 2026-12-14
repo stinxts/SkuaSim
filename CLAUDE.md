@@ -20,6 +20,7 @@ dotnet run --project src\SkuaSim.UI
   `Scripts\CoreBots.cs`, `QuestData.json`), so they cannot run in CI.
 - The runner loads the **live** `data\gamedata.json` that the Collector plugin may be writing right now, so
   absolute numbers in test output (DPS, etc.) can drift between runs. Assert on behavior, not on such values.
+  The Core suite copies the live data once at the start (`FreezeLiveData`), so all runs inside one suite read the same data.
   The scenario suite instead pins a frozen data snapshot (`"dataSnapshot"`, `data\snapshots\<name>\`, made by
   `skuasim snapshot create`; `Data/DataSnapshot.cs`, Core test 23): never edit or overwrite a snapshot, make a new one
   and repoint the scenarios when the suite should take in newer data. A missing snapshot fails the run (no live fallback).
@@ -29,7 +30,7 @@ dotnet run --project src\SkuaSim.UI
   they decide (0 all passed, 4 one failed; compile error stays 2). `skuasim test scenarios` runs every scenario with
   `script` + `asserts` as a regression suite (`Runtime/ScenarioAssertions.cs`, Core test 22).
 - `skuasim class-accuracy [--class X] [--holdout] [--out file.md]` compares each captured class's simulated DPS and skill uses with its
-  real fights (`Runtime/ClassAccuracy.cs`). Run it after any combat change: baseline 2026-12-13 is 9 % median error, 16 % with `--holdout`.
+  real fights (`Runtime/ClassAccuracy.cs`). Run it after any combat change: baseline 2026-12-13 (`--gamedata data\snapshots\2026-12-13\gamedata.json`) is 8 % median error, 16 % with `--holdout`.
 - `skuasim bug-report <diagnostic.json>` runs a diagnostic made in Skua by `tools\skua\SkuaSim_Diagnostic.cs` and writes the
   filled `docs\BUG_REPORT_TEMPLATE.md` (`Runtime/BugReportWriter.cs`). Core test 26 runs that Skua script inside the
   simulator, so a change to it must keep compiling against the real Skua DLLs and must never write the character name

@@ -68,6 +68,41 @@ public sealed class CombatApi : ApiBase
     public void UntargetSelf() { }
 }
 
+/// <summary>The items a <c>ForItems</c> call of Kill or Hunt farms: added to the pickup list first, then picked up and counted.</summary>
+internal sealed class RequiredItems
+{
+    private readonly SimWorld _world;
+    private readonly List<(string Name, int Quantity, bool Temp)> _items;
+
+    public RequiredItems(SimWorld world, IEnumerable<string> items, IEnumerable<int> quantities, IEnumerable<bool> tempItems)
+    {
+        _world = world;
+        var quantityList = quantities.ToList();
+        var tempList = tempItems.ToList();
+        _items = [.. items.Select((name, i) => (name, i < quantityList.Count ? quantityList[i] : 1, i < tempList.Count && tempList[i]))];
+        foreach (var (name, quantity, temp) in _items)
+        {
+            _world.NoteItemQuery(name, null, quantity, temp);
+            if (!temp)
+                lock (_world.Sync)
+                    _world.PickupNames.Add(name);
+        }
+    }
+
+    public bool AllHeld()
+    {
+        foreach (var (name, quantity, temp) in _items)
+        {
+            _world.NoteItemQuery(name, null, quantity, temp);
+            if (!temp)
+                _world.Pickup(name, null);
+            if (_world.Quantity(temp ? _world.TempInventory : _world.Inventory, name) < quantity)
+                return false;
+        }
+        return true;
+    }
+}
+
 public sealed class KillApi : ApiBase
 {
     public KillApi(SimContext ctx) : base(ctx) { }
@@ -119,42 +154,13 @@ public sealed class KillApi : ApiBase
     public void ForItems(IEnumerable<string> names, IEnumerable<string> items, IEnumerable<int> quantities, IEnumerable<bool> tempItems)
     {
         var nameList = names.ToList();
-        var itemList = items.ToList();
-        var qtyList = quantities.ToList();
-        var tempList = tempItems.ToList();
-
-        for (var i = 0; i < itemList.Count; i++)
-        {
-            var it = itemList[i];
-            var q = i < qtyList.Count ? qtyList[i] : 1;
-            var t = i < tempList.Count && tempList[i];
-            World.NoteItemQuery(it, null, q, t);
-            if (!t)
-                World.PickupNames.Add(it);
-        }
-
-        bool HasAllRequired()
-        {
-            for (var i = 0; i < itemList.Count; i++)
-            {
-                var it = itemList[i];
-                var q = i < qtyList.Count ? qtyList[i] : 1;
-                var t = i < tempList.Count && tempList[i];
-                World.NoteItemQuery(it, null, q, t);
-                if (!t)
-                    World.Pickup(it, null);
-                var have = World.Quantity(t ? World.TempInventory : World.Inventory, it);
-                if (have < q)
-                    return false;
-            }
-            return true;
-        }
+        var required = new RequiredItems(World, items, quantities, tempItems);
 
         foreach (var n in nameList)
             World.EnsureRequestedMonster(n);
 
         var missingWarned = false;
-        while (!Ctx.StopRequested && !HasAllRequired())
+        while (!Ctx.StopRequested && !required.AllHeld())
         {
             Ctx.ThrowIfStopping();
             var target = World.MonstersInCell().FirstOrDefault(m => m.Alive && nameList.Any(n => SimWorld.NameMatches(m.Name, n)));
@@ -266,41 +272,12 @@ public sealed class HuntApi : ApiBase
     public void ForItems(IEnumerable<string> names, IEnumerable<string> items, IEnumerable<int> quantities, IEnumerable<bool> tempItems)
     {
         var nameList = names.ToList();
-        var itemList = items.ToList();
-        var qtyList = quantities.ToList();
-        var tempList = tempItems.ToList();
-
-        for (var i = 0; i < itemList.Count; i++)
-        {
-            var it = itemList[i];
-            var q = i < qtyList.Count ? qtyList[i] : 1;
-            var t = i < tempList.Count && tempList[i];
-            World.NoteItemQuery(it, null, q, t);
-            if (!t)
-                World.PickupNames.Add(it);
-        }
-
-        bool HasAllRequired()
-        {
-            for (var i = 0; i < itemList.Count; i++)
-            {
-                var it = itemList[i];
-                var q = i < qtyList.Count ? qtyList[i] : 1;
-                var t = i < tempList.Count && tempList[i];
-                World.NoteItemQuery(it, null, q, t);
-                if (!t)
-                    World.Pickup(it, null);
-                var have = World.Quantity(t ? World.TempInventory : World.Inventory, it);
-                if (have < q)
-                    return false;
-            }
-            return true;
-        }
+        var required = new RequiredItems(World, items, quantities, tempItems);
 
         foreach (var n in nameList)
             World.EnsureRequestedMonster(n);
 
-        while (!Ctx.StopRequested && !HasAllRequired())
+        while (!Ctx.StopRequested && !required.AllHeld())
         {
             Ctx.ThrowIfStopping();
             var mon = FindAndJump(m => nameList.Any(n => SimWorld.NameMatches(m.Name, n)));
@@ -344,7 +321,7 @@ public sealed class SkillsApi : ApiBase
     public int SkillInterval
     {
         get => World.SkillIntervalMs;
-        set => World.SkillIntervalMs = value;
+        set { lock (World.Sync) World.SkillIntervalMs = value; }
     }
     public bool TimerRunning => World.SkillExecutorRunning;
     public SkillUseMode SkillUseMode { get; set; } = SkillUseMode.UseIfAvailable;

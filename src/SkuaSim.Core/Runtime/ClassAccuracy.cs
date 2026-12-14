@@ -12,7 +12,9 @@ namespace SkuaSim.Core.Runtime;
 /// <c>skuasim class-accuracy</c>: fights the class-hall training dummy in the simulator with the gear of each captured
 /// single-target bucket and compares damage per second and skill uses with what the Collector recorded in the game.
 /// A bucket qualifies when it has at least <see cref="MinWindows"/> 10-second windows and no monster died in it (the dummies
-/// with 10 and 100 million HP), so the recorded damage is the class's own and not limited by the monster's HP.
+/// with 10 and 100 million HP), so the recorded damage is the class's own and not limited by the monster's HP. Buckets that
+/// also hold uses recorded without windows (<see cref="MeasuredClassDamage.WindowsCoverBucket"/>) are left out and listed:
+/// their skill uses and their damage per second come from different fights.
 /// With <c>--holdout</c> every bucket of the tested weapon is hidden from the simulator first: the prediction then comes only
 /// from the class's other gear.
 /// </summary>
@@ -49,15 +51,22 @@ public static class ClassAccuracy
             var script = Path.Combine(dir, "ClassAccuracyFight.cs");
             File.WriteAllText(script, Script);
             var rows = new List<Row>();
+            var mixed = new List<string>();
             foreach (var cls in database.Classes.Values.OrderBy(c => c.Name, StringComparer.Ordinal))
             {
                 if (onlyClass != null && !string.Equals(cls.Name, onlyClass, StringComparison.OrdinalIgnoreCase))
                     continue;
                 foreach (var (key, bucket) in cls.SkillCombatByProfile.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList())
-                    if (bucket.Fights is { Fights: 0 } f && f.Windows >= MinWindows && UsesSkills(bucket) && Fight(database, cls, key, bucket, holdout, dir, script, runner, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!) is { } row)
+                {
+                    if (bucket.Fights is not { Fights: 0, Windows: >= MinWindows } || !UsesSkills(bucket))
+                        continue;
+                    if (!MeasuredClassDamage.WindowsCoverBucket(bucket))
+                        mixed.Add($"{cls.Name} {key.Replace("|", " ")}");
+                    else if (Fight(database, cls, key, bucket, holdout, dir, script, runner, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!) is { } row)
                         rows.Add(row);
+                }
             }
-            Print(rows, holdout, outPath);
+            Print(rows, mixed, holdout, outPath);
             return rows.Count > 0 ? 0 : 1;
         }
         finally
@@ -150,7 +159,7 @@ public static class ClassAccuracy
             [.. Enumerable.Range(0, 5).Select(i => state.SkillUses[i] * 60.0 / FightSeconds)], "");
     }
 
-    private static void Print(List<Row> rows, bool holdout, string? outPath)
+    private static void Print(List<Row> rows, List<string> mixed, bool holdout, string? outPath)
     {
         var ci = CultureInfo.InvariantCulture;
         string Uses(double[] u) => string.Join("/", u.Select(x => x.ToString("0", ci)));
@@ -163,6 +172,8 @@ public static class ClassAccuracy
                 $"Median error {errors[errors.Count / 2]:P0}; within 10 %: {errors.Count(e => e <= .10)}, within 25 %: {errors.Count(e => e <= .25)}, " +
                 $"off by more than 2x: {rows.Count(r => r.Sim > r.Real * 2 || r.Sim < r.Real / 2)}.").AppendLine();
         }
+        if (mixed.Count > 0)
+            text.AppendLine(ci, $"Left out, {mixed.Count} buckets mixed with uses recorded without 10-second windows: {string.Join("; ", mixed)}.").AppendLine();
         text.AppendLine("| Class | Gear bucket | Real DPS | Simulated DPS | Ratio | Real uses/min (slots 0-4) | Simulated uses/min |");
         text.AppendLine("|---|---|---|---|---|---|---|");
         foreach (var r in rows.OrderByDescending(r => Math.Abs(Math.Log(Math.Max(r.Sim, 1e-3) / r.Real))))

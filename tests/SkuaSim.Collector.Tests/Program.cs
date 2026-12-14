@@ -291,7 +291,7 @@ var mirrorPath = Path.Combine(tempDir, "mirror", "gamedata.json");
 
 try
 {
-    var store = new GameDatabaseStore(primaryPath, new[] { mirrorPath });
+    var store = new GameDatabaseStore(primaryPath, new[] { mirrorPath }) { MutexName = TestMutex.Name };
     store.FlushDelta(engine1.TakeDeltaSnapshot());
     store.FlushDelta(engine2.TakeDeltaSnapshot());
     var merged = store.FlushDelta(engine3.TakeDeltaSnapshot());
@@ -948,7 +948,7 @@ try
     hints.RewardItemIds.Add(2);          // Fighter Helm: a quest reward — kept (rewards can also be real drops)
     hints.AddRequirement(3, 500);        // temporary + required by quest 500 -> quest-gated (server sets sReqQuests)
     hints.AddRequirement(5, 600);        // permanent + required by quest 600 -> NOT gated (server leaves sReqQuests empty)
-    var v2Store = new GameDatabaseStore(v2Path) { QuestHintsProvider = () => hints };
+    var v2Store = new GameDatabaseStore(v2Path) { MutexName = TestMutex.Name, QuestHintsProvider = () => hints };
     var migrated = v2Store.FlushDelta(new GameDatabase());
     var mv = migrated.Monsters["id:700"];
     Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 6, "Database must be migrated v1->v2->v3->v4->v5->v6->v7 with one log entry per step");
@@ -1020,7 +1020,7 @@ try
     Assert(mDelta.Maps["arcangrove"].PeakPlayersObserved == 6 && mDelta.Maps["arcangrove"].PlayerCountSamples == 2, "Peak room occupancy must be recorded");
 
     // (f) Store merge sums the new counters and recomputes the rate basis from the merged totals.
-    var mergeStore = new GameDatabaseStore(Path.Combine(v2Dir, "merge.json"));
+    var mergeStore = new GameDatabaseStore(Path.Combine(v2Dir, "merge.json")) { MutexName = TestMutex.Name };
     mergeStore.FlushDelta(qDelta);
     mergeStore.FlushDelta(mDelta);
     var mergedV2 = mergeStore.FlushDelta(official.Key == "id:250" ? new GameDatabase { Monsters = { [official.Key] = official } } : new GameDatabase());
@@ -1083,7 +1083,7 @@ try
                                                   DropEvents = 10, TrackedDropEvents = 10, EligibleKills = 40, RateBasis = DropRates.QuestActiveKills };
     legacyDb.Monsters[mumbler.Key] = mumbler;
     File.WriteAllText(v3Path, Newtonsoft.Json.JsonConvert.SerializeObject(legacyDb));
-    var v3Store = new GameDatabaseStore(v3Path);
+    var v3Store = new GameDatabaseStore(v3Path) { MutexName = TestMutex.Name };
     var mergedV3 = v3Store.FlushDelta(v3Delta);
     var mm = mergedV3.Monsters["id:901"].Drops[77002];
     Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 5 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
@@ -1376,7 +1376,7 @@ try
     Directory.CreateDirectory(Path.GetDirectoryName(futurePath)!);
     File.WriteAllText(futurePath, "{\"SchemaVersion\": 99, \"Monsters\": {}}");
     var refusedNewer = false;
-    try { new GameDatabaseStore(futurePath).FlushDelta(sDelta); } catch (InvalidOperationException) { refusedNewer = true; }
+    try { new GameDatabaseStore(futurePath) { MutexName = TestMutex.Name }.FlushDelta(sDelta); } catch (InvalidOperationException) { refusedNewer = true; }
     Assert(refusedNewer && File.ReadAllText(futurePath).Contains("99"), "A newer-schema file must not be overwritten");
     Console.WriteLine($"   OK: credited kills camel {camel.CreditedKills} (+{camel.AmbiguousCreditedKills} ambiguous), doc rate {doc.EstimatedDropChance:P0}, legacy/credited/absent sources, newer schema refused");
 
@@ -1529,7 +1529,7 @@ try
         // Store merge: a newer snapshot without the v5 fields keeps the older ones.
         var dir = Path.Combine(tempDir, "v5");
         Directory.CreateDirectory(dir);
-        var v5Store = new GameDatabaseStore(Path.Combine(dir, "gamedata.json"));
+        var v5Store = new GameDatabaseStore(Path.Combine(dir, "gamedata.json")) { MutexName = TestMutex.Name };
         v5Store.FlushDelta(mergedDelta);
         var plain = new GameDatabase();
         plain.Classes["Stu Mage"] = new CapturedClassProfile { Name = "Stu Mage" };
@@ -1604,7 +1604,7 @@ try
 
         var capDir = Path.Combine(tempDir, "roomcaps");
         Directory.CreateDirectory(capDir);
-        var capStore = new GameDatabaseStore(Path.Combine(capDir, "gamedata.json"));
+        var capStore = new GameDatabaseStore(Path.Combine(capDir, "gamedata.json")) { MutexName = TestMutex.Name };
         capStore.FlushDelta(capDelta);
         var olderEng = new PacketCollectorEngine();
         olderEng.ImportArmyMapCaps(new[] { "elemental=7" }, firstWrite.AddHours(-1));
@@ -1874,7 +1874,7 @@ try
         var dir = Path.Combine(tempDir, "v6");
         Directory.CreateDirectory(dir);
         var v6Path = Path.Combine(dir, "gamedata.json");
-        var v6Store = new GameDatabaseStore(v6Path);
+        var v6Store = new GameDatabaseStore(v6Path) { MutexName = TestMutex.Name };
         v6Store.FlushDelta(delta);
         var mergedV6 = v6Store.FlushDelta(Fed().TakeDeltaSnapshot()).Classes["Sample Caster"];
         var mProf = mergedV6.SkillCombatByProfile.Values.Single();
@@ -1885,7 +1885,7 @@ try
         Assert(fileText.Contains("\"CritSamples\": [854,1195,1195,854,1195,1195]") && fileText.Contains("\"Ref\": \"aa\"") &&
                fileText.Contains("\"SchemaVersion\": 7") && !fileText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(fileText, @"(?<![0-9.])4242(?![0-9])"),
             "gamedata.json: compact sample lists, sAct keys, schema v7, no player name or entity ID");
-        var reread = new GameDatabaseStore(v6Path).LoadCurrent().Classes["Sample Caster"].SkillCombatByProfile.Values.Single();
+        var reread = new GameDatabaseStore(v6Path) { MutexName = TestMutex.Name }.LoadCurrent().Classes["Sample Caster"].SkillCombatByProfile.Values.Single();
         Assert(reread.ByActRef["aa"].CritSamples!.Count == 6 && reread.HotTicks.Samples!.SequenceEqual(new[] { 954, 954 }),
             "Compact sample lists read back");
 
@@ -2167,7 +2167,7 @@ try
 
         // Per level/rank/gear profile, merge across flushes and files, JSON round trip.
         var manaStorePath = Path.Combine(tempDir, "mana_gamedata.json");
-        var manaStore = new GameDatabaseStore(manaStorePath);
+        var manaStore = new GameDatabaseStore(manaStorePath) { MutexName = TestMutex.Name };
         var replay = NewEngine();
         foreach (var p in new[] { castA1, ownDotTick, dodgedTwice, quiet84, quiet87 })
         {
@@ -2374,7 +2374,7 @@ try
 
         // Merge across flushes, JSON round trip, privacy, a 1.8.0 file (no Context) still loads.
         var storePath = Path.Combine(tempDir, "mana_context_gamedata.json");
-        var ctxStore = new GameDatabaseStore(storePath);
+        var ctxStore = new GameDatabaseStore(storePath) { MutexName = TestMutex.Name };
         var replay = NewEngine();
         Run(replay);
         ctxStore.FlushDelta(replay.TakeDeltaSnapshot());
@@ -2654,7 +2654,7 @@ try
 
         // ---- H. merge, JSON round trip and privacy ----
         var bStorePath = Path.Combine(tempDir, "v7_gamedata.json");
-        var bStore = new GameDatabaseStore(bStorePath);
+        var bStore = new GameDatabaseStore(bStorePath) { MutexName = TestMutex.Name };
         bStore.FlushDelta(RunVoidFight());
         bStore.FlushDelta(bCatDb);
         foreach (var d in bGroupDeltas) bStore.FlushDelta(d);
@@ -2877,8 +2877,8 @@ try
         var dir = Path.Combine(tempDir, "vitals");
         Directory.CreateDirectory(dir);
         var storePath = Path.Combine(dir, "gamedata.json");
-        new GameDatabaseStore(storePath).FlushDelta(RunAll());
-        var secondClient = new GameDatabaseStore(storePath);
+        new GameDatabaseStore(storePath) { MutexName = TestMutex.Name }.FlushDelta(RunAll());
+        var secondClient = new GameDatabaseStore(storePath) { MutexName = TestMutex.Name };
         secondClient.FlushDelta(RunAll());
         var zip = secondClient.ExportForSharing(Path.Combine(dir, "exports"));
         var sharedVitals = GameDatabaseStore.ReadSharedFile(zip);

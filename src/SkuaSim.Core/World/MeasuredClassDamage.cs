@@ -51,6 +51,18 @@ public sealed class MeasuredClassDamage
     /// <summary>Fewest 10-second windows for a measured haste.</summary>
     public const int MinHasteWindows = 12;
 
+    /// <summary>
+    /// Least share of a bucket's damage that its 10-second windows must hold before uses and windows may be divided.
+    /// Collectors before 1.9 recorded uses without windows; a bucket that also has such uses shows too many per second. On the
+    /// 2026-12-13 data the mixed buckets are at 0.10-0.64 and all others at 0.87 or more.
+    /// </summary>
+    public const double MinWindowCoverage = 0.8;
+
+    /// <summary>False when part of the bucket was recorded without 10-second windows, so its uses have no known duration.</summary>
+    public static bool WindowsCoverBucket(CapturedSkillCombat combat) =>
+        combat.Fights is { Windows: > 0 } fights &&
+        fights.WindowDamageSum >= MinWindowCoverage * (combat.DotTicks.Sum + combat.ByActRef.Values.Sum(s => (double)s.DamageSum));
+
     /// <summary>Which buckets were used, for the report.</summary>
     public required string Basis { get; init; }
 
@@ -165,7 +177,7 @@ public sealed class MeasuredClassDamage
             foreach (var (_, combat, bucketHaste) in sources.Where(s => s.Tier <= tier))
             {
                 // Short buckets have more uses outside their windows than inside: their rate would be too high.
-                if (combat.Fights is not { Fights: 0, Windows: >= MinHasteWindows } fights ||
+                if (combat.Fights is not { Fights: 0, Windows: >= MinHasteWindows } fights || !WindowsCoverBucket(combat) ||
                     !combat.ByActRef.TryGetValue(Ref(0), out var auto) || auto.Uses == 0)
                     continue;
                 var haste = Math.Clamp(1 - fights.Windows * 10_000.0 / auto.Uses / cooldown, 0, CoreStatRatings.HasteCap);

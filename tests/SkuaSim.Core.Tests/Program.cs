@@ -32,10 +32,12 @@ internal static class CoreTests
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"skuasim_core_test_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
+        var startDir = Directory.GetCurrentDirectory();
 
         try
         {
             var runner = new SimulationRunner(installation);
+            FreezeLiveData(runner, tempDir);
 
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
@@ -88,14 +90,42 @@ internal static class CoreTests
             TestClassSampleAutoEnhance(runner, tempDir);
             TestGameDataHeldByCollector(tempDir);
             MeasuredDamageTests.Run(installation, tempDir);
+            WorldLockTests.Run();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
         }
         finally
         {
+            Directory.SetCurrentDirectory(startDir);
             try { Directory.Delete(tempDir, true); } catch { }
         }
+    }
+
+    /// <summary>
+    /// Copies the live data folder and makes the copy the default for this process and its children (the runner looks in the
+    /// current directory first). Game clients with the Collector rewrite gamedata.json during the tests, and two runs that
+    /// must be identical would then read different data.
+    /// </summary>
+    private static void FreezeLiveData(SimulationRunner runner, string tempDir)
+    {
+        if (runner.FindDefaultGameDataPath() is not { } live || !File.Exists(live))
+            return;
+        var source = Path.GetDirectoryName(Path.GetFullPath(live))!;
+        var root = Path.Combine(tempDir, "frozen");
+        var contrib = Path.Combine(source, "contrib");
+        var files = Directory.GetFiles(source, "*.json").Where(f => Path.GetFileName(f) is not ("packet_schemas.json" or "kill_journal.json"));
+        if (Directory.Exists(contrib))
+            files = files.Concat(Directory.GetFiles(contrib));
+        foreach (var file in files)
+        {
+            var target = Path.Combine(root, "data", Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var output = File.Create(target);
+            input.CopyTo(output);
+        }
+        Directory.SetCurrentDirectory(root);
     }
 
     private static void TestEndToEndAndDeterminism(SimulationRunner runner, string tempDir)

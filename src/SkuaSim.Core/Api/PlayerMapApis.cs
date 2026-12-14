@@ -33,7 +33,7 @@ public sealed class PlayerApi : ApiBase
     public int ID => 1;
     public int XP => World.XP;
     public int RequiredXP => World.RequiredXP;
-    public int AccessLevel { get => World.AccessLevel; set => World.AccessLevel = value; }
+    public int AccessLevel { get => World.AccessLevel; set { lock (World.Sync) World.AccessLevel = value; } }
     public string Cell => World.Cell;
     public string Pad => World.Pad;
     public string ServerIP => World.LoggedIn ? "twig.aq.com" : "";
@@ -75,8 +75,11 @@ public sealed class PlayerApi : ApiBase
 
     public void WalkTo(int x, int y, int speed)
     {
-        World.PositionX = x;
-        World.PositionY = y;
+        lock (World.Sync)
+        {
+            World.PositionX = x;
+            World.PositionY = y;
+        }
     }
 
     /// <summary>
@@ -96,7 +99,7 @@ public sealed class MapApi : ApiBase
 {
     public MapApi(SimContext ctx) : base(ctx) { }
 
-    public string LastMap { get => World.LastMap; set => World.LastMap = value; }
+    public string LastMap { get => World.LastMap; set { lock (World.Sync) World.LastMap = value; } }
     public bool Loading => World.LoggedIn && !World.MapLoaded;
     public string FilePath { get; set; } = "";
     public string FileName => World.Map?.FileName ?? "";

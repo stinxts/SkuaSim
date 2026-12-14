@@ -69,7 +69,7 @@ with `Trace.Synthesize`, never 0 and never a number made from a tier word like "
 ### 3.2 Next stage tasks (approved by the user 2026-12-11; research tasks merged with the pending tracks)
 Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 can run in parallel; 3 needs 2 deployed.
 
-**Merged 2026-12-12:** items 1, 2 (deployed as 1.9.0), 4, 8 and 9. Open: 3, 5, 6, 7.
+**Done:** items 1, 2, 4, 8, 9 (2026-12-12) and 3, 10-13 (2026-12-13). Open: 5, 6, 7.
 
 1. **Simulator — stat model and weapon damage (MoonLord; replaces track B4).**
    - Replace `StatEngine`'s derived stats (`StatEngine.cs:312-346`) with the client model `Game.applyCoreStatRatings`:
@@ -95,6 +95,15 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
 3. **Class sampler session (user runs it, with collector 1.9).** A solo run (one account, no party) for mana and buffs,
    draining mana before the idle phase; weapon pass with the same enhancement level on every weapon; plus one caster
    class (INT → `$cmo`).
+   *Done 2026-12-13:* 96 classes, each with all 7 class-hall rooms; 3 passes were interrupted (Mythic Elemental Warrior mini boss, Doom
+   Metal Necro and Warrior one weapon each). *Data review:* frozen as snapshot `2026-12-13`. Findings:
+   - 15 weapon-pass buckets also hold uses recorded before Collector 1.9, which had no 10-second windows. Checked by subtracting the v6
+     backup: the rest is consistent. For Barber, ArchPaladin and Cryomancer with the level-1 weapon the new part is auto attacks only.
+     `MeasuredClassDamage.WindowsCoverBucket` keeps these buckets out of the haste measurement and out of `class-accuracy`.
+   - The ultra phase is shorter than 170 s in 54 of 103 runs (death cap).
+   - **Collector bug, open:** `ObservedReward` keeps only the last turn-in, so one without reputation erases the known value: quests 491,
+     795, 796, 922, 2082, 2083 and 2677 lost theirs (backups v3-v5 have it). Also in branch `collector-complete`: fix it there, then restore
+     the values. Until then `sandsea_rep_lv100` fails on the new snapshot (quest 922 gives 0), so the scenarios stay on `2026-11-24`.
 4. **Sources (Skeletron).** Drop eligibility rules, level-difference effects, and the Game.swf build Skua loads today
    (the research used `Game4000r9.swf`).
 5. **Wiki specs (Skeletron), tracks A3 and A4.** A3 parsers round 2 (conditions, stack consumption, stances/resources,
@@ -114,6 +123,8 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    Open: mana (passive regeneration alone starves every class: mana gained on hits is missing, so mana stays off), damage
    that depends on stacks or buffs at the moment of the hit (today the average of the captured fights), DoT and weapon procs
    dealt per use instead of over time, self-heal and damage reduction (still invented), groups not compared yet.
+   *After the data review (snapshot `2026-12-13`, 196 fights of 95 classes):* median 8 %, 16 % with the weapon hidden; off by more than
+   2x: 1 (7 hidden). Worst: Chrono DataKnight (one rare, very large slot 4 hit decides the fight), Kathool Adept, MindBreaker, Oracle.
 7. **Golden spec + ratchet tests C4 (Calamitas):** no Roslyn, under 2 s.
 8. **Skua wait timing (MoonLord; added by the user 2026-12-11).** `Wait.ForTrue` timeouts count iterations ×
    WAIT_SLEEP like Skua.Core (not seconds), and WAIT_SLEEP = 100 ms as in Skua.Core (the simulator used 250).
@@ -150,16 +161,13 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
 - Skua rotation: what counts as an "invalid mode"; WaitForCooldown mode and `ResetComboOnTargetChange` not modeled.
 - Haste "first source only" and other party-aura stacking wait for captured values.
 
-### 3.4 Code-health fixes from the graphify graph (2026-12-11, noted, not started)
+### 3.4 Code-health fixes from the graphify graph (2026-12-11; item 1 done)
 
 Found with `/graphify .` (graph in `graphify-out/`, git-ignored) and checked in the code. Start only after the §3.2 branches are merged.
 
-1. **World.Sync invariant (correctness, high).** Api writes to `SimWorld` without `lock (World.Sync)`: `World.PickupNames.Add` in
-   `Api/CombatKillHuntApis.cs` (~L133, ~L280, a `HashSet` read under lock by the drop code); scalar setters `PositionX/Y` (`WalkTo`),
-   `AccessLevel`, `LastMap` (PlayerMapApis), `SkillIntervalMs` (CombatKillHuntApis), `BankLoaded`, `DropInterval`, `RejectElse`
-   (InventoryBankDropsApis), `RegisterCompleteInterval`, `ForBankLoad` (QuestsShopsWaitApis), `Deaths/Drops/Kills` (SystemSupportApis).
-   Fix: locked `SimWorld` methods (e.g. `RegisterPickups`, `SetPosition`) called by the Apis; merge the two duplicated `ForItems`
-   bodies (Hunt/Kill); add a Core test that scans `Api/` with Roslyn and fails on a `World.*` write outside the lock. MoonLord, Calamitas reviews.
+1. **World.Sync invariant.** *Done 2026-12-14:* every write from `Api/` to `SimWorld` is inside `lock (World.Sync)`; the duplicated
+   `ForItems` bodies of Hunt and Kill share `RequiredItems`; Core test 53 (`WorldLockTests`) scans `Api/` with Roslyn and fails on a
+   world write outside the lock.
 2. **Split `World/SimWorld.cs` (2,675 lines; organization, medium).** Pure move into partials by its existing sections: Maps+Progress+Monsters,
    Quests, Shops, Drops+Map items, Items+Equipment+Bank, Server resets/reputation; fields, init, Combat, Session, Snapshots stay.
    Verify: 0 warnings, both test runners, `skuasim test scenarios` unchanged, Core test 13. MoonLord, after item 1.
