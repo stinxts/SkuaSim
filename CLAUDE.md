@@ -30,7 +30,7 @@ dotnet run --project src\SkuaSim.UI
   they decide (0 all passed, 4 one failed; compile error stays 2). `skuasim test scenarios` runs every scenario with
   `script` + `asserts` as a regression suite (`Runtime/ScenarioAssertions.cs`, Core test 22).
 - `skuasim class-accuracy [--class X] [--holdout] [--out file.md]` compares each captured class's simulated DPS and skill uses with its
-  real fights (`Runtime/ClassAccuracy.cs`). Run it after any combat change: baseline 2026-12-13 (`--gamedata data\snapshots\2026-12-13\gamedata.json`) is 8 % median error, 11 % with `--holdout` (since 2026-12-14).
+  real fights (`Runtime/ClassAccuracy.cs`). Run it after any combat change: baseline 2026-12-13 (`--gamedata data\snapshots\2026-12-13\gamedata.json`) is 5 % median and 9 % mean error, 9 % and 13 % with `--holdout` (since 2026-12-14; each fight is the average of 5 fixed seeds, about 5-10 min per run).
 - `skuasim bug-report <diagnostic.json>` runs a diagnostic made in Skua by `tools\skua\SkuaSim_Diagnostic.cs` and writes the
   filled `docs\BUG_REPORT_TEMPLATE.md` (`Runtime/BugReportWriter.cs`). Core test 26 runs that Skua script inside the
   simulator, so a change to it must keep compiling against the real Skua DLLs and must never write the character name
@@ -53,7 +53,7 @@ dotnet run --project src\SkuaSim.UI
   - `World/` — `SimWorld` (all game state and mechanics), `StatEngine` (AQW stat formulas). Combat is event-driven
     (`SimWorld.CombatEvents.cs`: one event per damage source with its own roll, the monster's own attack chain, same-ms
     events in a stable key order). A captured class deals its measured damage per skill (`MeasuredClassDamage.cs`, scaled to the
-    gear; its averages already include the class's own auras); any other class deals the invented class DPS split over the sources that fire (`SimWorld.AutoAttack.cs`:
+    gear; its averages already include the class's own auras) and pays its mana costs with its captured mana gains (`MeasuredClassMana.cs`); any other class deals the invented class DPS split over the sources that fire (`SimWorld.AutoAttack.cs`:
     auto attack loop, a non-automatic slot 0, the skill executor and the rotation loaded from Skua's
     (User)AdvancedSkills.json by `SkillRotation.cs`; a class with no known skill damage gets one class-level block).
   - `Scenarios/` — scenario JSON model + real AQW boost-gear and enhancement-unlock catalogs.

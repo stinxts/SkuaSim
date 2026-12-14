@@ -111,6 +111,8 @@ public sealed class ComputedCombatProfile
     public required ClassDamageKind DamageKind { get; init; }
     /// <summary>The captured damage per skill scaled to this character; null when the class has none (then <see cref="EffectiveDps"/> is the invented estimate).</summary>
     public MeasuredClassDamage? MeasuredDamage { get; init; }
+    /// <summary>The captured mana gains and costs of the class; null when they were not captured.</summary>
+    public MeasuredClassMana? MeasuredMana { get; init; }
     public required IReadOnlyList<SkillInfo> Skills { get; init; }
     /// <summary>
     /// Per slot 0-5, the captured sAct <c>tgt</c>: "h" hostile, "f" friendly, "s" self (the cases of the game client's
@@ -477,6 +479,7 @@ public static class StatEngine
             ObservedDodgeRate = observedDodge,
             DamageKind = archetype.DamageKind,
             MeasuredDamage = measured,
+            MeasuredMana = MeasuredClassMana.Find(capturedClass, lvl, rank, enhSig),
             Skills = skills,
             SkillTargetKinds = Enumerable.Range(0, 6)
                 .Select(i => capturedClass?.Skills.FirstOrDefault(s => s.Slot == i)?.TargetType ?? "")
@@ -596,7 +599,7 @@ public static class StatEngine
                 continue;
             var auto = i == 0 && skills[0].Auto;
             var perSecond = 1000.0 / Math.Max(100, auto ? skills[i].Cooldown * hasteCoefficient : Math.Max(gcd, skills[i].Cooldown * hasteCoefficient));
-            var dps = (slot.Expected + measured.ExtraPerUse) * perSecond;
+            var dps = (slot.Expected > 0 ? slot.Expected + measured.ExtraPerHit * (1 - slot.AvoidChance) : 0) * perSecond;
             if (auto)
                 autoDps += dps;
             else

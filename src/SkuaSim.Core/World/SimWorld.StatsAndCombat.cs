@@ -558,6 +558,7 @@ public sealed partial class SimWorld
     private void ApplyMonsterRetaliationDamage(int avgDamage)
     {
         PlayerAttacksTaken++;
+        GainMana(MeasuredMana?.PerMonsterAttack ?? 0);
 
         // Evasion roll applies in realistic combat mode
         if (!_ctx.Scenario.Player.DamagePerSecond.HasValue || !_ctx.Scenario.Player.MaxHealth.HasValue)

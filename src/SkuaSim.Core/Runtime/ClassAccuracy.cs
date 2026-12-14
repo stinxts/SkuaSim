@@ -23,6 +23,15 @@ public static class ClassAccuracy
     private const int MinWindows = 12;
     private const int FightSeconds = 180;
 
+    /// <summary>
+    /// Every fight is the average of this many runs, with fixed seeds of its own. With one seed for all, every class drew the same
+    /// luck and a change in the order of the hits moved the whole table by a few percent.
+    /// </summary>
+    private const int Seeds = 5;
+
+    /// <summary>The class hall's Testing Dummy, the target of every captured single-target fight.</summary>
+    private const int DummyId = 4494;
+
     private const string Script = """
         using Skua.Core.Interfaces;
         using Skua.Core.Models.Skills;
@@ -114,6 +123,8 @@ public static class ClassAccuracy
             foreach (var id in cls.SkillCombatByProfile.Keys.Append(key).Select(k => int.Parse(k[(k.LastIndexOf("|I", StringComparison.Ordinal) + 2)..], CultureInfo.InvariantCulture)).Distinct())
                 if (database.Items.TryGetValue(id, out var item))
                     small.Items[id] = item;
+            foreach (var (id, dummy) in database.Monsters.Where(kv => kv.Value.ID == DummyId))
+                small.Monsters[id] = dummy; // its attacks: they cost little HP, but dodges and hits taken give mana
             File.WriteAllText(data, JsonConvert.SerializeObject(small));
         }
         finally
@@ -125,7 +136,7 @@ public static class ClassAccuracy
         var scenario = new Scenario
         {
             Name = "Class accuracy",
-            Player = new PlayerSetup { Username = "Tester", Level = level, IsMember = true, Class = cls.Name, ClassRank = rank, Invulnerable = true },
+            Player = new PlayerSetup { Username = "Tester", Level = level, IsMember = true, Class = cls.Name, ClassRank = rank, RegenPercentPerSecond = 100 },
             Location = new LocationSetup { Map = "classhall", Cell = "r4", Pad = "Left" },
             Inventory =
             [
@@ -138,25 +149,33 @@ public static class ClassAccuracy
                 ["classhall"] = new MapSetup
                 {
                     Cells = ["Enter", "r4"],
-                    Monsters = [new() { Name = "Testing Dummy", Cell = "r4", Id = 4494, Count = 1, MaxHP = 100_000_000, Level = 75 }]
+                    Monsters = [new() { Name = "Testing Dummy", Cell = "r4", Id = DummyId, Count = 1, MaxHP = 100_000_000, Level = 75 }]
                 }
             },
             Limits = new LimitsSetup { MaxVirtualMinutes = 10, StallRealSeconds = 30 }
         };
-        var report = runner.Run(new SimulationRunOptions
+        double damage = 0;
+        var uses = new double[5];
+        for (var seed = 0; seed < Seeds; seed++)
         {
-            ScriptPath = script, Scenario = scenario, GameDataPath = data,
-            ClassSpecsPath = Path.Combine(dataFolder, "aqw_class_specs.json"), ClassCatalogPath = Path.Combine(dataFolder, "aqw_classes.json")
-        });
-        if (report.FinalState is not { } state || state.TotalDamageDealt <= 0)
-        {
-            Console.WriteLine($"  {cls.Name} {key}: no simulated damage ({report.ExceptionText})");
-            return new Row(cls.Name, key, bucket.Fights!.WindowDamageSum / (bucket.Fights.Windows * 10.0), 0, new double[5], new double[5], "no damage");
+            var report = runner.Run(new SimulationRunOptions
+            {
+                ScriptPath = script, Scenario = scenario, GameDataPath = data, SeedOverride = StableHash.Of(SimulationRunner.DefaultSeed + seed, cls.Name + key),
+                ClassSpecsPath = Path.Combine(dataFolder, "aqw_class_specs.json"), ClassCatalogPath = Path.Combine(dataFolder, "aqw_classes.json")
+            });
+            if (report.FinalState is not { } state || state.TotalDamageDealt <= 0)
+            {
+                Console.WriteLine($"  {cls.Name} {key}: no simulated damage ({report.ExceptionText})");
+                return new Row(cls.Name, key, bucket.Fights!.WindowDamageSum / (bucket.Fights.Windows * 10.0), 0, new double[5], new double[5], "no damage");
+            }
+            damage += state.TotalDamageDealt / (double)Seeds;
+            for (var i = 0; i < uses.Length; i++)
+                uses[i] += state.SkillUses[i] / (double)Seeds;
         }
         var seconds = bucket.Fights!.Windows * 10.0;
-        return new Row(cls.Name, key, bucket.Fights.WindowDamageSum / seconds, state.TotalDamageDealt / (double)FightSeconds,
+        return new Row(cls.Name, key, bucket.Fights.WindowDamageSum / seconds, damage / FightSeconds,
             [.. Enumerable.Range(0, 5).Select(i => bucket.ByActRef.TryGetValue(i == 0 ? "aa" : "a" + i, out var s) ? s.Uses / seconds * 60 : 0)],
-            [.. Enumerable.Range(0, 5).Select(i => state.SkillUses[i] * 60.0 / FightSeconds)], "");
+            [.. uses.Select(u => u * 60.0 / FightSeconds)], "");
     }
 
     private static void Print(List<Row> rows, List<string> mixed, bool holdout, string? outPath)

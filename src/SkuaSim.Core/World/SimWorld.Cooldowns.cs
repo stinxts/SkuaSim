@@ -123,11 +123,29 @@ public sealed partial class SimWorld
     // ---------------------------------------------------------------- mana
 
     /// <summary>
-    /// Mana is modelled only on request: with the scenario's own rate, or with <c>enforceMana</c> and the measured passive
-    /// regeneration (SimWorld.Rest.cs). Off by default because the larger part of AQW's mana, what the class gains on its
-    /// hits, crits, dodges and hits taken, is not simulated yet: enforcing costs without it would starve every class.
+    /// Mana limits the skills of a class whose damage and mana gains were captured (<see cref="MeasuredMana"/>), and on
+    /// request: with the scenario's own rate, or with <c>enforceMana</c>. Off for any other class, because the larger part of
+    /// AQW's mana is what the class gains on its hits: enforcing costs without it would starve the class.
     /// </summary>
-    internal bool ManaModelled => _ctx.Scenario.Player.ManaRegenPerSecond is >= 0 || _ctx.Scenario.Player.EnforceMana;
+    internal bool ManaModelled =>
+        _ctx.Scenario.Player.ManaRegenPerSecond is >= 0 || _ctx.Scenario.Player.EnforceMana || MeasuredMana != null;
+
+    /// <summary>
+    /// The captured mana gains and costs in use. They need the damage of the real hits, so only together with
+    /// <see cref="MeasuredDamage"/>; null when the scenario gives its own mana rate.
+    /// </summary>
+    private MeasuredClassMana? MeasuredMana =>
+        MeasuredDamage == null || _ctx.Scenario.Player.ManaRegenPerSecond != null ? null : CombatProfile?.MeasuredMana;
+
+    private MeasuredClassMana.Slot? ManaSlot(int slot) =>
+        MeasuredMana is { } mana && slot >= 0 && slot < mana.BySlot.Count ? mana.BySlot[slot] : null;
+
+    /// <summary>Mana from combat, cut at the maximum. Call only while <see cref="MeasuredMana"/> is in use.</summary>
+    private void GainMana(double amount)
+    {
+        if (amount != 0)
+            SetMana(CurrentMana() + amount);
+    }
 
     public int MaxMana => PlayerMaxMana;
 
@@ -158,8 +176,8 @@ public sealed partial class SimWorld
     /// <summary>The game's mana check (<c>round(mp × $cmc) &gt; intMP</c>; every captured <c>$cmc</c> is 1): spends the cost or refuses.</summary>
     private bool TrySpendMana(int slot)
     {
-        // $cmc (captured 1) times the self auras' mana cost change, rounded like the client.
-        var cmc = Math.Max(0, 1 + AuraStatPercent(Data.SpecStat.ManaCost) / 100.0);
+        // $cmc: the average at the captured casts, own auras included, else what the simulated self auras change. Rounded like the client.
+        var cmc = ManaSlot(slot)?.CostFactor ?? Math.Max(0, 1 + AuraStatPercent(Data.SpecStat.ManaCost) / 100.0);
         var cost = slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].MP) * cmc) : 0;
         if (cost == 0)
             return true;
@@ -167,9 +185,9 @@ public sealed partial class SimWorld
         {
             ManaSpentUnmodelled += cost;
             Trace.Synthesize("mana-regen",
-                "Mana never limits the skills in this run (their captured mana costs are counted but not enforced): the passive " +
-                "regeneration is measured, but the mana a class gains on its hits is not simulated yet. Set player.manaRegenPerSecond " +
-                "(a fixed rate) or player.enforceMana (passive regeneration only) in the scenario to enforce them.");
+                "Mana never limits the skills in this run (their mana costs are counted but not enforced): the mana this class gains " +
+                "on its hits was not captured, or the scenario fixes the DPS. Set player.manaRegenPerSecond (a fixed rate) or " +
+                "player.enforceMana (passive regeneration only) in the scenario to enforce them.");
             return true;
         }
         var mana = CurrentMana();
@@ -178,7 +196,7 @@ public sealed partial class SimWorld
             SkillsRefusedForMana++;
             WarnOnce($"mana:{CurrentClass?.Name}:{slot}",
                 $"Skill {slot} '{Skills[slot].Name}' costs {cost} mana but the player has {(int)mana}: the game refuses it " +
-                $"({(_ctx.Scenario.Player.ManaRegenPerSecond is { } rate ? $"mana regen {rate}/s from the scenario" : "passive mana regeneration only")}). " +
+                $"({(_ctx.Scenario.Player.ManaRegenPerSecond is { } rate ? $"mana regen {rate}/s from the scenario" : MeasuredMana != null ? "captured mana gains of the class" : "passive mana regeneration only")}). " +
                 "Further refusals are only counted.");
             return false;
         }

@@ -173,6 +173,8 @@ public sealed partial class SimWorld
     {
         if (slot == ClassBlockSource)
             return true; // every source deals its own damage
+        if (MeasuredMana is { } mana)
+            GainMana((ManaSlot(slot)?.PerCast ?? 0) + mana.ExtraPerUse(measured));
         if (slot >= measured.BySlot.Count || measured.BySlot[slot] is not { } source)
         {
             var className = CurrentClass?.Name ?? "?";
@@ -204,8 +206,10 @@ public sealed partial class SimWorld
                 PlayerCrits++;
             var race = CombatProfile.GearBoosts.GetRaceMultiplier(monster.Race);
             var damage = Math.Max(1, (int)Math.Round((isCrit ? source.CritMean : source.HitMean) * spread * race));
+            if ((isCrit ? ManaSlot(slot)?.Crit : ManaSlot(slot)?.Hit) is { } gain && (monster == target || gain.PerOwnHealth > 0))
+                GainMana(gain.For(damage, MaxHealth)); // a fixed gain counts once per use, a damage-proportional one per target
             if (monster == target)
-                damage += (int)Math.Round(measured.ExtraPerUse * race); // weapon procs and DoT ticks
+                damage += (int)Math.Round(measured.ExtraPerHit * race); // weapon procs and DoT ticks
             if (BossMechanics.ProtectorFor(MapName, monster, Map?.Monsters) is { } protector)
             {
                 damage = 0;

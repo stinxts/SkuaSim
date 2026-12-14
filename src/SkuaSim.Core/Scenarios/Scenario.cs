@@ -184,15 +184,15 @@ public sealed class PlayerSetup
     public double? RegenPercentPerSecond { get; set; }
     /// <summary>
     /// Mana regained per second (in and out of combat). When set, skills cost their captured mana, a skill without enough
-    /// mana does not fire (Phase 1 B2), and this rate replaces the measured passive mana regeneration, resting included.
+    /// mana does not fire (Phase 1 B2), and this rate replaces every measured mana gain (hits and passive regeneration, resting included).
     /// When null, see <see cref="EnforceMana"/>.
     /// </summary>
     public double? ManaRegenPerSecond { get; set; }
     /// <summary>
-    /// Enforce the skills' mana costs with the measured passive regeneration only (+3 about every 9 s in combat, +15 about
-    /// every 6 s out of combat, every second while resting). The mana a class gains on its hits is not simulated yet, so
-    /// this is a lower bound. Default false: mana then never limits the skills (an unknown never lowers the damage) and
-    /// the run reports it.
+    /// Enforce the skills' mana costs also for a class whose mana gains were not captured, with the measured passive
+    /// regeneration only (+3 about every 9 s in combat, +15 about every 6 s out of combat, every second while resting): a
+    /// lower bound. Default false: such a class is then never limited by mana (an unknown never lowers the damage) and the
+    /// run reports it. A captured class always pays its costs, with its captured gains (World/MeasuredClassMana.cs).
     /// </summary>
     public bool EnforceMana { get; set; }
     public bool Invulnerable { get; set; }

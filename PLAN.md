@@ -124,7 +124,7 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      only WaitForCooldown waits;
    - the measured haste of the class's own fights (its buffs included) sets the cadence;
    - area skills hit up to `MaxTargets` monsters of the cell; the captured `sClassCat` decides the stat model.
-   Open: mana (passive regeneration alone starves every class: mana gained on hits is missing, so mana stays off), damage
+   Open: damage
    that depends on stacks or buffs at the moment of the hit (today the average of the captured fights), DoT and weapon procs
    dealt per use instead of over time, self-heal and damage reduction (still invented), groups not compared yet.
    *After the data review (snapshot `2026-12-13`, 196 fights of 95 classes):* median 8 %, 16 % with the weapon hidden; off by more than
@@ -137,7 +137,20 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      auto attack ran are left out;
    - skill slots unlock at class rank 2, 3 and 5 (slots 2-4; the simulator used ranks 1, 2 and 3 and tied the potion
      slot to rank 5); `class-accuracy` fought every low-rank bucket at rank 10.
-   Worst now: MindBreaker, Kathool Adept and Arachnomancer use expensive skills more often than the game (mana, next), Chrono DataKnight (rare hit).
+   *Mana (2026-12-14):* a captured class now pays its mana costs with its captured gains (`World/MeasuredClassMana.cs`, Core test 54).
+   Measured with 5 seeds per fight, before → after: median error 7 % → 5 %, mean 11.5 % → 8.9 %; weapon hidden 10 % → 9 %, mean 15.4 % → 12.9 %;
+   off by more than 2x: 1 → 0 (hidden 2 → 0); mean difference in skill uses 18 % → 15 %. What was found:
+   - two families: fixed gains (auto attack 6, crit 9; agile classes 3 and 5; nothing on skills; 3 per hit taken or 9 per dodge), or
+     every hit gives mana in proportion to damage / own max HP, crits about 1.5 times as much. A line per skill covers both;
+   - weapon procs (about 10 each) and over-time effects give mana too; some gear changes costs (Arachnomancer skill 4: 14 instead of 21),
+     so costs, over-time mana and dodges come from the character's own gear when captured;
+   - Martial Artist is charged on its next auto attack: not modelled, its mana never limits it (reported, like any uncaptured class);
+   - proc and DoT damage was divided by all uses but dealt only on landed damaging ones (a little too low); corrected;
+   - `class-accuracy` fought every class with the same single seed, so all shared one luck: now 5 own seeds, and the dummy attacks back.
+     Older numbers (8 %, 11 %) are not comparable with these.
+   Worst now: Kathool Adept (the rotation uses skill 3 four times too often), Chrono DataKnight (rare hit), King's Echo and Chunin (too many
+   skill uses), Evolved Shaman, LightCaster, Oracle (too little damage). Dragonlord got worse (1.0 → 0.77) although its uses now match: its
+   overused skills hid damage that is too low. Classic Defender's rotation fires half as often as the game.
 7. **Golden spec + ratchet tests C4 (Calamitas):** no Roslyn, under 2 s.
 8. **Skua wait timing (MoonLord; added by the user 2026-12-11).** `Wait.ForTrue` timeouts count iterations ×
    WAIT_SLEEP like Skua.Core (not seconds), and WAIT_SLEEP = 100 ms as in Skua.Core (the simulator used 250).

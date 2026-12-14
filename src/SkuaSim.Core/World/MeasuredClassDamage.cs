@@ -25,7 +25,7 @@ namespace SkuaSim.Core.World;
 /// </para>
 /// <para>
 /// The averages were measured while the class's own auras were on, so those auras must not multiply them again. Weapon procs
-/// (<c>p…</c>) and DoT ticks have no skill of their own in the data: they are dealt as an extra per direct use.
+/// (<c>p…</c>) and DoT ticks have no skill of their own in the data: they are dealt as an extra per direct use that lands damage.
 /// </para>
 /// </summary>
 public sealed class MeasuredClassDamage
@@ -71,8 +71,11 @@ public sealed class MeasuredClassDamage
     /// <summary>Slots 0-4; null = the class has this skill but no source gives its damage.</summary>
     public required IReadOnlyList<Slot?> BySlot { get; init; }
 
-    /// <summary>Weapon proc and DoT damage per direct use (single target).</summary>
-    public required double ExtraPerUse { get; init; }
+    /// <summary>Weapon proc and DoT damage per direct use that deals damage to its target (buffs and avoided hits carry none).</summary>
+    public required double ExtraPerHit { get; init; }
+
+    /// <summary>Weapon procs (<c>p&lt;id&gt;</c>) per direct use in the same buckets.</summary>
+    public required IReadOnlyDictionary<string, double> ProcsPerUse { get; init; }
 
     /// <summary>
     /// The mean haste during the captured fights, own auras included: from the automatic slot 0's uses per second against its
@@ -180,15 +183,20 @@ public sealed class MeasuredClassDamage
 
             double extra = 0;
             long uses = 0;
+            var procs = new SortedDictionary<string, double>(StringComparer.Ordinal);
             foreach (var (_, combat, power) in set)
             {
+                foreach (var (proc, stats) in combat.ByActRef)
+                    if (proc.StartsWith('p'))
+                        procs[proc] = procs.GetValueOrDefault(proc) + stats.Uses;
                 extra += (combat.DotTicks.Sum + combat.ByActRef.Where(kv => kv.Key.StartsWith('p')).Sum(kv => kv.Value.DamageSum)) / power.For(null, magic);
                 uses += DirectUses(combat);
             }
             return new MeasuredClassDamage
             {
                 BySlot = slots,
-                ExtraPerUse = extra / uses * characterPower.For(null, magic),
+                ExtraPerHit = extra / Math.Max(1, LandedUses(set, slots)) * characterPower.For(null, magic),
+                ProcsPerUse = procs.ToDictionary(kv => kv.Key, kv => kv.Value / uses, StringComparer.Ordinal),
                 Haste = MeasureHaste(captured, hasteSources, tier, gearHaste, skills),
                 Scaled = tier >= 2,
                 Basis = $"{uses:N0} captured uses, " + tier switch
@@ -255,6 +263,17 @@ public sealed class MeasuredClassDamage
         var autos = combat.ByActRef.TryGetValue(Ref(0), out var auto) ? auto.Uses : 0;
         var skills = DirectUses(combat) - autos;
         return skills > 0 && skills * 10 >= autos;
+    }
+
+    /// <summary>The direct uses of the buckets that dealt damage themselves, by the measured avoid chance of each slot.</summary>
+    private static double LandedUses(IEnumerable<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> set, IReadOnlyList<Slot?> slots)
+    {
+        double sum = 0;
+        foreach (var (_, combat, _) in set)
+            for (var i = 0; i < Slots; i++)
+                if (slots[i] is { Expected: > 0 } slot && combat.ByActRef.TryGetValue(Ref(i), out var s))
+                    sum += s.Uses * (1 - slot.AvoidChance);
+        return sum;
     }
 
     private static long DirectUses(CapturedSkillCombat combat)

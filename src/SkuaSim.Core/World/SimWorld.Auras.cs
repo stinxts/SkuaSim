@@ -214,6 +214,8 @@ public sealed partial class SimWorld
                     AurasFor(r.On, ctx)?.Remove(r.AuraName, Now);
                     break;
                 case ManaChange m when m.Per == "cast" && m.Scaling == "none":
+                    if (MeasuredMana != null)
+                        break; // the captured mana of each cast already includes it
                     if (m.Amount?.Value is not { } amount)
                         ReportUnknown(ctx, "mana change", "its amount");
                     else if (ManaModelled && m.Target is SpecTarget.Self or SpecTarget.Party)

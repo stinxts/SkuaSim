@@ -216,7 +216,7 @@ public sealed partial class SimWorld
     {
         if (!ManaModelled)
             Trace.Synthesize("rule-mana",
-                "A rotation rule checks mana, but mana is not modelled in this run: the rule always sees full mana. " +
+                "A rotation rule checks mana, but mana is not modelled in this run (no captured mana gains for the class): the rule always sees full mana. " +
                 "Set player.manaRegenPerSecond or player.enforceMana in the scenario to model it.");
         var mana = Mana;
         if (rule.IsPercentage)
