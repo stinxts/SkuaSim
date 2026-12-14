@@ -10,9 +10,18 @@ namespace SkuaSim.Core.World;
 /// (<see cref="CapturedClassProfile.SkillCombatByProfile"/>: level, rank, enhancements and weapon), scaled to the simulated
 /// character. It replaces the invented class DPS whenever the class was captured.
 /// <para>
-/// Scaling: a hit is proportional to the damage boost and to the client's wDPS (mDPS for magic classes). Checked on the
+/// Scaling: a hit is proportional to the damage boost and to a weapon DPS that depends on the skill's own damage source, not on
+/// the class (<see cref="DamagePower"/>). Found by comparing level 1 with level 92-100 weapons of the same gear on the
+/// 2026-12-13 data: AP skills follow wDPS (Barber 0.55, expected 0.54; Blaze Binder 0.28, expected 0.30), SP skills mDPS
+/// (Cryomancer 0.54 and 0.65, expected 0.60), APSP/SPAP skills both powers (ArchFiend 0.61 and 0.63, expected 0.63; Chaos
+/// Shaper 0.69, expected 0.68). Boosts were checked on the
 /// 2026-12-13 sampler data: the same class, enhancements and skill with a +51 % weapon and with an unboosted one differ by a
 /// median of 0.65-0.68 (1/1.51 = 0.66), two unboosted weapons by 1.00.
+/// </para>
+/// <para>
+/// Which buckets predict another weapon best, checked on the same data (150 fights, damage per use of the other weapons of the
+/// same gear): buckets without a kill are off by a median of 5 %, buckets that also hold farm rooms by 17 %. A bucket where the
+/// rotation did not run has no class buffs and is left out.
 /// </para>
 /// <para>
 /// The averages were measured while the class's own auras were on, so those auras must not multiply them again. Weapon procs
@@ -25,6 +34,30 @@ public sealed class MeasuredClassDamage
     public sealed record Slot(double HitMean, double CritMean, double CritChance, double AvoidChance, long Uses, bool Measured)
     {
         public double Expected => (1 - AvoidChance) * (HitMean * (1 - CritChance) + CritMean * CritChance);
+    }
+
+    /// <summary>
+    /// The three weapon DPS values a skill can scale with, damage boost included: weapon part + AP/10, + SP/10, or + both.
+    /// </summary>
+    public readonly record struct DamagePower(double Attack, double Spell, double Both)
+    {
+        public static DamagePower Of(int weaponLevel, int attackPower, int spellPower, double boost)
+        {
+            double attack = CoreStatRatings.WeaponDps(weaponLevel, attackPower), spell = CoreStatRatings.MagicDps(weaponLevel, spellPower);
+            return new(attack * boost, spell * boost, (attack + spell - CoreStatRatings.WeaponBaseDps(weaponLevel)) * boost);
+        }
+
+        /// <summary>
+        /// By the skill's <c>dsrc</c>. BTX and BT1 followed AP in casters too. The other codes (Pyro1, Spell1, Leech1, …) are
+        /// undecoded and use the power of the class's category.
+        /// </summary>
+        public double For(string? source, bool magicClass) => source switch
+        {
+            not null when source.StartsWith("APSP", StringComparison.Ordinal) || source.StartsWith("SPAP", StringComparison.Ordinal) => Both,
+            not null when source.StartsWith("AP", StringComparison.Ordinal) || source is "BTX" or "BT1" => Attack,
+            not null when source.StartsWith("SP", StringComparison.Ordinal) => Spell,
+            _ => magicClass ? Spell : Attack
+        };
     }
 
     /// <summary>Fewest direct uses a set of buckets needs before it is trusted.</summary>
@@ -80,10 +113,10 @@ public sealed class MeasuredClassDamage
     /// </summary>
     public static MeasuredClassDamage? Find(
         CapturedClassProfile? captured, int level, int rank, string signature, int weaponId, bool magic,
-        int weaponDps, double damageBoost, double critMultiplier, double gearHaste, ClassCategory category,
+        DamagePower characterPower, double critMultiplier, double gearHaste, ClassCategory category,
         IReadOnlyList<SkillInfo> skills, GameDataCatalog catalog)
     {
-        if (captured?.SkillCombatByProfile is not { Count: > 0 } profiles || weaponDps <= 0)
+        if (captured?.SkillCombatByProfile is not { Count: > 0 } profiles || characterPower.Attack <= 0)
             return null;
 
         var statKey = ClassProfileKeys.StatKey(level, rank, signature);
@@ -91,8 +124,9 @@ public sealed class MeasuredClassDamage
         var patterns = ClassProfileKeys.PatternsOnly(signature);
         var weaponPattern = patterns.Split('|')[0];
         var maxRef = skills.Count;
+        string? Source(int slot) => captured.Skills.FirstOrDefault(s => s.Slot == slot)?.DamageSource;
 
-        var candidates = new List<(int Tier, CapturedSkillCombat Combat, double Power)>();
+        var candidates = new List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)>();
         var hasteSources = new List<(int Tier, CapturedSkillCombat Combat, double GearHaste)>();
         // Ordinal key order, so sums never depend on the dictionary's insertion order.
         foreach (var (key, combat) in profiles.OrderBy(kv => kv.Key, StringComparer.Ordinal))
@@ -102,7 +136,7 @@ public sealed class MeasuredClassDamage
             if (parts.Length != 3 || !int.TryParse(parts[0], out var capturedLevel) ||
                 !int.TryParse(parts[1].AsSpan(1), out var capturedRank) || !RanksCompatible(capturedRank, rank))
                 continue;
-            if (PowerOf(captured, own, key, capturedLevel, magic, catalog) is not { } power)
+            if (PowerOf(captured, own, key, catalog) is not { } power)
                 continue;
             var sig = parts[2];
             var tier = key == skillKey ? 0
@@ -116,21 +150,31 @@ public sealed class MeasuredClassDamage
                 new PrimaryStats(stats.Strength, stats.Endurance, stats.Dexterity, stats.Intellect, stats.Wisdom, stats.Luck)).Haste));
         }
 
+        if (candidates.Where(c => RotationRan(c.Combat)).Sum(c => DirectUses(c.Combat)) >= MinUses)
+        {
+            candidates.RemoveAll(c => !RotationRan(c.Combat));
+            hasteSources.RemoveAll(s => !RotationRan(s.Combat));
+        }
+
         for (var tier = 0; tier <= 4; tier++)
         {
-            var set = candidates.Where(c => c.Tier <= tier).ToList();
-            if (set.Sum(c => DirectUses(c.Combat)) < MinUses)
+            var all = candidates.Where(c => c.Tier <= tier).ToList();
+            if (all.Sum(c => DirectUses(c.Combat)) < MinUses)
                 continue;
+            // The character's own gear and weapon is taken as it is; other buckets only when no monster died in them, if possible.
+            var set = all.Where(c => c.Tier == 0 || WithoutKills(c.Combat)).ToList();
+            if (set.Sum(c => DirectUses(c.Combat)) < MinUses)
+                set = all;
 
-            var characterPower = weaponDps * damageBoost;
             var slots = new Slot?[Slots];
             for (var i = 0; i < Slots; i++)
             {
                 if (i >= maxRef)
                     continue;
                 // A slot the best buckets hardly used is read from the wider sets.
+                slots[i] = Measure(set, Ref(i), characterPower, p => p.For(Source(i), magic), critMultiplier);
                 for (var t = tier; t <= 4 && slots[i] == null; t++)
-                    slots[i] = Measure(candidates.Where(c => c.Tier <= t), Ref(i), characterPower, critMultiplier);
+                    slots[i] = Measure(candidates.Where(c => c.Tier <= t), Ref(i), characterPower, p => p.For(Source(i), magic), critMultiplier);
             }
             FillFromCoefficients(slots, skills, critMultiplier);
 
@@ -138,13 +182,13 @@ public sealed class MeasuredClassDamage
             long uses = 0;
             foreach (var (_, combat, power) in set)
             {
-                extra += (combat.DotTicks.Sum + combat.ByActRef.Where(kv => kv.Key.StartsWith('p')).Sum(kv => kv.Value.DamageSum)) / power;
+                extra += (combat.DotTicks.Sum + combat.ByActRef.Where(kv => kv.Key.StartsWith('p')).Sum(kv => kv.Value.DamageSum)) / power.For(null, magic);
                 uses += DirectUses(combat);
             }
             return new MeasuredClassDamage
             {
                 BySlot = slots,
-                ExtraPerUse = extra / uses * characterPower,
+                ExtraPerUse = extra / uses * characterPower.For(null, magic),
                 Haste = MeasureHaste(captured, hasteSources, tier, gearHaste, skills),
                 Scaled = tier >= 2,
                 Basis = $"{uses:N0} captured uses, " + tier switch
@@ -202,6 +246,17 @@ public sealed class MeasuredClassDamage
         return count >= MinUses ? Math.Clamp(1 - sum / count / cooldown, 0, CoreStatRatings.HasteCap) : null;
     }
 
+    /// <summary>Fights long enough to build the class's buffs up: the monster never died.</summary>
+    private static bool WithoutKills(CapturedSkillCombat combat) => combat.Fights is { Fights: 0, Windows: > 0 };
+
+    /// <summary>False for a bucket of auto attacks with hardly any skill: the buffs of the class's own skills are missing in it.</summary>
+    private static bool RotationRan(CapturedSkillCombat combat)
+    {
+        var autos = combat.ByActRef.TryGetValue(Ref(0), out var auto) ? auto.Uses : 0;
+        var skills = DirectUses(combat) - autos;
+        return skills > 0 && skills * 10 >= autos;
+    }
+
     private static long DirectUses(CapturedSkillCombat combat)
     {
         long sum = 0;
@@ -216,25 +271,23 @@ public sealed class MeasuredClassDamage
     private static int Group(int rank) => rank >= 10 ? 2 : rank >= 4 ? 1 : 0;
 
     /// <summary>Damage power of a bucket: the client's weapon DPS for its stats times the weapon's damage boost. Null when its stats are unknown.</summary>
-    private static double? PowerOf(CapturedClassProfile captured, string statKey, string skillKey, int level, bool magic, GameDataCatalog catalog)
+    private static DamagePower? PowerOf(CapturedClassProfile captured, string statKey, string skillKey, GameDataCatalog catalog)
     {
         if (captured.StatsByProfile == null || !captured.StatsByProfile.TryGetValue(statKey, out var stats))
             return null;
         // W{pattern}:{level}|…
         var weapon = statKey.Split('|')[2];
         var weaponLevel = int.TryParse(weapon[(weapon.IndexOf(':') + 1)..], out var l) && l > 0 ? l : 1;
-        var dps = magic ? CoreStatRatings.MagicDps(weaponLevel, stats.SpellPower) : CoreStatRatings.WeaponDps(weaponLevel, stats.AttackPower);
-        if (dps <= 0)
-            return null;
         var boost = 1.0;
         var cut = skillKey.LastIndexOf("|I", StringComparison.Ordinal);
         if (cut > 0 && int.TryParse(skillKey.AsSpan(cut + 2), out var id) && catalog.Captured.Items.TryGetValue(id, out var item) &&
             !string.IsNullOrWhiteSpace(item.Meta))
             boost = StatEngine.EvaluateGearBoosts([new InventoryItem { Meta = item.Meta, Equipped = true }]).DamageAllMultiplier;
-        return dps * boost;
+        return DamagePower.Of(weaponLevel, stats.AttackPower, stats.SpellPower, boost);
     }
 
-    private static Slot? Measure(IEnumerable<(int Tier, CapturedSkillCombat Combat, double Power)> set, string actRef, double characterPower, double critMultiplier)
+    private static Slot? Measure(IEnumerable<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> set, string actRef,
+        DamagePower character, Func<DamagePower, double> powerOf, double critMultiplier)
     {
         long uses = 0, hits = 0, crits = 0, avoided = 0;
         double hitSum = 0, critSum = 0;
@@ -242,12 +295,13 @@ public sealed class MeasuredClassDamage
         {
             if (!combat.ByActRef.TryGetValue(actRef, out var s))
                 continue;
+            var unit = powerOf(power);
             uses += s.Uses;
             hits += s.Hits;
             crits += s.Crits;
             avoided += s.Misses + s.Dodges;
-            hitSum += s.HitDamageSum / power;
-            critSum += s.CritDamageSum / power;
+            hitSum += s.HitDamageSum / unit;
+            critSum += s.CritDamageSum / unit;
         }
         if (uses < MinSlotUses)
             return null;
@@ -256,6 +310,7 @@ public sealed class MeasuredClassDamage
             return new Slot(0, 0, 0, 0, uses, true); // used and never dealt damage: a buff, heal or pure DoT skill
         var hit = hits > 0 ? hitSum / hits : critSum / crits / critMultiplier;
         var crit = crits > 0 ? critSum / crits : hit * critMultiplier;
+        var characterPower = powerOf(character);
         return new Slot(hit * characterPower, crit * characterPower, crits / (double)landed, avoided / (double)(landed + avoided), uses, true);
     }
 

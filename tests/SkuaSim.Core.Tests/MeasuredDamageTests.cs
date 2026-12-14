@@ -3,6 +3,7 @@ using SkuaSim.Collector.Models;
 using SkuaSim.Core.Hosting;
 using SkuaSim.Core.Runtime;
 using SkuaSim.Core.Scenarios;
+using SkuaSim.Core.World;
 
 /// <summary>
 /// 52. Captured skill damage replaces the invented class DPS (World/MeasuredClassDamage.cs), area skills hit up to their
@@ -40,7 +41,7 @@ internal static class MeasuredDamageTests
         var mixedData = Path.Combine(dir, "gamedata_mixed.json");
         File.WriteAllText(mixedData, JsonSerializer.Serialize(Database(mixed: true)));
 
-        WorldSnapshotView Fight(string mode, int weaponId, int dummies, string? gameData = null)
+        WorldSnapshotView Fight(string mode, int weaponId, int dummies, string? gameData = null, int rank = 10)
         {
             var skills = Path.Combine(dir, $"UserAdvancedSkills_{mode}.json");
             File.WriteAllText(skills, $$"""
@@ -54,7 +55,7 @@ internal static class MeasuredDamageTests
                 Scenario = new Scenario
                 {
                     Name = "Measured damage",
-                    Player = new PlayerSetup { Level = 100, Class = "Test Bencher", ClassRank = 10, Invulnerable = true },
+                    Player = new PlayerSetup { Level = 100, Class = "Test Bencher", ClassRank = rank, Invulnerable = true },
                     Location = new LocationSetup { Map = "bench", Cell = "r1", Pad = "Left" },
                     Inventory = [Worn("Test Bencher", "Class"), Worn("Blade", "Sword", weaponId, weaponId == 992 ? "dmgAll:1.50" : null), Worn("Hat", "Helm"), Worn("Cloak", "Cape")],
                     Maps = new(StringComparer.OrdinalIgnoreCase)
@@ -79,9 +80,27 @@ internal static class MeasuredDamageTests
         double Expected(WorldSnapshotView f, int targets) => f.Uses[0] * 100 + f.Uses[1] * 500.0 + f.Uses[2] * 1000.0 * targets;
         Assert(Math.Abs(free.Damage / Expected(free, 1) - 1) < 0.05, $"Captured damage per use: got {free.Damage}, expected about {Expected(free, 1)}");
 
-        // The same fight with an uncaptured +50 % weapon.
+        // The same fight with an uncaptured +50 % weapon. The farm bucket (I993) and the auto-attack-only bucket (I994) of the
+        // same gear hold far larger hits: neither may be used while a bucket without kills is there.
         var boosted = Fight("UseIfAvailable", 992, 1);
         Assert(Math.Abs(boosted.Damage / (double)free.Damage - 1.5) < 0.08, $"A +50 % weapon must deal 1.5 times the damage, got {boosted.Damage / (double)free.Damage:0.00}");
+
+        // Slot 2 unlocks at class rank 2, slot 3 at 3, slot 4 at 5 (captured uses and the server's isOK flags).
+        Assert(Fight("UseIfAvailable", 991, 1, rank: 1).Uses is [_, > 0, 0, ..], "Skill 2 must be locked at class rank 1");
+        Assert(Fight("UseIfAvailable", 991, 1, rank: 2).Uses is [_, > 0, > 0, ..], "Skill 2 must be unlocked at class rank 2");
+
+        // Level 1 against level 100 (92) weapons, same gear, ratio of the captured hits: the skill's damage source decides.
+        void Ratio(string source, bool magic, (int Level, int Ap, int Sp) low, (int Level, int Ap, int Sp) high, double captured)
+        {
+            double Power((int Level, int Ap, int Sp) x) => MeasuredClassDamage.DamagePower.Of(x.Level, x.Ap, x.Sp, 1).For(source, magic);
+            var ratio = Power(low) / Power(high);
+            Assert(Math.Abs(ratio - captured) < 0.07, $"{source}: weapon level ratio {ratio:0.00}, captured {captured:0.00}");
+        }
+        Ratio("AP2", false, (1, 761, 244), (100, 834, 314), 0.55);   // Barber
+        Ratio("AP2", true, (1, 184, 913), (100, 254, 986), 0.28);    // Blaze Binder, a caster whose auto attack follows AP
+        Ratio("SP2", true, (1, 184, 1052), (100, 254, 1136), 0.595); // Cryomancer, mean of two skills
+        Ratio("SPAP2", false, (1, 662, 662), (100, 736, 736), 0.62); // ArchFiend, mean of two skills
+        Ratio("APSP2", false, (1, 693, 742), (92, 744, 793), 0.69);  // Chaos Shaper
 
         // Skill 2 reaches 3 targets: three of the five dummies take it.
         var area = Fight("UseIfAvailable", 991, 5);
@@ -121,12 +140,24 @@ internal static class MeasuredDamageTests
             ByActRef = { ["aa"] = Uses(90, 100), ["a1"] = Uses(60, 500), ["a2"] = Uses(15, 1000) },
             Fights = new() { Windows = 18, WindowDamageSum = 54_000 }
         };
+        cls.SkillCombatByProfile[Gear + "|I993"] = new()
+        {
+            ByActRef = { ["aa"] = Uses(900, 1000), ["a1"] = Uses(600, 5000), ["a2"] = Uses(150, 10_000) },
+            Fights = new() { Fights = 200, Windows = 180, WindowDamageSum = 5_400_000 }
+        };
+        cls.SkillCombatByProfile[Gear + "|I994"] = new()
+        {
+            ByActRef = { ["aa"] = Uses(900, 1000) },
+            Fights = new() { Windows = 180, WindowDamageSum = 900_000 }
+        };
         if (mixed)
             cls.SkillCombatByProfile[Gear + "|I991"].ByActRef = new() { ["aa"] = Uses(180, 100), ["a1"] = Uses(120, 500), ["a2"] = Uses(30, 1000) };
         var db = new GameDatabase { SchemaVersion = GameDatabase.CurrentSchemaVersion };
         db.Classes[cls.Name] = cls;
         db.Items[991] = new() { ID = 991, Name = "Blade", Category = "Sword", ItemRange = 10 };
         db.Items[992] = new() { ID = 992, Name = "Blade", Category = "Sword", ItemRange = 10, Meta = "dmgAll:1.50" };
+        db.Items[993] = new() { ID = 993, Name = "Farm Blade", Category = "Sword", ItemRange = 10 };
+        db.Items[994] = new() { ID = 994, Name = "Idle Blade", Category = "Sword", ItemRange = 10 };
         return db;
     }
 }

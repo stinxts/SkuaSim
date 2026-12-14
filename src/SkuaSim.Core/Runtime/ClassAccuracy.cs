@@ -129,7 +129,7 @@ public static class ClassAccuracy
             Location = new LocationSetup { Map = "classhall", Cell = "r4", Pad = "Left" },
             Inventory =
             [
-                Worn(cls.Name, "Class", 3, quantity: 302_500),
+                Worn(cls.Name, "Class", 3, quantity: SimWorld.RepForRank(rank)), // the class points decide the rank
                 Worn(weapon.Name, weapon.Category, 2, weaponId, weapon.Meta),
                 Worn("Accuracy Helm", "Helm", 4), Worn("Accuracy Cape", "Cape", 5)
             ],

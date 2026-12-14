@@ -42,8 +42,9 @@ bugs that depend on exact server timing or Flash quirks need the combat engine a
 | 6 — Replay & release | Session replay, OMNISCOPE unification, packaging (§6) | 🔜 Planned |
 
 **Collector:** 1.11.0 deployed 2026-12-14 (schema 8: turn-ins counted once with
-reward statistics, protocol registry, raw packet archive up to 256 MB, monster attacks, aura effects; from `collector-complete`); not yet checked
-in a live client. **Scenario suite:** 3 scenarios with asserts
+reward statistics, protocol registry, raw packet archive up to 256 MB, monster attacks, aura effects; from `collector-complete`). First live session checked
+2026-12-14 (21 clients): turn-ins match the reward samples 1:1, raw archive written without dropped packets, monster attacks and aura
+effects plausible; 190 new protocol fields still need a game/account verdict. **Scenario suite:** 3 scenarios with asserts
 (`joinlegion_faults_lv100`, `sandsea_rep_lv100`, `shaman_rankup_lv100`), 3/3 at the last baseline (B3).
 
 ## 3. Current stage — one-client combat fidelity (class remodeling)
@@ -83,6 +84,7 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    - Keep CooldownChange reset/reduce (`SimWorld.Auras.cs:413-422`) reported as synthesized (no client counterpart).
    - `SimWorld.Rest()`: out of combat only, one request every 2 s (today it heals at once, even in combat).
    - Open: skill hit vs wDPS (simple 2 × DPS × skill damage does not fit; `dsrc` codes undecoded) and INT → `$cmo`.
+     Partly settled 2026-12-14: `dsrc` names the power a skill scales with (item 6).
 2. **Collector 1.9 (Calamitas; takes in tracks C2 and C3).** Schema change ⇒ migration and Collector tests from real samples.
    - Store `sClassCat` from `updateClass`; class-sync guard (drop stat rows whose innate stats contradict the class).
    - Keep the `sAct` skill range instead of Skua's `infiniteRange()` 20000.
@@ -127,6 +129,15 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    dealt per use instead of over time, self-heal and damage reduction (still invented), groups not compared yet.
    *After the data review (snapshot `2026-12-13`, 196 fights of 95 classes):* median 8 %, 16 % with the weapon hidden; off by more than
    2x: 1 (7 hidden). Worst: Chrono DataKnight (one rare, very large slot 4 hit decides the fight), Kathool Adept, MindBreaker, Oracle.
+   *Weapon scaling (2026-12-14):* median 8 %, 11 % with the weapon hidden (was 16 %); within 25 %: 158 of 196 hidden (was 134); off by more
+   than 2x: 1 (4 hidden, was 7). What changed:
+   - each skill scales with the power its own `dsrc` names, not its class's: AP… (also BTX, BT1) weapon + AP/10, SP… weapon + SP/10,
+     APSP…/SPAP… weapon + AP/10 + SP/10. Found from level 1 against level 92-100 weapons; the other codes and the digit are still undecoded;
+   - other weapons are predicted from buckets without kills (5 % off per use; buckets with farm rooms 17 %), and buckets where only the
+     auto attack ran are left out;
+   - skill slots unlock at class rank 2, 3 and 5 (slots 2-4; the simulator used ranks 1, 2 and 3 and tied the potion
+     slot to rank 5); `class-accuracy` fought every low-rank bucket at rank 10.
+   Worst now: MindBreaker, Kathool Adept and Arachnomancer use expensive skills more often than the game (mana, next), Chrono DataKnight (rare hit).
 7. **Golden spec + ratchet tests C4 (Calamitas):** no Roslyn, under 2 s.
 8. **Skua wait timing (MoonLord; added by the user 2026-12-11).** `Wait.ForTrue` timeouts count iterations ×
    WAIT_SLEEP like Skua.Core (not seconds), and WAIT_SLEEP = 100 ms as in Skua.Core (the simulator used 250).

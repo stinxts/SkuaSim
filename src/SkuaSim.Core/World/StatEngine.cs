@@ -436,7 +436,7 @@ public static class StatEngine
         // The damage the class's skills really dealt replaces the invented class DPS.
         var magic = category.Category is ClassCategory.C1 or ClassCategory.C2 or ClassCategory.C3;
         var measured = MeasuredClassDamage.Find(capturedClass, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
-            magic ? magicDps : weaponDps, gearBoosts.DamageAllMultiplier, critMult, derived.Haste, category.Category, skills, catalog);
+            MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, gearBoosts.DamageAllMultiplier), critMult, derived.Haste, category.Category, skills, catalog);
         if (measured != null)
             effectiveDps = ExpectedDps(measured, skills, CoreStatRatings.HasteCooldownCoefficient(measured.Haste ?? haste));
 
@@ -639,8 +639,8 @@ public static class StatEngine
                         MaxTargets = c.MaxTargets,
                         // As captured (the packet's "auto"): a non-automatic slot 0 only fires when the rotation uses it.
                         Auto = c.Auto,
-                        IsOk = i <= 2 || (i == 3 && rank >= 2) || (i == 4 && rank >= 3) || (i == 5 && rank >= 5),
-                        Locked = !((i <= 2) || (i == 3 && rank >= 2) || (i == 4 && rank >= 3) || (i == 5 && rank >= 5))
+                        IsOk = SkillUnlocked(i, rank),
+                        Locked = !SkillUnlocked(i, rank)
                     });
                 }
                 else
@@ -656,15 +656,21 @@ public static class StatEngine
             .ToList();
     }
 
+    /// <summary>
+    /// The class rank that unlocks each slot. Captured: no class used slot 2 below rank 2, slot 3 below rank 3 or slot 4 below
+    /// rank 5, and the server's "isOK" flags agree; slot 5 (the potion) never depends on the rank.
+    /// </summary>
+    internal static bool SkillUnlocked(int slot, int rank) => slot switch
+    {
+        2 => rank >= 2,
+        3 => rank >= 3,
+        4 => rank >= 5,
+        _ => true
+    };
+
     private static SkillInfo DefaultSkillSlot(int slot, string className, int rank, ClassArchetype archetype)
     {
-        var unlocked = slot switch
-        {
-            <= 2 => true,
-            3 => rank >= 2,
-            4 => rank >= 3,
-            _ => rank >= 5
-        };
+        var unlocked = SkillUnlocked(slot, rank);
 
         var typ = archetype.DamageKind == ClassDamageKind.Magic ? "m" : "p";
         var (name, dmg, cd, mp) = slot switch
