@@ -117,6 +117,8 @@ public sealed partial class SimWorld
     /// </summary>
     private bool DealSourceDamage(int slot, SimMonster target)
     {
+        if (MeasuredDamage is { } measured)
+            return DealMeasuredDamage(measured, slot, target);
         {
             var fraction = DamageSourceSplit().Fractions[slot];
             if (fraction <= 0)
@@ -156,6 +158,81 @@ public sealed partial class SimWorld
             }
             return true;
         }
+    }
+
+    /// <summary>The captured damage per skill in use; null when the class was not captured or the scenario fixes the DPS.</summary>
+    private MeasuredClassDamage? MeasuredDamage =>
+        _ctx.Scenario.Player.DamagePerSecond.HasValue ? null : CombatProfile?.MeasuredDamage;
+
+    /// <summary>
+    /// One use of a slot with its captured damage: the target and, for an area skill, up to <c>MaxTargets</c> living monsters
+    /// of the cell (2026-12-13 data: area skills reach exactly their sAct <c>tgtMax</c>, each target taking about the
+    /// single-target damage). Every target has its own avoid, crit and range roll. False when the target died.
+    /// </summary>
+    private bool DealMeasuredDamage(MeasuredClassDamage measured, int slot, SimMonster target)
+    {
+        if (slot == ClassBlockSource)
+            return true; // every source deals its own damage
+        if (slot >= measured.BySlot.Count || measured.BySlot[slot] is not { } source)
+        {
+            var className = CurrentClass?.Name ?? "?";
+            Trace.Synthesize($"skillshare:{className.ToLowerInvariant()}:{slot}",
+                $"Class '{className}': skill {slot} was never captured and has no damage coefficient, so it deals no damage.");
+            return true;
+        }
+
+        AddAggro(target);
+        if (source.Expected <= 0)
+            return true; // captured, and it never deals damage itself
+
+        var targets = new List<SimMonster> { target };
+        var max = slot < Skills.Length ? Skills[slot].MaxTargets : 1;
+        if (max > 1 && Map != null)
+            targets.AddRange(Map.Monsters.Where(m => m != target && m.Alive && Eq(m.Cell, Cell)).OrderBy(m => m.MapID).Take(max - 1));
+
+        foreach (var monster in targets)
+        {
+            var avoided = _ctx.CombatRng.NextDouble() < source.AvoidChance;
+            var isCrit = _ctx.CombatRng.NextDouble() < source.CritChance;
+            var spread = CoreStatRatings.RangeFactor(WeaponRangePercent, _ctx.CombatRng.NextDouble());
+            if (monster != target)
+                AddAggro(monster);
+            PlayerAttacks++;
+            if (avoided)
+                continue;
+            if (isCrit)
+                PlayerCrits++;
+            var race = CombatProfile.GearBoosts.GetRaceMultiplier(monster.Race);
+            var damage = Math.Max(1, (int)Math.Round((isCrit ? source.CritMean : source.HitMean) * spread * race));
+            if (monster == target)
+                damage += (int)Math.Round(measured.ExtraPerUse * race); // weapon procs and DoT ticks
+            if (BossMechanics.ProtectorFor(MapName, monster, Map?.Monsters) is { } protector)
+            {
+                damage = 0;
+                if (_lastInvulnerableNote != monster)
+                {
+                    _lastInvulnerableNote = monster;
+                    Trace.World($"{monster.Name} is invulnerable while {protector.Name} (MapID {protector.MapID}) is alive: no damage dealt.");
+                }
+            }
+            else if (_lastInvulnerableNote == monster)
+                _lastInvulnerableNote = null;
+
+            TotalDamageDealt += damage;
+            monster.HP = Math.Max(0, monster.HP - damage);
+            ApplyCombatSustain(damage, perSecondHeal: false);
+        }
+
+        // Deaths after every target was hit, the main target last: its death ends the player's attack.
+        foreach (var monster in targets.Where(m => m != target && m.HP <= 0).ToList())
+            OnMonsterDeath(monster);
+        if (target.HP > 0)
+            return true;
+        Target = null;
+        AutoAttacking = false;
+        _combatTickerActive = false;
+        OnMonsterDeath(target);
+        return false;
     }
 
     /// <summary>

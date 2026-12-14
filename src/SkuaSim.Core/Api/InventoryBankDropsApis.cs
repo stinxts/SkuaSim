@@ -156,7 +156,7 @@ public sealed class BankApi : ApiBase
 {
     public BankApi(SimContext ctx) : base(ctx) { }
 
-    public bool Loaded { get => World.BankLoaded; set => World.BankLoaded = value; }
+    public bool Loaded { get => World.BankLoaded; set { lock (World.Sync) World.BankLoaded = value; } }
 
     public List<InventoryItem> Items
     {
@@ -167,8 +167,8 @@ public sealed class BankApi : ApiBase
     public int UsedSlots => World.BankUsedSlots;
     public int FreeSlots => Math.Max(0, Slots - UsedSlots);
 
-    public void Open() => World.BankLoaded = true;
-    public void Load(bool waitForLoad) => World.BankLoaded = true;
+    public void Open() => Loaded = true;
+    public void Load(bool waitForLoad) => Loaded = true;
 
     public bool Contains(string name, int quantity) { World.NoteItemProbe(name, null); return World.Quantity(World.Bank, name, null) >= quantity; }
     public bool Contains(int id, int quantity) { World.NoteItemProbe(null, id); return World.Quantity(World.Bank, null, id) >= quantity; }
@@ -326,8 +326,8 @@ public sealed class DropsApi : ApiBase
     }
 
     public bool Enabled => World.DropsEnabled;
-    public int Interval { get => World.DropInterval; set => World.DropInterval = value; }
-    public bool RejectElse { get => World.RejectElse; set => World.RejectElse = value; }
+    public int Interval { get => World.DropInterval; set { lock (World.Sync) World.DropInterval = value; } }
+    public bool RejectElse { get => World.RejectElse; set { lock (World.Sync) World.RejectElse = value; } }
     public IEnumerable<string> ToPickup => World.PickupNames.ToList();
     public IEnumerable<int> ToPickupIDs => World.PickupIds.ToList();
 

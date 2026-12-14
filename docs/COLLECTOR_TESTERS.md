@@ -35,7 +35,7 @@ collector records how each class really fights: against one target, against grou
 Classes that only some players still have (rare, seasonal, removed) are the most valuable.
 
 1. Copy `SkuaSim_ClassSample.cs` into `%APPDATA%\VibeSkua\Scripts\SkuaSim\` (create the `SkuaSim` folder; on Skua use
-   `%APPDATA%\Skua\Scripts\SkuaSim\`). It needs the normal Skua scripts (`CoreBots.cs`) in that `Scripts` folder.
+   `%APPDATA%\Skua\Scripts\SkuaSim\`). It needs the normal Skua scripts (`CoreBots.cs`, `CoreFarms.cs`, `CoreAdvanced.cs`) in that `Scripts` folder.
 2. Make sure the collector is installed and active, then load and start the script in the client.
 3. Leave it running. With the default options it takes about **24 minutes per class**. The first lines of its log say how
    many classes are left and how long they will take. **You do not have to do it all at once**: stop it whenever you want.
@@ -87,8 +87,11 @@ example `Iron Spear, Battle Baton`).
 What it does and does not do:
 
 - It equips each class through CoreBots with the skill rotation Skua has for it. A class without a farm rotation uses its
-  normal one. It never changes your gear (other than the weapons above; your own is put back afterwards) and never uses
+  normal one. It wears your own gear (other than the weapons above; your own is put back afterwards) and never uses
   potions or other consumables.
+- **It spends gold:** it enhances the gear you wear and the weapons it uses for each class, with CoreAdvanced's SmartEnhance,
+  and your items keep the new enhancements. With less than 300,000 gold left it stops and tells you; the progress is saved.
+  Turn off "Enhance for each class" in the options if you do not want this (auto enhance off in your CBO also turns it off).
 - It fights alone in a private room. If someone else joins, it moves to another room.
 - Only fighting time counts: time dead, waiting for dummies or changing rooms does not.
 - Skua's "Rest packets" option is set back to what you had when the script ends or is stopped.
@@ -109,7 +112,7 @@ When it finishes (or whenever you like), send your data as described below.
 
 1. Open the **SkuaSim Collector** button and press **Export for Sharing**.
 2. A message shows the file it created, `skuasim_share_<date>.zip`, inside the `exports` folder next to the data. **Open Folder** takes you there.
-3. Send that `.zip` file to the SkuaSim maintainer.
+3. Send that `.zip` file to the SkuaSim maintainer: **stinxts** on Discord.
 
 The `.zip` contains:
 

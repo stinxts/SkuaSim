@@ -39,6 +39,7 @@ internal static class CliEntry
             "import-data" => RunImportData(rest, installation),
             "snapshot" => RunSnapshot(rest, installation),
             "bug-report" => RunBugReport(rest, installation),
+            "class-accuracy" => RunClassAccuracy(rest, installation),
             _ => RunUnknown(cmd, installation)
         };
     }
@@ -393,6 +394,18 @@ internal static class CliEntry
         }
         Console.WriteLine($"Shared data folder: {GameDataContributions.FolderFor(gameDataPath)}");
         return failures == 0 ? 0 : 2;
+    }
+
+    private static int RunClassAccuracy(string[] args, SkuaInstallation installation)
+    {
+        var runner = new SimulationRunner(installation);
+        var gameData = GetOption(args, "--gamedata") ?? runner.FindDefaultGameDataPath();
+        if (gameData == null || !File.Exists(gameData))
+        {
+            Console.Error.WriteLine("No gamedata.json found (use --gamedata).");
+            return 1;
+        }
+        return ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"));
     }
 
     private static int RunDbStats(string[] args, SkuaInstallation installation)
@@ -903,6 +916,8 @@ internal static class CliEntry
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");
         Console.WriteLine("                                 data, QuestData.json, AE calendar, server list, AQW Wiki class catalog and specs) in data\\snapshots\\<name> (default name: today's UTC date)");
         Console.WriteLine("  skuasim snapshot list [--gamedata <path>]   List snapshots and check their files");
+        Console.WriteLine("  skuasim class-accuracy [--class \"Name\"] [--holdout] [--out <file.md>] [--gamedata <path>]   Compare each captured class's simulated damage and skill");
+        Console.WriteLine("                                 uses with its real fights (--holdout hides the tested weapon's data from the simulator)");
         Console.WriteLine("  skuasim bug-report <diagnostic.json> [<script.cs>] [--out <file.md>] [--data <snapshot>]   Run a diagnostic made in Skua by");
         Console.WriteLine("                                 tools\\skua\\SkuaSim_Diagnostic.cs and write the filled bug report (default: <diagnostic>.bugreport.md)");
         Console.WriteLine();

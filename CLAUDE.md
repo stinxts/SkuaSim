@@ -20,6 +20,7 @@ dotnet run --project src\SkuaSim.UI
   `Scripts\CoreBots.cs`, `QuestData.json`), so they cannot run in CI.
 - The runner loads the **live** `data\gamedata.json` that the Collector plugin may be writing right now, so
   absolute numbers in test output (DPS, etc.) can drift between runs. Assert on behavior, not on such values.
+  The Core suite copies the live data once at the start (`FreezeLiveData`), so all runs inside one suite read the same data.
   The scenario suite instead pins a frozen data snapshot (`"dataSnapshot"`, `data\snapshots\<name>\`, made by
   `skuasim snapshot create`; `Data/DataSnapshot.cs`, Core test 23): never edit or overwrite a snapshot, make a new one
   and repoint the scenarios when the suite should take in newer data. A missing snapshot fails the run (no live fallback).
@@ -28,6 +29,8 @@ dotnet run --project src\SkuaSim.UI
 - CLI `run` exit codes: 0 completed/stopped, 2 compile error or script exception, 3 stalled; with scenario `asserts`
   they decide (0 all passed, 4 one failed; compile error stays 2). `skuasim test scenarios` runs every scenario with
   `script` + `asserts` as a regression suite (`Runtime/ScenarioAssertions.cs`, Core test 22).
+- `skuasim class-accuracy [--class X] [--holdout] [--out file.md]` compares each captured class's simulated DPS and skill uses with its
+  real fights (`Runtime/ClassAccuracy.cs`). Run it after any combat change: baseline 2026-12-13 (`--gamedata data\snapshots\2026-12-13\gamedata.json`) is 8 % median error, 16 % with `--holdout`.
 - `skuasim bug-report <diagnostic.json>` runs a diagnostic made in Skua by `tools\skua\SkuaSim_Diagnostic.cs` and writes the
   filled `docs\BUG_REPORT_TEMPLATE.md` (`Runtime/BugReportWriter.cs`). Core test 26 runs that Skua script inside the
   simulator, so a change to it must keep compiling against the real Skua DLLs and must never write the character name
@@ -49,7 +52,8 @@ dotnet run --project src\SkuaSim.UI
   - `Api/` — the fake Skua APIs. Unimplemented members return defaults and are counted in the report.
   - `World/` — `SimWorld` (all game state and mechanics), `StatEngine` (AQW stat formulas). Combat is event-driven
     (`SimWorld.CombatEvents.cs`: one event per damage source with its own roll, the monster's own attack chain, same-ms
-    events in a stable key order) and deals the class DPS split over the sources that fire (`SimWorld.AutoAttack.cs`:
+    events in a stable key order). A captured class deals its measured damage per skill (`MeasuredClassDamage.cs`, scaled to the
+    gear; its averages already include the class's own auras); any other class deals the invented class DPS split over the sources that fire (`SimWorld.AutoAttack.cs`:
     auto attack loop, a non-automatic slot 0, the skill executor and the rotation loaded from Skua's
     (User)AdvancedSkills.json by `SkillRotation.cs`; a class with no known skill damage gets one class-level block).
   - `Scenarios/` — scenario JSON model + real AQW boost-gear and enhancement-unlock catalogs.

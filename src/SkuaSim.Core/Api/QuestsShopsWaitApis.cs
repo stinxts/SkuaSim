@@ -15,7 +15,7 @@ public sealed class QuestsApi : ApiBase
 
     public QuestsApi(SimContext ctx) : base(ctx) { }
 
-    public int RegisterCompleteInterval { get => World.RegisterCompleteInterval; set => World.RegisterCompleteInterval = value; }
+    public int RegisterCompleteInterval { get => World.RegisterCompleteInterval; set { lock (World.Sync) World.RegisterCompleteInterval = value; } }
 
     public List<Quest> Active
     {
@@ -333,7 +333,7 @@ public sealed class WaitApi : ApiBase
     // Synchronous in the simulator (no action locks, events raised at once): no wait.
     public bool ForActionCooldown(GameActions action, int timeout) => true;
     public bool ForActionCooldown(string action, int timeout) => true;
-    public bool ForBankLoad(int timeout) { World.BankLoaded = true; return true; }
+    public bool ForBankLoad(int timeout) { lock (World.Sync) World.BankLoaded = true; return true; }
     public bool ForBankToHouseInventory(string name, int timeout) => true;
     public bool ForBankToHouseInventory(int id, int timeout) => true;
     public bool ForHouseInventoryToBank(string name, int timeout) => true;

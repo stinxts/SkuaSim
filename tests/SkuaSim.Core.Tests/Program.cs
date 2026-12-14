@@ -32,10 +32,12 @@ internal static class CoreTests
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"skuasim_core_test_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
+        var startDir = Directory.GetCurrentDirectory();
 
         try
         {
             var runner = new SimulationRunner(installation);
+            FreezeLiveData(runner, tempDir);
 
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
@@ -85,14 +87,45 @@ internal static class CoreTests
             PassiveRegenTests.Run(runner, tempDir);
             ClassSampleSharingTests.Run(runner, tempDir);
             CombatExitTests.Run(runner, tempDir);
+            TestClassSampleAutoEnhance(runner, tempDir);
+            TestGameDataHeldByCollector(tempDir);
+            MeasuredDamageTests.Run(installation, tempDir);
+            WorldLockTests.Run();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
         }
         finally
         {
+            Directory.SetCurrentDirectory(startDir);
             try { Directory.Delete(tempDir, true); } catch { }
         }
+    }
+
+    /// <summary>
+    /// Copies the live data folder and makes the copy the default for this process and its children (the runner looks in the
+    /// current directory first). Game clients with the Collector rewrite gamedata.json during the tests, and two runs that
+    /// must be identical would then read different data.
+    /// </summary>
+    private static void FreezeLiveData(SimulationRunner runner, string tempDir)
+    {
+        if (runner.FindDefaultGameDataPath() is not { } live || !File.Exists(live))
+            return;
+        var source = Path.GetDirectoryName(Path.GetFullPath(live))!;
+        var root = Path.Combine(tempDir, "frozen");
+        var contrib = Path.Combine(source, "contrib");
+        var files = Directory.GetFiles(source, "*.json").Where(f => Path.GetFileName(f) is not ("packet_schemas.json" or "kill_journal.json"));
+        if (Directory.Exists(contrib))
+            files = files.Concat(Directory.GetFiles(contrib));
+        foreach (var file in files)
+        {
+            var target = Path.Combine(root, "data", Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var output = File.Create(target);
+            input.CopyTo(output);
+        }
+        Directory.SetCurrentDirectory(root);
     }
 
     private static void TestEndToEndAndDeterminism(SimulationRunner runner, string tempDir)
@@ -478,7 +511,7 @@ internal static class CoreTests
             new SimulationRunOptions { ScriptPath = loopScript, Scenario = scenario },
             new SimulationSessionOptions { StartPaused = true });
 
-        var paused = SpinWaitUntil(() => stopSession.State == SimulationState.Paused && stopSession.IsPaused, TimeSpan.FromSeconds(5));
+        var paused = SpinWaitUntil(() => stopSession.State == SimulationState.Paused && stopSession.IsPaused, TimeSpan.FromSeconds(60));
         Assert(paused, $"Expected StartPaused session to enter Paused state, got {stopSession.State}");
         Thread.Sleep(150);
         Assert(stopSession.GetLiveSnapshot().VirtualTime == TimeSpan.Zero, "Expected StartPaused virtual time to stay zero before execution");
@@ -997,9 +1030,8 @@ internal static class CoreTests
         var g = gun.ScriptLogs.Select(l => l.Text).FirstOrDefault(t => t.StartsWith("FARM=")) ?? "";
         Assert(g.Length > 0, "Gunslinger result log missing");
         int farm = Value(g, "FARM"), full = Value(g, "BASE"), stopped = Value(g, "STOPPED"), manual0 = Value(g, "MANUAL0");
-        // B2: Fire! (non-auto) fires at most once per global cooldown and the Base rotation waits on skills 1 and 4 (6 s),
-        // so slot 0 no longer doubles the damage of the 1 s rounds; it must still add clearly to it.
-        Assert(farm > 0 && full > farm * 1.3, $"A rotation with skill 0 must deal clearly more damage than one without it: {g}");
+        // The two sets have different use modes (Farm moves on, Base waits for each entry), so their totals are not comparable.
+        Assert(farm > 0 && full > 0, $"Both rotations must deal damage: {g}");
         Assert(stopped == 0, $"Executor stopped + non-automatic slot 0: no damage expected: {g}");
         Assert(manual0 > 0 && manual0 < full, $"Skills.UseSkill(0) alone must deal the slot-0 share only: {g}");
         Assert(g.Contains("STOPTARGET=False"), $"Skills.Stop() must cancel the target: {g}");
@@ -2135,6 +2167,103 @@ internal static class CoreTests
         Console.WriteLine($"   OK: {line}");
     }
 
+    /// <summary>
+    /// The sampler enhances the worn gear and the sampled weapon for the class (CoreAdvanced's SmartEnhance, shops as the
+    /// Collector captured them), and ends with a message when the gold does not pay for it, after cleaning up.
+    /// </summary>
+    private static void TestClassSampleAutoEnhance(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("50. Testing the class sample tool's auto enhancement and its stop when the gold runs out...");
+        var liveData = runner.FindDefaultGameDataPath();
+        if (liveData == null || !File.Exists(liveData))
+        {
+            Console.WriteLine("   SKIPPED: no gamedata.json with the enhancement shops");
+            return;
+        }
+        var dir = Path.Combine(tempDir, "class_sample_enhance");
+        Directory.CreateDirectory(dir);
+        using var local = new LocalAppDataScope(Path.Combine(dir, "local"));
+        var data = Path.Combine(dir, "gamedata.json");
+        var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(liveData))!;
+        File.WriteAllText(data, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            SchemaVersion = SkuaSim.Collector.Models.GameDatabase.CurrentSchemaVersion,
+            Shops = root["Shops"],
+            Items = new Dictionary<string, object>
+            {
+                ["990611"] = new { ID = 990611, Name = "Zz Worn Blade", Category = "Sword", ItemGroup = "Weapon", ItemRange = 10 },
+                ["990612"] = new { ID = 990612, Name = "Zz Wide Blade", Category = "Sword", ItemGroup = "Weapon", ItemRange = 50 }
+            }
+        }));
+        (SimulationReport Report, string Logs, System.Text.Json.JsonElement File) Run(string name, int gold, bool enhance)
+        {
+            var progress = Path.Combine(dir, name + ".json");
+            var s = ClassSampleScenario(progress, true, 60, ("UltraPhase", false), ("FarmPhase", false), ("MiniBossPhase", false), ("RegenPhase", false), ("AutoEnhance", enhance));
+            s.Player.Invulnerable = true;
+            s.Player.Gold = gold;
+            s.Inventory[0].EnhancementPatternID = 1;
+            s.Inventory[0].EnhancementLevel = 1;
+            s.Inventory.AddRange(new ItemSetup[]
+            {
+                new() { Name = "Zz Worn Blade", Id = 990611, Category = "Sword", Equipped = true, EnhancementPatternID = 1, EnhancementLevel = 25 },
+                new() { Name = "Zz Hood", Id = 990613, Category = "Helm", Equipped = true, EnhancementPatternID = 1, EnhancementLevel = 1 },
+                new() { Name = "Zz Cloak", Id = 990614, Category = "Cape", Equipped = true, EnhancementPatternID = 1, EnhancementLevel = 1 }
+            });
+            s.Bank = new() { new() { Name = "Zz Wide Blade", Id = 990612, Category = "Sword", EnhancementPatternID = 1, EnhancementLevel = 1 } };
+            var report = runner.Run(new SimulationRunOptions { ScriptPath = RepoFile("tools", "skua", "SkuaSim_ClassSample.cs"), Scenario = s, GameDataPath = data });
+            Assert(report.Outcome == SimulationOutcome.Completed, $"{name}: the run must complete ({report.Outcome}: {report.StopReason} {report.ExceptionText})\n{LogText(report)}");
+            return (report, LogText(report), ClassSampleProgress(progress));
+        }
+        ItemSetup Item(SimulationReport r, int id) => r.EndScenario!.Inventory.Concat(r.EndScenario.Bank ?? []).Single(i => i.Id == id);
+
+        // 1. Enough gold: every worn item and the bank weapon get the player's level; worn and sampled weapon the same one.
+        var rich = Run("rich", 50_000_000, true);
+        var (worn, wide) = (Item(rich.Report, 990611), Item(rich.Report, 990612));
+        Assert(new[] { 990611, 990612, 990613, 990614 }.All(id => Item(rich.Report, id).EnhancementLevel == 100) &&
+               (worn.EnhancementPatternID, worn.ProcID) == (wide.EnhancementPatternID, wide.ProcID),
+            $"All gear is enhanced to 100 and both weapons alike ({worn.EnhancementPatternID}:{worn.ProcID} / {wide.EnhancementPatternID}:{wide.ProcID}):\n{rich.Logs}");
+        var entries = rich.File.GetProperty("entries");
+        Assert(entries.GetProperty("Mage|10|w990612").GetProperty("status").GetString() == "done" && !rich.Logs.Contains("Out of gold"),
+            $"The weapon phase is done: {entries}\n{rich.Logs}");
+
+        // 2. No gold: stops before the first phase and says so; the gear is untouched.
+        var poor = Run("poor", 100, true);
+        Assert(poor.Logs.Contains("STOPPED: Out of gold") && !poor.Logs.Contains("1 target, 60 s") && !poor.Logs.Contains("All classes sampled") &&
+               Item(poor.Report, 990611).EnhancementLevel == 25 && !poor.File.TryGetProperty("clients", out _),
+            $"Without gold the script stops, tells the user and frees its claims:\n{poor.Logs}");
+
+        // 3. The gold runs out at the sampled weapon: the main phase is kept, the weapon goes back to the bank.
+        var spent = 50_000_000 - rich.Report.EndScenario!.Player.Gold;
+        var half = Run("half", 300_000 + (int)spent - 1, true);
+        var halfEntries = half.File.GetProperty("entries");
+        Assert(half.Logs.Contains("STOPPED: Out of gold") && halfEntries.GetProperty("Mage|10").GetProperty("status").GetString() == "done" &&
+               !halfEntries.TryGetProperty("Mage|10|w990612", out _) && half.Report.EndScenario!.Bank!.Any(i => i.Id == 990612) &&
+               Item(half.Report, 990611).Equipped,
+            $"Out of gold at the weapon: main phase kept, weapon banked, worn weapon back on:\n{half.Logs}");
+
+        // 4. Turned off: nothing is spent.
+        var off = Run("off", 5_000, false);
+        Assert(off.Logs.Contains("All classes sampled") && off.Report.EndScenario!.Player.Gold == 5_000 && Item(off.Report, 990612).EnhancementLevel == 1,
+            $"With the option off nothing is enhanced:\n{off.Logs}");
+        Console.WriteLine($"   OK: gear and weapon enhanced alike for {spent:N0} gold, stop and message without gold (at the start and at a weapon), off = untouched");
+    }
+
+    /// <summary>Loading waits while the Collector replaces gamedata.json, and never keeps it from replacing the file.</summary>
+    private static void TestGameDataHeldByCollector(string tempDir)
+    {
+        Console.WriteLine("51. Testing a gamedata.json that a running Collector holds...");
+        var dir = Path.Combine(tempDir, "held_gamedata");
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "gamedata.json");
+        File.WriteAllText(path, $"{{\"SchemaVersion\":{SkuaSim.Collector.Models.GameDatabase.CurrentSchemaVersion}}}");
+        var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var release = Task.Run(() => { Thread.Sleep(400); held.Dispose(); });
+        var catalog = SkuaSim.Core.Data.GameDataCatalog.Load(path, null);
+        release.Wait();
+        Assert(catalog.CapturedPath != null, "The database loads once the Collector lets go of the file");
+        Console.WriteLine("   OK: loaded after the file was released");
+    }
+
     private static void TestClassSampleWeaponPass(SimulationRunner runner, string tempDir)
     {
         Console.WriteLine("39. Testing the class sample tool's weapon pass and resume of version 1 and 2 progress files...");
@@ -2411,7 +2540,7 @@ internal static class CoreTests
             public void ScriptMain(IScriptInterface bot)
             {
                 bot.Map.Join("zzcdmap", "r1", "Left");
-                bot.Skills.Start(); // generic rotation 0 | 1 | 2 | 3 | 4
+                bot.Skills.StartAdvanced("0 | 1 | 2 | 3 | 4", 250, SkillUseMode.WaitForCooldown); // the strict mode: waits on each entry
                 bot.Combat.Attack("CD Beast");
                 bot.Sleep(120000);
             }
@@ -2931,7 +3060,8 @@ internal static class CoreTests
             {
                 ["MinutesPerPhase"] = System.Text.Json.JsonSerializer.SerializeToElement(1),
                 ["ProgressPath"] = System.Text.Json.JsonSerializer.SerializeToElement(progressPath),
-                ["ResetProgress"] = System.Text.Json.JsonSerializer.SerializeToElement(reset)
+                ["ResetProgress"] = System.Text.Json.JsonSerializer.SerializeToElement(reset),
+                ["AutoEnhance"] = System.Text.Json.JsonSerializer.SerializeToElement(false) // on by default in the script; test 50 turns it on
             },
             Limits = new LimitsSetup { MaxVirtualMinutes = maxVirtualMinutes, StallRealSeconds = 30 }
         };

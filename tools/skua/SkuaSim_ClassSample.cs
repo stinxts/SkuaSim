@@ -1,9 +1,11 @@
 /*
 name: SkuaSim Class Sample
-description: Fights the test dummies in /classhall with every class you own (inventory and bank), alone in a private room, so the SkuaSim Collector can record how each class really fights. 3 minutes per phase, about 24 minutes per class with the default options: one target, a very strong target, groups of 6 and 3 targets with the class's farm rotation, how HP and mana come back, and 2 other weapons. It uses your CoreBots setup (Skua's skill rotation for the class), no gear set and no consumables. Progress is saved after every phase, so you can stop at any time and continue another day. Several clients can run it at once: they split the classes between them. Your character name is never written.
+description: Fights the test dummies in /classhall with every class you own (inventory and bank), alone in a private room, so the SkuaSim Collector can record how each class really fights. 3 minutes per phase, about 24 minutes per class with the default options: one target, a very strong target, groups of 6 and 3 targets with the class's farm rotation, how HP and mana come back, and 2 other weapons. It uses your CoreBots setup (Skua's skill rotation for the class), no gear set and no consumables. It enhances the gear you wear and the sampled weapons for each class with CoreAdvanced's SmartEnhance, which SPENDS GOLD (option "Enhance for each class"), and stops with a message when less than 300,000 gold is left. Progress is saved after every phase, so you can stop at any time and continue another day. Several clients can run it at once: they split the classes between them. Your character name is never written.
 tags: skuasim, collector, class, sample, tool
 */
 //cs_include Scripts/CoreBots.cs
+//cs_include Scripts/CoreFarms.cs
+//cs_include Scripts/CoreAdvanced.cs
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -27,11 +29,16 @@ using Skua.Core.Options;
 /// attacking, idle, manual rest requests and Skua's "Rest packets" option;</item>
 /// <item>weapons: the class fought again with the owned weapons of the lowest and the highest damage range (<c>iRng</c>).</item>
 /// </list>
+/// Before a class fights, and again for each weapon of the weapon pass, CoreAdvanced's SmartEnhance gives the worn gear the
+/// class's enhancement (see <see cref="Enhance"/>; option <c>AutoEnhance</c>, and CBO's DisableAutoEnhance is respected).
+/// The run ends with a message when the gold does not pay for it.
+/// <para>
 /// Progress is a small JSON file: one entry per "class|rank" with one object per phase, and one entry per
 /// "class|rank|w&lt;ItemID&gt;". A fight phase stopped in the middle continues with the time it still misses. Files of
 /// versions 1 and 2 still load: a main sample at least as long as today's phases counts as the main phase and a done
 /// weapon entry counts as one of the class's weapons. The version 2 mana phase does not count as the regeneration phase
 /// (most classes were at full mana in it).
+/// </para>
 /// <para>
 /// Several clients may share the file (see <see cref="Update"/>): every write reads it again and merges, under a lock all
 /// clients use. Besides the entries it holds <c>clients</c> (who is sampling which class and phase right now, with a
@@ -81,6 +88,7 @@ public class SkuaSimClassSample
 
     private static IScriptInterface Bot => IScriptInterface.Instance;
     private static CoreBots Core => CoreBots.Instance;
+    private static CoreAdvanced Adv => CoreAdvanced.Instance;
 
     // Not version 2's storage name: Skua keeps saved option values by name, and the old ones would hide the new defaults.
     public string OptionsStorage = "SkuaSimClassSample3";
@@ -98,6 +106,7 @@ public class SkuaSimClassSample
         new Option<string>("WeaponPassWeapons", "Other weapons: names", "Optional: weapon names separated by commas (empty = chosen by damage range).", ""),
         new Option<bool>("WeaponPassFromBank", "Other weapons: use the bank", "Also look at bank weapons: each is taken out once to read its damage range and banked again.", true),
         new Option<int>("WeaponPassBankScan", "Other weapons: bank weapons to check", "At most this many bank weapons are checked (only once, about 5 s each; needs 2 free inventory slots).", 20),
+        new Option<bool>("AutoEnhance", "Enhance for each class (spends gold)", "Enhance the worn gear and the sampled weapons for each class with CoreAdvanced's SmartEnhance. This spends gold and changes the enhancements of your items for good. With less than 300,000 gold left the script stops and tells you. Does nothing when auto enhance is off in your CBO.", true),
         new Option<bool>("BossPhase", "Extra: Boss Dummy", "Off by default. One phase: solo rotation against the Boss Dummy.", false),
         new Option<bool>("MobPhase", "Extra: 3 weak targets", "Off by default. One phase: farm rotation against 3 Mob Dummies.", false),
         new Option<bool>("ElitePhase", "Extra: 3 Elite Dummies", "Off by default. One phase: farm rotation against 3 Elite Dummies.", false),
@@ -180,7 +189,9 @@ public class SkuaSimClassSample
     private List<WeaponChoice> _weapons = new();
     private InventoryItem? _baseWeapon;
     private bool _weaponsNamed;
-    private bool _regen, _weaponPass;
+    private bool _regen, _weaponPass, _enhance;
+    /// <summary>Set when an enhancement could not be paid: the message for the user; the run ends.</summary>
+    private string? _outOfGold;
     private int _phaseSeconds, _weaponMax, _extraSeconds;
 
     // ------------------------------------------------------------------ start, stop, class loop
@@ -221,6 +232,9 @@ public class SkuaSimClassSample
                 if (_progressPath.Length > 0)
                     Update(Leave); // also on a stop: frees what this client had claimed (only a file write)
             }
+            // Last, because the box waits for the user: the gear is back on and the other clients can go on.
+            if (_outOfGold != null && !Bot.ShouldExit)
+                Bot.ShowMessageBox(_outOfGold, "SkuaSim Class Sample: out of gold");
         }
     }
 
@@ -243,6 +257,7 @@ public class SkuaSimClassSample
         _phases.AddRange(AllPhases.Where(p => config.Get<bool>(p.Option)));
         _regen = config.Get<bool>("RegenPhase");
         _weaponPass = config.Get<bool>("WeaponPass");
+        _enhance = config.Get<bool>("AutoEnhance") && !(Core.CBOBool("DisableAutoEnhance", out var off) && off);
         _weaponMax = Math.Max(1, config.Get<int>("WeaponPassMaxWeapons"));
         _extraSeconds = Math.Max(10, config.Get<int>("PhaseExtraSeconds"));
         _progressPath = Environment.ExpandEnvironmentVariables((config.Get<string>("ProgressPath") ?? "").Trim());
@@ -283,6 +298,11 @@ public class SkuaSimClassSample
                 break;
             if (!SampleClass(item, helping))
                 left.Remove(item);
+            if (_outOfGold != null)
+            {
+                Bot.Log($"[ClassSample] STOPPED: {_outOfGold}");
+                return;
+            }
         }
         if (Bot.ShouldExit)
             return;
@@ -448,9 +468,11 @@ public class SkuaSimClassSample
                 return false;
             }
         }
+        if (!Enhance(name))
+            return false;
         Bot.Sleep(3000); // the Collector reads the equipped class and weapon in a 2 s window
 
-        while (!Bot.ShouldExit && ClaimUnit(name, rank, helping) is { } unit)
+        while (!Bot.ShouldExit && _outOfGold == null && ClaimUnit(name, rank, helping) is { } unit)
         {
             if (unit.Weapon != null)
             {
@@ -484,6 +506,32 @@ public class SkuaSimClassSample
         else
             Core.SoloClass = name;
         Core.EquipClass(type);
+    }
+
+    // ------------------------------------------------------------------ enhancements
+
+    /// <summary>The most expensive single enhancement (Vainglory, Penitence, Vim, Anima… at level 100; Collector shop data).</summary>
+    private const int TopEnhancementCost = 300_000;
+
+    /// <summary>
+    /// Enhances the worn gear for the class with CoreAdvanced's SmartEnhance (called directly: its EquipClass hook is
+    /// commented out in CoreAdvanced). SmartEnhance does not say when the gold was missing, but with at least
+    /// <see cref="TopEnhancementCost"/> left afterwards every enhancement was paid. Less than that = out of gold: false,
+    /// and the run ends with a message.
+    /// </summary>
+    private bool Enhance(string name)
+    {
+        if (!_enhance)
+            return true;
+        Heartbeat();
+        Adv.SmartEnhance(name);
+        Heartbeat();
+        var gold = Bot.Player.Gold;
+        if (Bot.ShouldExit || gold >= TopEnhancementCost)
+            return true;
+        _outOfGold = $"Out of gold while enhancing for {name}: {gold:N0} left, and one enhancement costs up to {TopEnhancementCost:N0}. " +
+                     "The progress is saved: get more gold and start the script again to continue.";
+        return false;
     }
 
     // ------------------------------------------------------------------ fights
@@ -849,6 +897,8 @@ public class SkuaSimClassSample
             SkipWeapon(unit, "weapon equip failed");
             return;
         }
+        if (!Enhance(name)) // the same enhancement as the worn weapon: only the weapon itself differs
+            return;
         StartRotation(name, ClassType.Solo);
         Bot.Sleep(3000); // the Collector reads the equipped weapon in a 2 s window
         Bot.Log($"[ClassSample] {name} (rank {rank}): weapon {weapon.Name} (range {RangeText(weapon)}), {_phaseSeconds - before} s.");

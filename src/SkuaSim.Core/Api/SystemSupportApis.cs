@@ -684,12 +684,12 @@ public sealed class StatsApi : ApiBase
 {
     public StatsApi(SimContext ctx) : base(ctx) { }
 
-    public int Deaths { get => World.Deaths; set => World.Deaths = value; }
-    public int Drops { get => World.DropsPicked; set => World.DropsPicked = value; }
-    public int Kills { get => World.Kills; set => World.Kills = value; }
-    public int QuestsAccepted { get => World.QuestsAcceptedCount; set => World.QuestsAcceptedCount = value; }
-    public int QuestsCompleted { get => World.QuestsCompletedCount; set => World.QuestsCompletedCount = value; }
-    public int Relogins { get => World.Relogins; set => World.Relogins = value; }
+    public int Deaths { get => World.Deaths; set { lock (World.Sync) World.Deaths = value; } }
+    public int Drops { get => World.DropsPicked; set { lock (World.Sync) World.DropsPicked = value; } }
+    public int Kills { get => World.Kills; set { lock (World.Sync) World.Kills = value; } }
+    public int QuestsAccepted { get => World.QuestsAcceptedCount; set { lock (World.Sync) World.QuestsAcceptedCount = value; } }
+    public int QuestsCompleted { get => World.QuestsCompletedCount; set { lock (World.Sync) World.QuestsCompletedCount = value; } }
+    public int Relogins { get => World.Relogins; set { lock (World.Sync) World.Relogins = value; } }
     public int InventorySpace => Ctx.Scenario.Player.InventorySlots;
     public int InventoryFilledSpace => World.Inventory.Count;
     public int InventoryFreeSpace => Math.Max(0, InventorySpace - InventoryFilledSpace);
@@ -867,10 +867,10 @@ public sealed class BoostsApi : ApiBase
     public bool Enabled { get; set; }
     public bool UsingBoosts => Enabled && (UseExperienceBoost || UseClassBoost || UseGoldBoost || UseReputationBoost);
 
-    public bool UseExperienceBoost { get => World.XpBoostActive; set => World.XpBoostActive = value; }
-    public bool UseClassBoost { get => World.ClassBoostActive; set => World.ClassBoostActive = value; }
-    public bool UseGoldBoost { get => World.GoldBoostActive; set => World.GoldBoostActive = value; }
-    public bool UseReputationBoost { get => World.RepBoostActive; set => World.RepBoostActive = value; }
+    public bool UseExperienceBoost { get => World.XpBoostActive; set { lock (World.Sync) World.XpBoostActive = value; } }
+    public bool UseClassBoost { get => World.ClassBoostActive; set { lock (World.Sync) World.ClassBoostActive = value; } }
+    public bool UseGoldBoost { get => World.GoldBoostActive; set { lock (World.Sync) World.GoldBoostActive = value; } }
+    public bool UseReputationBoost { get => World.RepBoostActive; set { lock (World.Sync) World.RepBoostActive = value; } }
 
     public int ExperienceBoostID { get; set; } = 1;
     public int ClassBoostID { get; set; } = 2;
