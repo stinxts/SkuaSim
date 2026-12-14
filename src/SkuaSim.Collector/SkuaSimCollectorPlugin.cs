@@ -60,6 +60,8 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
     private EventHandler? _processExitHandler;
     private volatile bool _runtimePaused;
     private int _playerRefreshPending;
+    private int _playerRefreshReading; // 1 while a refresh reads the client: a change seen then needs one more refresh
+    private int _playerRefreshAgain;
 
     // 1.7.1 owned-item reads (RAM only; touched only by the single player-refresh task): the character context they
     // belong to (engine CharacterContextResets), the item IDs of the last read, when it ran and the retries while empty.
@@ -524,7 +526,11 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
     private void SchedulePlayerStateRefresh(int delayMs)
     {
         if (Interlocked.CompareExchange(ref _playerRefreshPending, 1, 0) != 0)
+        {
+            if (Volatile.Read(ref _playerRefreshReading) != 0)
+                Interlocked.Exchange(ref _playerRefreshAgain, 1);
             return;
+        }
 
         var token = _cts?.Token ?? CancellationToken.None;
         _ = Task.Run(async () =>
@@ -538,6 +544,7 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
                     return;
 
                 var bot = _bot;
+                Interlocked.Exchange(ref _playerRefreshReading, 1);
                 if (bot is { Player.LoggedIn: true })
                     CaptureLivePlayerSnapshot(bot);
             }
@@ -547,7 +554,11 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
             }
             finally
             {
+                // In this order, so a request that comes now either starts its own refresh or is seen below.
                 Interlocked.Exchange(ref _playerRefreshPending, 0);
+                Interlocked.Exchange(ref _playerRefreshReading, 0);
+                if (Interlocked.Exchange(ref _playerRefreshAgain, 0) != 0 && !token.IsCancellationRequested)
+                    SchedulePlayerStateRefresh(delayMs: 350);
             }
         }, token);
     }
@@ -983,6 +994,7 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
             if (!bot.Player.LoggedIn)
                 return;
 
+            var readStartedUtc = DateTime.UtcNow;
             var uid = 0;
             try
             {
@@ -997,7 +1009,8 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
             var className = currentClass?.Name;
             var username = bot.Player.Username;
             var level = bot.Player.Level;
-            try { _engine.SetClassRankHint(bot.Player.CurrentClassRank); } catch { /* not available during transitions */ }
+            var classRank = 0;
+            try { classRank = bot.Player.CurrentClassRank; } catch { /* not available during transitions */ }
             var maxHp = bot.Player.MaxHealth;
             var maxMp = bot.Player.MaxMana;
             EnqueueWork(() => _engine.SetSelfMaxMana(maxMp));
@@ -1047,25 +1060,39 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
                 }
             }
 
-            EnqueueWork(() => _engine.RecordLivePlayerState(
-                uid,
-                className,
-                level,
-                maxHp,
-                stats,
-                skills,
-                weaponEnhPat,
-                weaponEnhLvl,
-                classEnhPat,
-                classEnhLvl,
-                helmEnhPat,
-                helmEnhLvl,
-                capeEnhPat,
-                capeEnhLvl,
-                username,
-                weaponProcId,
-                weaponItemId,
-                weaponType));
+            // The class changed during the read: its parts belong to two classes.
+            if (!string.Equals(bot.Player.CurrentClass?.Name, className, StringComparison.OrdinalIgnoreCase))
+            {
+                Interlocked.Exchange(ref _playerRefreshAgain, 1);
+                return;
+            }
+
+            EnqueueWork(() =>
+            {
+                if (_engine.RecordLivePlayerState(
+                    uid,
+                    className,
+                    level,
+                    maxHp,
+                    stats,
+                    skills,
+                    weaponEnhPat,
+                    weaponEnhLvl,
+                    classEnhPat,
+                    classEnhLvl,
+                    helmEnhPat,
+                    helmEnhLvl,
+                    capeEnhPat,
+                    capeEnhLvl,
+                    username,
+                    weaponProcId,
+                    weaponItemId,
+                    weaponType,
+                    readStartedUtc))
+                    _engine.SetClassRankHint(classRank);
+                else
+                    SchedulePlayerStateRefresh(delayMs: 500);
+            });
 
             ReadOwnedItemsIfDue(bot, weaponItemId);
         }

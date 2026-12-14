@@ -83,6 +83,7 @@ internal static class CombatWorldTests
         UnannouncedClient();
         AurasAndStats();
         ClassDefinitions();
+        ClassChangeDuringLiveRead();
         OwnState();
         MapsAndBoosts();
         GameTexts();
@@ -314,6 +315,42 @@ internal static class CombatWorldTests
                cls.StatChanges["Boon@unknown|remove|1"].Stats["$cao"]["1>0.8"] == 1,
             $"A stat change goes to the only aura change near it; got {Show(cls)}");
         Assert(cls is { StatChangesAmbiguous: 1, StatChangesWithoutAura: 1 }, $"Several auras or none: counted, not attributed; got {cls.StatChangesAmbiguous}/{cls.StatChangesWithoutAura}");
+    }
+
+    /// <summary>A live read that a class change overtook must not bring the previous class back (real bug: one class held another's skills).</summary>
+    private static void ClassChangeDuringLiveRead()
+    {
+        var clock = Start;
+        var c = new Client(() => clock, className: "Blaze Binder");
+        // Real updateClass and equipItem (oaklore, 127 ms apart), real Combustion Blaze as the new class's skill.
+        const string update = """{"sDesc":"Rogues are quick-moving, deadly fighters.","uid":"<SELF_ID>","iCP":195441,"cmd":"updateClass","sClassCat":"M2","sClassName":"Rogue"}""";
+        const string equip = """{"strES":"ar","sType":"Class","sFile":"BaseRogue2xx.swf","uid":"<SELF_ID>","ItemID":15652,"cmd":"equipItem","sMeta":"27","sLink":"Rogue2"}""";
+        const string sAct = """{"cmd":"sAct","actions":{"active":[{"typ":"m","mp":10,"tgt":"h","dsrc":"SP1","cd":4000,"id":848,"range":808,"ref":"a1","nam":"Combustion Blaze"}]}}""";
+        void Send(string packet) => c.Engine.AtPacketTime(clock, () => c.Send(packet));
+        bool Read(string className, DateTime started)
+        {
+            var accepted = false;
+            c.Engine.AtPacketTime(clock, () => accepted = c.Engine.RecordLivePlayerState(4242, className, 50, 1800, null, null, readStartedUtc: started));
+            return accepted;
+        }
+
+        var started = clock;
+        clock = clock.AddMilliseconds(50);
+        Send(update);
+        Assert(!Read("Blaze Binder", started), "A read that began before the class packet is stale");
+        Assert(!Read("Blaze Binder", clock.AddMilliseconds(20)), "Between updateClass and equipItem the client still shows the old class");
+        clock = clock.AddMilliseconds(127);
+        Send(equip);
+        clock = clock.AddMilliseconds(2100); // past the class-sync wait, so the list is taken from the packet
+        Send(sAct);
+        var classes = c.Engine.TakeDeltaSnapshot().Classes;
+        Assert(classes.TryGetValue("Rogue", out var rogue) && rogue.Skills is { Count: 1 } && !(classes.TryGetValue("Blaze Binder", out var old) && old.Skills is { Count: > 0 }),
+            $"The new class's skills are filed under the new class only; got {string.Join(", ", classes.Select(p => p.Key + ":" + (p.Value.Skills?.Count ?? 0)))}");
+
+        clock = clock.AddMilliseconds(400);
+        Assert(Read("Rogue", clock), "A read after the change that agrees with the packets is kept at once");
+        clock = clock.AddSeconds(5);
+        Assert(Read("Mage", clock), "Long after the last class packet the client is right (a class packet was missed)");
     }
 
     private static void ClassDefinitions()

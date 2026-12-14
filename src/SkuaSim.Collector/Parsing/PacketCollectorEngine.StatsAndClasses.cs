@@ -114,8 +114,10 @@ public sealed partial class PacketCollectorEngine
     /// <summary>
     /// Records live anonymized class skills, primary/secondary stats, and pure-set enhancement
     /// observations directly from Skua's in-game state without saving any personal identifiers.
+    /// Returns false, and records nothing, when the class changed around the read (see <see cref="IsStaleLiveReadLocked"/>):
+    /// the caller reads again.
     /// </summary>
-    public void RecordLivePlayerState(
+    public bool RecordLivePlayerState(
         int? selfEntityId,
         string? className,
         int level,
@@ -133,8 +135,15 @@ public sealed partial class PacketCollectorEngine
         string? selfUsername = null,
         int weaponProcId = 0,
         int? weaponItemId = null,
-        string? weaponType = null)
+        string? weaponType = null,
+        DateTime? readStartedUtc = null)
     {
+        lock (_sync)
+        {
+            if (readStartedUtc is { } started && IsStaleLiveReadLocked(className, started))
+                return false;
+        }
+
         SetPlayerCombatContext(
             selfEntityId, className, level, maxHealth,
             weaponEnhPattern, weaponEnhLevel,
@@ -146,7 +155,7 @@ public sealed partial class PacketCollectorEngine
         lock (_sync)
         {
             if (string.IsNullOrWhiteSpace(_currentClassName))
-                return;
+                return true;
 
             var cls = GetOrCreateClassDelta(_currentClassName);
             var now = PacketTimeUtc;
@@ -213,7 +222,27 @@ public sealed partial class PacketCollectorEngine
                     stats.CriticalMultiplier,
                     stats.EvasionChance);
             }
+            return true;
         }
+    }
+
+    // When the last own class packet (updateClass, equipItem "ar", sAct) arrived.
+    private DateTime _lastClassPacketUtc = DateTime.MinValue;
+    private const double ClassChangeSettleMs = 2000;
+
+    /// <summary>
+    /// A live read takes many calls into the client and then waits in the queue, so a class change can overtake it: it would
+    /// put the previous class's name back, and the new class's skills and fights would be filed under that name. The client
+    /// also shows the old class until equipItem, which comes after updateClass (real samples: 127 ms later). So a read is stale
+    /// when a class packet came after it started, or when it names another class than the packets just did.
+    /// </summary>
+    private bool IsStaleLiveReadLocked(string? className, DateTime readStartedUtc)
+    {
+        if (_lastClassPacketUtc >= readStartedUtc)
+            return true;
+        return !string.IsNullOrWhiteSpace(className) && !string.IsNullOrEmpty(_currentClassName) &&
+               !string.Equals(className.Trim(), _currentClassName, StringComparison.OrdinalIgnoreCase) &&
+               (readStartedUtc - _lastClassPacketUtc).TotalMilliseconds < ClassChangeSettleMs;
     }
 
     internal void HandleUpdateClassPacket(JObject dataObj)
@@ -222,6 +251,7 @@ public sealed partial class PacketCollectorEngine
         if (uid > 0 && _selfPlayerEntityId > 0 && uid != _selfPlayerEntityId)
             return;
 
+        _lastClassPacketUtc = PacketTimeUtc;
         var className = dataObj["sClassName"]?.ToString()
                      ?? dataObj["strClassName"]?.ToString()
                      ?? dataObj["sClass"]?.ToString()
@@ -326,6 +356,7 @@ public sealed partial class PacketCollectorEngine
 
         if (slot.Equals("ar", StringComparison.OrdinalIgnoreCase))
         {
+            _lastClassPacketUtc = PacketTimeUtc;
             var name = dataObj["sName"]?.ToString() ?? dataObj["strName"]?.ToString();
             if (!string.IsNullOrWhiteSpace(name))
             {
@@ -380,6 +411,7 @@ public sealed partial class PacketCollectorEngine
 
         lock (_sync)
         {
+            _lastClassPacketUtc = PacketTimeUtc;
             var explicitClass = dataObj["sClass"]?.ToString();
             if (!string.IsNullOrWhiteSpace(explicitClass))
             {

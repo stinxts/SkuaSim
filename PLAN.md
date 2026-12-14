@@ -180,7 +180,10 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    Still open: no comparison of survival with captured fights (`class-accuracy` keeps the HP full; the captured HP changes are split by
    cause, not by gear or monster). **Collector bug found 2026-12-14:** a class can be stored with another class's skill list
    (ArchPaladin held Dragon of Time's on `2026-12-13`; in the live data Blaze Binder holds StoneCrusher's, Glacial Berserker and Lord of
-   Order share one, Bard holds FireLord Summoner's).
+   Order share one, Bard holds FireLord Summoner's). *Fixed in 1.13.0:* a live read of the client that a class change overtook put
+   the previous class's name back, so the new class's `sAct` list (and what it did until the next read) went to the old class.
+   Such a read is now dropped and repeated (`IsStaleLiveReadLocked`, Collector test 26). Lists already stored wrong are replaced
+   the next time that class is equipped; fights filed under the wrong class before 1.13.0 cannot be told apart.
 7. **Golden spec + ratchet tests C4 (Calamitas):** no Roslyn, under 2 s.
 8. **Skua wait timing (MoonLord; added by the user 2026-12-11).** `Wait.ForTrue` timeouts count iterations ×
    WAIT_SLEEP like Skua.Core (not seconds), and WAIT_SLEEP = 100 ms as in Skua.Core (the simulator used 250).
