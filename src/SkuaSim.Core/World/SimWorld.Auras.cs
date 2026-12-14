@@ -337,7 +337,7 @@ public sealed partial class SimWorld
                 AuraTickHealing += heal;
                 Health = Math.Min(MaxHealth, Health + heal);
             }
-            else if (target != null && MeasuredDamage == null) // the captured damage per use already includes the DoT ticks
+            else if (target != null && MeasuredDamage == null) // the captured ticks run instead (SimWorld.MeasuredExtras.cs)
                 DealEffectDamage(target, (int)Math.Round(amount * AuraDamageMultiplier(target)), crit);
         });
     }

@@ -174,7 +174,7 @@ public sealed partial class SimWorld
         if (slot == ClassBlockSource)
             return true; // every source deals its own damage
         if (MeasuredMana is { } mana)
-            GainMana((ManaSlot(slot)?.PerCast ?? 0) + mana.ExtraPerUse(measured));
+            GainMana((ManaSlot(slot)?.PerCast ?? 0) + mana.TicksPerUse);
         if (slot >= measured.BySlot.Count || measured.BySlot[slot] is not { } source)
         {
             var className = CurrentClass?.Name ?? "?";
@@ -192,6 +192,7 @@ public sealed partial class SimWorld
         if (max > 1 && Map != null)
             targets.AddRange(Map.Monsters.Where(m => m != target && m.Alive && Eq(m.Cell, Cell)).OrderBy(m => m.MapID).Take(max - 1));
 
+        double? variation = null; // one per use: the stacks are the class's, not the monster's
         foreach (var monster in targets)
         {
             var avoided = _ctx.CombatRng.NextDouble() < source.AvoidChance;
@@ -205,11 +206,16 @@ public sealed partial class SimWorld
             if (isCrit)
                 PlayerCrits++;
             var race = CombatProfile.GearBoosts.GetRaceMultiplier(monster.Race);
-            var damage = Math.Max(1, (int)Math.Round((isCrit ? source.CritMean : source.HitMean) * spread * race));
+            variation ??= HitVariationFactor(source, slot, isCrit);
+            var damage = Math.Max(1, (int)Math.Round((isCrit ? source.CritMean : source.HitMean) * spread * race * variation.Value));
             if ((isCrit ? ManaSlot(slot)?.Crit : ManaSlot(slot)?.Hit) is { } gain && (monster == target || gain.PerOwnHealth > 0))
                 GainMana(gain.For(damage, MaxHealth)); // a fixed gain counts once per use, a damage-proportional one per target
             if (monster == target)
-                damage += (int)Math.Round(measured.ExtraPerHit * race); // weapon procs and DoT ticks
+            {
+                damage += RollProcs(measured, race) + (int)Math.Round(measured.UntimedTicksPerHit * race);
+                if (slot > 0)
+                    ApplyMeasuredDot(measured, monster);
+            }
             if (BossMechanics.ProtectorFor(MapName, monster, Map?.Monsters) is { } protector)
             {
                 damage = 0;

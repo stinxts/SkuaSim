@@ -54,10 +54,6 @@ public sealed class MeasuredClassMana
     /// </summary>
     public required double TicksPerUse { get; init; }
 
-    /// <summary>What comes with every direct use besides its own gain: the weapon's procs and the over-time effects, on average.</summary>
-    public double ExtraPerUse(MeasuredClassDamage damage) =>
-        TicksPerUse + damage.ProcsPerUse.OrderBy(kv => kv.Key, StringComparer.Ordinal).Sum(kv => kv.Value * PerProc.GetValueOrDefault(kv.Key));
-
     /// <summary>Fewest intervals of one kind before it is used.</summary>
     public const int MinSamples = 15;
 

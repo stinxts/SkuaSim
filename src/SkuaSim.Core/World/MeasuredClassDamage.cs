@@ -25,15 +25,19 @@ namespace SkuaSim.Core.World;
 /// </para>
 /// <para>
 /// The averages were measured while the class's own auras were on, so those auras must not multiply them again. Weapon procs
-/// (<c>p…</c>) and DoT ticks have no skill of their own in the data: they are dealt as an extra per direct use that lands damage.
+/// (<c>p…</c>) roll on their own after every direct use that lands damage, and DoT ticks run on the monster over time
+/// (<see cref="MeasuredDot"/>). How stacks move a hit is in MeasuredClassDamage.Variation.cs.
 /// </para>
 /// </summary>
-public sealed class MeasuredClassDamage
+public sealed partial class MeasuredClassDamage
 {
     /// <summary>One slot: mean hit and crit on one target, and the chances. <see cref="Measured"/> false = filled from the coefficient.</summary>
     public sealed record Slot(double HitMean, double CritMean, double CritChance, double AvoidChance, long Uses, bool Measured)
     {
         public double Expected => (1 - AvoidChance) * (HitMean * (1 - CritChance) + CritMean * CritChance);
+
+        /// <summary>How the hits build up at the start of a fight and differ later; null when nothing was seen beyond the weapon's range.</summary>
+        public HitVariation? Variation { get; init; }
     }
 
     /// <summary>
@@ -71,11 +75,20 @@ public sealed class MeasuredClassDamage
     /// <summary>Slots 0-4; null = the class has this skill but no source gives its damage.</summary>
     public required IReadOnlyList<Slot?> BySlot { get; init; }
 
-    /// <summary>Weapon proc and DoT damage per direct use that deals damage to its target (buffs and avoided hits carry none).</summary>
+    /// <summary>
+    /// Weapon proc and DoT damage per direct use that deals damage to its target, for the DPS estimate only: the fight deals
+    /// <see cref="Procs"/> and <see cref="Dot"/> as events of their own.
+    /// </summary>
     public required double ExtraPerHit { get; init; }
 
-    /// <summary>Weapon procs (<c>p&lt;id&gt;</c>) per direct use in the same buckets.</summary>
-    public required IReadOnlyDictionary<string, double> ProcsPerUse { get; init; }
+    /// <summary>The weapon procs, in ordinal order of their <c>p&lt;id&gt;</c>.</summary>
+    public required IReadOnlyList<Proc> Procs { get; init; }
+
+    /// <summary>The DoT ticks over time; null when the class has none or no bucket tells their rate.</summary>
+    public required MeasuredDot? Dot { get; init; }
+
+    /// <summary>DoT damage per landed use while its rate is unknown (<see cref="Dot"/> null); 0 otherwise.</summary>
+    public required double UntimedTicksPerHit { get; init; }
 
     /// <summary>
     /// The mean haste during the captured fights, own auras included: from the automatic slot 0's uses per second against its
@@ -180,23 +193,39 @@ public sealed class MeasuredClassDamage
                     slots[i] = Measure(candidates.Where(c => c.Tier <= t), Ref(i), characterPower, p => p.For(Source(i), magic), critMultiplier);
             }
             FillFromCoefficients(slots, skills, critMultiplier);
+            for (var i = 0; i < Slots; i++)
+                if (slots[i] is { Measured: true, HitMean: > 0 } slot &&
+                    HitVariation.Find(candidates.Where(c => WithoutKills(c.Combat)).Select(c => c.Combat), Ref(i)) is { } variation)
+                {
+                    // The captured average already holds the weak first hits, one ramp per bucket: the full hit is a little larger.
+                    var hits = set.Select(c => c.Combat.ByActRef.GetValueOrDefault(Ref(i))?.Hits ?? 0).Where(h => h > 0).DefaultIfEmpty(0).Average();
+                    var full = 1 / variation.MeanFactor(hits);
+                    slots[i] = slot with { HitMean = slot.HitMean * full, CritMean = slot.CritMean * full, Variation = variation };
+                }
 
-            double extra = 0;
+            double ticks = 0;
             long uses = 0;
-            var procs = new SortedDictionary<string, double>(StringComparer.Ordinal);
             foreach (var (_, combat, power) in set)
             {
-                foreach (var (proc, stats) in combat.ByActRef)
-                    if (proc.StartsWith('p'))
-                        procs[proc] = procs.GetValueOrDefault(proc) + stats.Uses;
-                extra += (combat.DotTicks.Sum + combat.ByActRef.Where(kv => kv.Key.StartsWith('p')).Sum(kv => kv.Value.DamageSum)) / power.For(null, magic);
+                ticks += combat.DotTicks.Sum / power.For(null, magic);
                 uses += DirectUses(combat);
             }
+            var landed = Math.Max(1, LandedUses(set, slots));
+            var ticksPerHit = ticks / landed * characterPower.For(null, magic);
+            var procs = set.SelectMany(c => c.Combat.ByActRef.Keys).Where(k => k.StartsWith('p')).Distinct().Order(StringComparer.Ordinal)
+                .Select(id => new Proc(id, set.Sum(c => c.Combat.ByActRef.GetValueOrDefault(id)?.Uses ?? 0) / landed,
+                    Measure(set, id, characterPower, p => p.For(null, magic), critMultiplier, minUses: 1)))
+                .Where(p => p.PerHit > 0).ToList();
+            var dot = ticks <= 0 ? null : MeasuredDot.Find(captured,
+                set.Select(c => (c.Combat, c.Power.For(null, magic))).ToList(),
+                candidates.Select(c => (c.Combat, c.Power.For(null, magic))).ToList(), characterPower.For(null, magic));
             return new MeasuredClassDamage
             {
                 BySlot = slots,
-                ExtraPerHit = extra / Math.Max(1, LandedUses(set, slots)) * characterPower.For(null, magic),
-                ProcsPerUse = procs.ToDictionary(kv => kv.Key, kv => kv.Value / uses, StringComparer.Ordinal),
+                ExtraPerHit = ticksPerHit + procs.Sum(p => p.PerHit * (p.Damage?.Expected ?? 0)),
+                Procs = procs,
+                Dot = dot,
+                UntimedTicksPerHit = dot == null ? ticksPerHit : 0,
                 Haste = MeasureHaste(captured, hasteSources, tier, gearHaste, skills),
                 Scaled = tier >= 2,
                 Basis = $"{uses:N0} captured uses, " + tier switch
@@ -306,7 +335,7 @@ public sealed class MeasuredClassDamage
     }
 
     private static Slot? Measure(IEnumerable<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> set, string actRef,
-        DamagePower character, Func<DamagePower, double> powerOf, double critMultiplier)
+        DamagePower character, Func<DamagePower, double> powerOf, double critMultiplier, int minUses = MinSlotUses)
     {
         long uses = 0, hits = 0, crits = 0, avoided = 0;
         double hitSum = 0, critSum = 0;
@@ -322,7 +351,7 @@ public sealed class MeasuredClassDamage
             hitSum += s.HitDamageSum / unit;
             critSum += s.CritDamageSum / unit;
         }
-        if (uses < MinSlotUses)
+        if (uses < minUses)
             return null;
         var landed = hits + crits;
         if (landed == 0)

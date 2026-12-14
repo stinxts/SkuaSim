@@ -43,7 +43,8 @@ bugs that depend on exact server timing or Flash quirks need the combat engine a
 
 **Collector:** 1.12.0 (2026-12-14, schema 9) fixes saving with many clients open: one save file per client, merged by one client at a time
 (the logs of 2026-12-13 had 1,218 saves that gave up waiting for the lock, about 10 % of the attempts with 14 clients). Tested with 20 client
-processes, 6 killed halfway, every save counted once; not yet installed or checked in a live client.
+processes, 6 killed halfway, every save counted once; installed 2026-12-14 and checked live the same day
+(schema 9 written, inbox files merged, orphan temp files deleted).
 1.11.0 deployed 2026-12-14 (schema 8: turn-ins counted once with
 reward statistics, protocol registry, raw packet archive up to 256 MB, monster attacks, aura effects; from `collector-complete`). First live session checked
 2026-12-14 (21 clients): turn-ins match the reward samples 1:1, raw archive written without dropped packets, monster attacks and aura
@@ -127,9 +128,7 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      only WaitForCooldown waits;
    - the measured haste of the class's own fights (its buffs included) sets the cadence;
    - area skills hit up to `MaxTargets` monsters of the cell; the captured `sClassCat` decides the stat model.
-   Open: damage
-   that depends on stacks or buffs at the moment of the hit (today the average of the captured fights), DoT and weapon procs
-   dealt per use instead of over time, self-heal and damage reduction (still invented), groups not compared yet.
+   Open: self-heal and damage reduction (still invented), groups not compared yet.
    *After the data review (snapshot `2026-12-13`, 196 fights of 95 classes):* median 8 %, 16 % with the weapon hidden; off by more than
    2x: 1 (7 hidden). Worst: Chrono DataKnight (one rare, very large slot 4 hit decides the fight), Kathool Adept, MindBreaker, Oracle.
    *Weapon scaling (2026-12-14):* median 8 %, 11 % with the weapon hidden (was 16 %); within 25 %: 158 of 196 hidden (was 134); off by more
@@ -154,6 +153,16 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    Worst now: Kathool Adept (the rotation uses skill 3 four times too often), Chrono DataKnight (rare hit), King's Echo and Chunin (too many
    skill uses), Evolved Shaman, LightCaster, Oracle (too little damage). Dragonlord got worse (1.0 → 0.77) although its uses now match: its
    overused skills hid damage that is too low. Classic Defender's rotation fires half as often as the game.
+   *Stacks, DoT and procs over time (2026-12-14):* the captured damage now lands when it does in the game (`World/MeasuredClassDamage.Variation.cs`,
+   `World/SimWorld.MeasuredExtras.cs`, Core test 55), instead of as one average per use:
+   - weapon procs roll on their own (damage, crit and mana); DoTs tick on the monster every 2 s at the captured rate and go on after the
+     attack stops, for the captured duration (8 s, reported, when the data does not tell it);
+   - the first hits of a fight are weaker while stacks build up (1/3 of the captured slots do it), and skills that alternate between weak
+     and strong hits do so. Stacks are lost on death or after 10 s without a hit (own value, reported).
+   The average was already right, so the DPS error hardly moves: median 5 % → 6 %, mean 8.9 % both; weapon hidden median 9 % → 10 %, mean
+   12.9 % both; within 25 %: 182 → 181 (hidden 165 → 168); none off by more than 2x. The gain is in short fights, farm kills and target changes,
+   which `class-accuracy` does not measure. Still open: all DoTs of a class run as one, because a tick does not name its skill.
+   Next: captured self-heal instead of the invented one, damage reduction, groups (area skills deal the first target's damage to all).
 7. **Golden spec + ratchet tests C4 (Calamitas):** no Roslyn, under 2 s.
 8. **Skua wait timing (MoonLord; added by the user 2026-12-11).** `Wait.ForTrue` timeouts count iterations ×
    WAIT_SLEEP like Skua.Core (not seconds), and WAIT_SLEEP = 100 ms as in Skua.Core (the simulator used 250).

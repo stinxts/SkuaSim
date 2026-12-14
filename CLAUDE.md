@@ -54,7 +54,7 @@ dotnet run --project src\SkuaSim.UI
   - `World/` — `SimWorld` (all game state and mechanics), `StatEngine` (AQW stat formulas). Combat is event-driven
     (`SimWorld.CombatEvents.cs`: one event per damage source with its own roll, the monster's own attack chain, same-ms
     events in a stable key order). A captured class deals its measured damage per skill (`MeasuredClassDamage.cs`, scaled to the
-    gear; its averages already include the class's own auras) and pays its mana costs with its captured mana gains (`MeasuredClassMana.cs`); any other class deals the invented class DPS split over the sources that fire (`SimWorld.AutoAttack.cs`:
+    gear; its averages already include the class's own auras; weapon procs, DoT ticks and the weaker first hits run on their own: `MeasuredClassDamage.Variation.cs`, `SimWorld.MeasuredExtras.cs`) and pays its mana costs with its captured mana gains (`MeasuredClassMana.cs`); any other class deals the invented class DPS split over the sources that fire (`SimWorld.AutoAttack.cs`:
     auto attack loop, a non-automatic slot 0, the skill executor and the rotation loaded from Skua's
     (User)AdvancedSkills.json by `SkillRotation.cs`; a class with no known skill damage gets one class-level block).
   - `Scenarios/` — scenario JSON model + real AQW boost-gear and enhancement-unlock catalogs.

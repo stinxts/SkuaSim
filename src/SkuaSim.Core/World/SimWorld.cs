@@ -42,6 +42,11 @@ public sealed class SimMonster
     /// <summary>The monster's current attack chain; events of an older chain do nothing.</summary>
     internal long AttackChain { get; set; }
 
+    /// <summary>The captured DoT on this monster, until when, and its tick chain (SimWorld.MeasuredExtras.cs); gone when it dies.</summary>
+    internal MeasuredClassDamage.MeasuredDot? MeasuredDot { get; set; }
+    internal long MeasuredDotUntilMs { get; set; } = -1;
+    internal long MeasuredDotChain { get; set; }
+
     /// <summary>Has aggro on the player (set by SimWorld.Aggro.cs): reported as AQW monster state 2 (scripts such as CoreBots.KillEscherion check it).</summary>
     public bool Engaged { get; set; }
 
@@ -1355,6 +1360,8 @@ public sealed partial class SimWorld
         monster.HP = 0;
         DropAggro(monster); // the last one ends the combat in the same instant
         monster.Auras.ClearAll();
+        monster.MeasuredDotUntilMs = -1;
+        monster.MeasuredDotChain++;
         Kills++;
         KillsByMonster[monster.Name] = KillsByMonster.GetValueOrDefault(monster.Name) + 1;
 
@@ -1404,6 +1411,7 @@ public sealed partial class SimWorld
         DropAllAggro();
         Deaths++;
         ResetRotation(); // AdvancedSkillProvider.OnPlayerDeath
+        ResetStackRamp();
         SelfAuras.ClearTemporary();
         DeadUntilMs = Now + Math.Max(1, Rules.PlayerRespawnSeconds) * 1000L;
         Trace.World($"Player died (killed by {killer.Name} in {Cell}). Respawning in {Rules.PlayerRespawnSeconds}s.");
