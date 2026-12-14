@@ -15,22 +15,28 @@ public sealed partial class GameDatabaseStore
     /// <summary>Name of the cross-process lock every collector takes around a read-merge-write (tests use their own).</summary>
     public string MutexName { get; init; } = DefaultMutexName;
 
-    /// <summary>How long a flush waits for the lock. When it runs out the flush fails and its data stays pending.</summary>
+    /// <summary>How long <see cref="MergeInboxNow"/> waits for the lock before it fails (the data stays in the inbox).</summary>
     public TimeSpan MutexWait { get; init; } = TimeSpan.FromSeconds(10);
 
     /// <summary>Receives problems that did not stop the flush (e.g. the primary was unreadable and the .bak was used).</summary>
     public Action<string>? ReportProblem { get; set; }
 
-    // Deltas whose flush failed: kept in memory and merged into the next flush, so a failed flush loses nothing while
-    // the client stays open. _pendingFlushes counts the deltas inside (TotalFlushesMerged grows by that much).
+    // Deltas that could not be written to the inbox: kept in memory and written with the next one. _pendingFlushes counts
+    // the deltas inside (TotalFlushesMerged grows by that much).
     private readonly object _flushLock = new();
     private GameDatabase? _pendingDelta;
     private int _pendingFlushes;
 
-    /// <summary>True while data from a failed flush waits in memory for the next attempt.</summary>
+    /// <summary>True while saved data is not in gamedata.json yet: in the inbox folder, or in memory when that write failed.</summary>
     public bool HasPendingDelta
     {
-        get { lock (_flushLock) return _pendingDelta != null; }
+        get
+        {
+            lock (_flushLock)
+                if (_pendingDelta != null)
+                    return true;
+            return HasNewInboxFiles();
+        }
     }
 
     // Unique per process instance: a recycled PID never overwrites an orphan .tmp left by a dead collector.
@@ -61,106 +67,45 @@ public sealed partial class GameDatabaseStore
     /// <summary>Path of the dated pre-migration backup written by the last migration (null when none happened).</summary>
     public string? LastMigrationBackupPath { get; private set; }
 
+    /// <summary>
+    /// Reads gamedata.json without the lock (it is only ever swapped whole), so a client that starts does not wait for the
+    /// others. Data still in the inbox is not included.
+    /// </summary>
     public GameDatabase LoadCurrent()
     {
-        return ExecuteWithMutex(() =>
+        for (var attempt = 1; ; attempt++)
         {
-            var db = LoadFromDiskInternal(PrimaryFilePath).Db;
-            if (db.SchemaVersion < GameDatabase.CurrentSchemaVersion)
-                GameDatabaseMigrations.MigrateToCurrent(db, SafeHints()); // in memory only; the next flush persists it
-            return db;
-        });
+            try
+            {
+                var db = LoadFromDiskInternal(PrimaryFilePath).Db;
+                if (db.SchemaVersion < GameDatabase.CurrentSchemaVersion)
+                    GameDatabaseMigrations.MigrateToCurrent(db, SafeHints()); // in memory only; the next merge persists it
+                return db;
+            }
+            catch (GameDatabaseUnreadableException ex) when (attempt < 5 && ex.InnerException is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(200); // read in the middle of another client's swap
+            }
+        }
     }
 
     /// <summary>
-    /// Atomically reads the current database on disk, merges the in-memory delta into it,
-    /// saves it back atomically, and updates any configured mirror files.
-    /// An older file is first backed up (dated copy next to it) and migrated to the current schema.
-    /// When the flush fails (database unreadable, lock busy, disk error, newer schema) it throws and the delta is kept
-    /// in memory and merged into the next flush; nothing is written over a file that could not be read.
+    /// Saves the delta and merges the whole inbox into gamedata.json now (see <see cref="SaveDelta"/> and
+    /// <see cref="MergeInboxNow"/>). An older file is first backed up (dated copy next to it) and migrated to the current
+    /// schema. When the merge fails (database unreadable, lock busy, disk error, newer schema) it throws, the delta waits in
+    /// the inbox, and nothing is written over a file that could not be read.
     /// </summary>
-    public GameDatabase FlushDelta(GameDatabase delta) => FlushCore(delta)!;
-
-    /// <summary>Retries the data of earlier failed flushes. Returns null when nothing was pending.</summary>
-    public GameDatabase? FlushPending() => FlushCore(null);
-
-    private GameDatabase? FlushCore(GameDatabase? delta)
+    public GameDatabase FlushDelta(GameDatabase delta)
     {
-        lock (_flushLock)
-        {
-            var batch = delta;
-            var flushes = delta == null ? 0 : 1;
-            if (_pendingDelta != null)
-            {
-                if (delta != null)
-                    MergeInto(_pendingDelta, delta); // older data first, so "latest wins" fields keep their order
-                batch = _pendingDelta;
-                flushes += _pendingFlushes;
-            }
-            if (batch == null)
-                return null;
-
-            try
-            {
-                var saved = ExecuteWithMutex(() => MergeAndSave(batch, flushes));
-                _pendingDelta = null;
-                _pendingFlushes = 0;
-                return saved;
-            }
-            catch
-            {
-                _pendingDelta = batch;
-                _pendingFlushes = flushes;
-                throw;
-            }
-        }
+        SaveToInbox(delta);
+        return MergeInboxNow() ?? LoadCurrent(); // null: another client merged it in between
     }
 
-    private GameDatabase MergeAndSave(GameDatabase batch, int flushes)
+    /// <summary>Merges the data of earlier failed flushes. Returns null when nothing was pending.</summary>
+    public GameDatabase? FlushPending()
     {
-        var loaded = LoadFromDiskInternal(PrimaryFilePath);
-        var current = loaded.Db;
-        // A newer collector wrote this file: saving it with this build's model would silently drop the fields this
-        // build does not know (e.g. a 1.3.x collector erasing the v4 credited-kill counters). The delta stays pending.
-        if (current.SchemaVersion > GameDatabase.CurrentSchemaVersion)
-            throw new InvalidOperationException(
-                $"gamedata.json is schema v{current.SchemaVersion}, newer than this collector (v{GameDatabase.CurrentSchemaVersion}): update the collector.");
-        if (current.SchemaVersion < GameDatabase.CurrentSchemaVersion)
-        {
-            if (loaded.SourcePath != null)
-            {
-                var backup = Path.Combine(
-                    Path.GetDirectoryName(PrimaryFilePath) ?? ".",
-                    $"gamedata.v{current.SchemaVersion}-backup-{DateTime.UtcNow:yyyyMMdd-HHmmss}.json");
-                File.Copy(loaded.SourcePath, backup, overwrite: false);
-                LastMigrationBackupPath = backup;
-            }
-            GameDatabaseMigrations.MigrateToCurrent(current, SafeHints());
-        }
-        MergeInto(current, batch);
-        MaskStoredGameTexts(current);
-        current.TotalFlushesMerged += flushes;
-        current.LastUpdatedUtc = DateTime.UtcNow;
-
-        // The .bak is rotated only from a primary that was just read successfully: a file that does not load must
-        // never replace the last good backup.
-        SaveToDiskAtomic(PrimaryFilePath, current, backupExisting: loaded.LoadedPrimary);
-        ClearLoadErrorNote(PrimaryFilePath);
-
-        foreach (var mirrorPath in MirrorFilePaths)
-        {
-            try
-            {
-                SaveToDiskAtomic(mirrorPath, current, backupExisting: LooksLikeCompleteJsonObject(mirrorPath));
-            }
-            catch (Exception ex)
-            {
-                // A mirror is only a copy: its failure never stops the primary, but it is reported.
-                Report($"mirror {mirrorPath} not updated: {ex.GetType().Name}: {ex.Message}");
-            }
-        }
-
-        return current;
+        SaveToInbox(null);
+        return MergeInboxNow();
     }
 
     private void Report(string message)
@@ -739,7 +684,7 @@ public sealed partial class GameDatabaseStore
             catch (Exception ex)
             {
                 throw new GameDatabaseUnreadableException(
-                    $"could not read {candidate} ({ex.GetType().Name}: {ex.Message}); nothing was written, the data stays pending and the next flush retries.",
+                    $"could not read {candidate} ({ex.GetType().Name}: {ex.Message}); nothing was written, the collected data is kept and the next flush retries.",
                     preserved, ex);
             }
 
@@ -768,7 +713,7 @@ public sealed partial class GameDatabaseStore
         var message =
             $"{filePath} and its .bak do not load ({string.Join("; ", failures)}). Nothing was written" +
             (preserved.Count > 0 ? $"; copies kept as {string.Join(", ", preserved.Select(Path.GetFileName))}" : "") +
-            ". Collection stays in memory and is retried every flush. To start a new database, move gamedata.json and " +
+            ". The collected data waits in the inbox folder and is retried every flush. To start a new database, move gamedata.json and " +
             "gamedata.json.bak out of the folder (or put back a good backup).";
         WriteLoadErrorNote(filePath, message);
         throw new GameDatabaseUnreadableException(message, preserved, null);
@@ -893,19 +838,31 @@ public sealed partial class GameDatabaseStore
             Directory.CreateDirectory(dir);
 
         var tmpPath = $"{filePath}.{TempFileTag}.tmp";
-        var bakPath = filePath + ".bak";
+        WriteJsonToDisk(tmpPath, db, Formatting.Indented);
+        SwapIn(tmpPath, filePath, backupExisting);
+    }
 
+    /// <summary>The same for a mirror: a byte copy of the primary just saved, cheaper than writing the JSON again.</summary>
+    private static void CopyToDiskAtomic(string sourcePath, string filePath)
+    {
+        var dir = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        var tmpPath = $"{filePath}.{TempFileTag}.tmp";
+        using (var source = OpenSharedRead(sourcePath))
         using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
         {
-            using (var writer = new StreamWriter(fs, new UTF8Encoding(false), 1 << 16, leaveOpen: true))
-            {
-                JsonSerializer.Create(JsonSettings).Serialize(writer, db);
-            }
+            source.CopyTo(fs);
             fs.Flush(flushToDisk: true);
         }
+        SwapIn(tmpPath, filePath, backupExisting: LooksLikeCompleteJsonObject(filePath));
+    }
 
+    private static void SwapIn(string tmpPath, string filePath, bool backupExisting)
+    {
         if (backupExisting && File.Exists(filePath))
-            File.Replace(tmpPath, filePath, bakPath, ignoreMetadataErrors: true);
+            File.Replace(tmpPath, filePath, filePath + ".bak", ignoreMetadataErrors: true);
         else
             File.Move(tmpPath, filePath, overwrite: true);
     }
@@ -924,34 +881,33 @@ public sealed partial class GameDatabaseStore
         }
     }
 
-    private T ExecuteWithMutex<T>(Func<T> action)
+    /// <summary>Runs the action under the cross-process lock; false when another client held it for the whole wait.</summary>
+    private bool TryWithMutex<T>(TimeSpan wait, Func<T> action, out T? result)
     {
-        Mutex? mutex = null;
-        var acquired = false;
+        using var mutex = new Mutex(false, MutexName);
+        bool acquired;
         try
         {
-            mutex = new Mutex(false, MutexName);
-            try
-            {
-                acquired = mutex.WaitOne(MutexWait);
-            }
-            catch (AbandonedMutexException)
-            {
-                acquired = true; // the owner died; the file is still whole (it only ever swaps in a finished temp file)
-            }
-            // Never read-merge-write without the lock: two collectors doing it at once lose one of the two deltas.
-            if (!acquired)
-                throw new TimeoutException(
-                    $"another collector held the database lock for more than {MutexWait.TotalSeconds:0} s; the data stays pending and the next flush retries.");
-            return action();
+            acquired = mutex.WaitOne(wait);
+        }
+        catch (AbandonedMutexException)
+        {
+            acquired = true; // the owner died; the file is still whole (it only ever swaps in a finished temp file)
+        }
+        // Never read-merge-write without the lock: two collectors doing it at once lose one of the two results.
+        if (!acquired)
+        {
+            result = default;
+            return false;
+        }
+        try
+        {
+            result = action();
+            return true;
         }
         finally
         {
-            if (acquired && mutex != null)
-            {
-                try { mutex.ReleaseMutex(); } catch { }
-            }
-            mutex?.Dispose();
+            mutex.ReleaseMutex();
         }
     }
 }

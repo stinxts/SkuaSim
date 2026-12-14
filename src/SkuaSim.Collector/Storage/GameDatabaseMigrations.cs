@@ -61,7 +61,7 @@ public sealed class QuestCatalogHints
 
 public static class GameDatabaseMigrations
 {
-    /// <summary>Runs every pending migration in order (v1 → v2 → v3). Returns the log lines added.</summary>
+    /// <summary>Runs every pending migration in order (v1 → v2 → … → current). Returns the log lines added.</summary>
     public static List<string> MigrateToCurrent(GameDatabase db, QuestCatalogHints? externalHints)
     {
         var lines = new List<string>();
@@ -79,7 +79,20 @@ public static class GameDatabaseMigrations
             lines.Add(MigrateToV7(db));
         if (db.SchemaVersion < 8)
             lines.Add(MigrateToV8(db));
+        if (db.SchemaVersion < 9)
+            lines.Add(MigrateToV9(db));
         return lines;
+    }
+
+    /// <summary>v8 → v9. Changes no game data: <see cref="GameDatabase.MergedDeltas"/> is new and starts empty.</summary>
+    public static string MigrateToV9(GameDatabase db)
+    {
+        if (db.SchemaVersion >= 9)
+            return "already v9";
+        db.SchemaVersion = 9;
+        var summary = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z v8->v9: no records changed; the file now lists the client save files it holds.";
+        db.MigrationLog.Add(summary);
+        return summary;
     }
 
     /// <summary>

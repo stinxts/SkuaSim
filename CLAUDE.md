@@ -39,7 +39,8 @@ dotnet run --project src\SkuaSim.UI
 ## Layout
 
 - `src/SkuaSim.Collector` — Skua plugin. Parses game packets into anonymized `gamedata.json` (+ `packet_schemas.json`).
-  Merges across sessions/clients under a global Mutex. The PC's collectors share `kill_journal.json`
+  Each client writes its deltas to its own files in `gamedata.inbox\` (no lock); one client at a time (global Mutex, about once a
+  minute) merges them all into `gamedata.json`, each file exactly once (`Storage/GameDatabaseStore.Inbox.cs`, `MergedDeltas`). Never make a save wait for the lock. The PC's collectors share `kill_journal.json`
   (`Storage/SharedKillJournal.cs`) so a kill several clients saw (room `areaName` + MonMapID, until `respawnMon`) counts once
   with the union of its drops and active quests: group drops are rolled once and shared. Installed copies live in the VibeSkua/Skua `plugins\` folders
   listed in CONTEXT.md; rebuilding does not update them.
@@ -99,7 +100,7 @@ dotnet run --project src\SkuaSim.UI
 - **Verify before parsing:** confirm real packet keys from `packet_schemas.json` samples (allowlist in
   `PacketSchemaSampler.ProtocolCommands`, plus the command census) before writing a parser, and build tests from
   those real anonymized samples, never from invented packets.
-- **`gamedata.json` is versioned** (`GameDatabase.CurrentSchemaVersion`, now 8). A schema change needs a migration step in
+- **`gamedata.json` is versioned** (`GameDatabase.CurrentSchemaVersion`, now 9). A schema change needs a migration step in
   `Storage/GameDatabaseMigrations.cs` (chained by `MigrateToCurrent`); the store writes a dated backup first, and a
   migration only deletes provably wrong records. Quest-gated denominators come from `CreditedKillsByActiveQuestSet` (v4; legacy `KillsByActiveQuestSet`) (never sum
   per-quest counts: a kill made with several required quests active must count once).

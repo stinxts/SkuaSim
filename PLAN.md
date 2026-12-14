@@ -41,7 +41,10 @@ bugs that depend on exact server timing or Flash quirks need the combat engine a
 | 4 — Multi-client (Army) | Up to 20 clients, CBO roles, live swaps, consumables, boss/aura scripts (§5) | 🔜 After the current stage (user, 2026-12-10) |
 | 6 — Replay & release | Session replay, OMNISCOPE unification, packaging (§6) | 🔜 Planned |
 
-**Collector:** 1.11.0 deployed 2026-12-14 (schema 8: turn-ins counted once with
+**Collector:** 1.12.0 (2026-12-14, schema 9) fixes saving with many clients open: one save file per client, merged by one client at a time
+(the logs of 2026-12-13 had 1,218 saves that gave up waiting for the lock, about 10 % of the attempts with 14 clients). Tested with 20 client
+processes, 6 killed halfway, every save counted once; not yet installed or checked in a live client.
+1.11.0 deployed 2026-12-14 (schema 8: turn-ins counted once with
 reward statistics, protocol registry, raw packet archive up to 256 MB, monster attacks, aura effects; from `collector-complete`). First live session checked
 2026-12-14 (21 clients): turn-ins match the reward samples 1:1, raw archive written without dropped packets, monster attacks and aura
 effects plausible; 190 new protocol fields still need a game/account verdict. **Scenario suite:** 3 scenarios with asserts

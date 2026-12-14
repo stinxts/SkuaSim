@@ -36,7 +36,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
     {
         new Option<bool>(OptEnabled, "Active Collection", "Enables or pauses passive background data collection.", true),
         new Option<bool>(OptCombatDetails, "Combat Details", "Collects monster min/max/avg damage, attack intervals, skill cues, zones, procs, and aura effects.", true),
-        new Option<int>(OptFlushSeconds, "Save Interval (s)", "Interval in seconds to merge collected data into gamedata.json.", 30),
+        new Option<int>(OptFlushSeconds, "Save Interval (s)", "Interval in seconds to save collected data. One client at a time merges the saves of all clients into gamedata.json, about once a minute.", 30),
         new Option<string>(OptMirrorFile, "Mirror File Path (Optional)", "Extra file path to mirror gamedata.json (e.g., a SkuaSim workspace data folder). Empty by default; more paths can be listed in mirror_paths.txt in the data folder.", string.Empty),
         new Option<bool>(OptPacketSchemas, "Packet Schema Sampler", "Accumulates strictly anonymized sample payloads per combat/boss/event packet type into packet_schemas.json across sessions (zero personal data).", true),
         new Option<bool>(OptRawArchive, "Raw Packet Archive", "Keeps a local, anonymized copy of quest, item, shop and drop packets (folder \"archive\", 256 MB at most) so new Collector versions can read them again. Never shared.", true)
@@ -188,7 +188,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
             _engine.CloseIngress();
         else
             _engine.SchemaSampler.CountCommand("dropped:queue-not-finished");
-        FlushSafe(final: true);
+        FlushSafe(final: true, mergeNow: false);
         _engine.Archive?.Dispose();
     }
 
@@ -674,9 +674,9 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         }
     }
 
-    public GameDatabase? FlushSafe() => FlushSafe(final: false);
+    public GameDatabase? FlushSafe() => FlushSafe(final: false, mergeNow: false);
 
-    private GameDatabase? FlushSafe(bool final)
+    private GameDatabase? FlushSafe(bool final, bool mergeNow)
     {
         try
         {
@@ -698,6 +698,11 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
 
             var store = _store ?? CreateStore();
             _store = store;
+
+            ImportArmyMapCapsIfChanged();
+
+            // The game data goes first and waits for nobody: a client that is being closed may not get to the rest.
+            var saved = SaveGameData(store, final, mergeNow);
 
             if (final ? _engine.SchemaSampler.HasUnsavedData : _engine.SchemaSampler.HasPendingFlush)
             {
@@ -721,26 +726,50 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                 }
             }
 
-            ImportArmyMapCapsIfChanged();
+            return saved;
+        }
+        catch (Exception ex)
+        {
+            Log($"[SkuaSim Collector] Save error: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
 
-            var saved = _engine.HasPendingChanges()
-                ? store.FlushDelta(_engine.TakeDeltaSnapshot())
-                : store.FlushPending(); // data of an earlier failed flush, kept in memory by the store
-            if (saved != null && _lastFlushProblem != null)
+    /// <summary>
+    /// Writes this client's new data to its own inbox file, then merges the files of all clients into gamedata.json when it
+    /// is due and no other client is doing it. A client that closes only writes its file; the others, or the next one to
+    /// start, merge it.
+    /// </summary>
+    private GameDatabase? SaveGameData(GameDatabaseStore store, bool final, bool mergeNow)
+    {
+        var failure = "SAVE FAILED, data kept in memory and retried every flush";
+        try
+        {
+            if (_engine.HasPendingChanges())
+                store.SaveDelta(_engine.TakeDeltaSnapshot());
+            else
+                store.SavePending();
+            if (final)
+                return null;
+
+            failure = $"gamedata.json not updated, data kept in {store.InboxDirectory} and retried every flush";
+            var saved = mergeNow ? store.MergeInboxNow() : store.MergeInboxIfDue();
+            // Not due any more: another client saved the database a moment ago, this client's files included or next in line.
+            if (_lastFlushProblem != null && (saved != null || !store.MergeIsDue()))
             {
-                Log($"[SkuaSim Collector] Database saved again; the data kept since the failure is in it ({store.PrimaryFilePath}).");
+                Log($"[SkuaSim Collector] Database saved again; nothing collected since the failure was lost ({store.PrimaryFilePath}).");
                 _lastFlushProblem = null;
             }
             return saved;
         }
         catch (Exception ex)
         {
-            // The store keeps the delta and retries it next flush; say so once per distinct problem, not every 30 s.
-            var problem = $"{ex.GetType().Name}: {ex.Message}";
+            // Say so once per distinct problem, not every 30 s.
+            var problem = $"{failure}: {ex.GetType().Name}: {ex.Message}";
             if (problem != _lastFlushProblem)
             {
                 _lastFlushProblem = problem;
-                Log($"[SkuaSim Collector] SAVE FAILED, data kept in memory and retried every flush: {problem}");
+                Log($"[SkuaSim Collector] {problem}");
             }
             return null;
         }
@@ -763,13 +792,13 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                 GameDatabase db;
                 try
                 {
-                    db = FlushSafe() ?? store.LoadCurrent();
+                    db = FlushSafe(final: false, mergeNow: true) ?? store.LoadCurrent();
                 }
                 catch (Exception ex)
                 {
                     Log($"[SkuaSim Collector] Database not available: {ex.Message}");
                     _bot?.ShowMessageBox(
-                        $"The database could not be loaded. Nothing was written over it; collection is kept in memory and retried every flush.\n\n{ex.Message}",
+                        $"The database could not be loaded. Nothing was written over it; the collected data is kept and retried every flush.\n\n{ex.Message}",
                         "SkuaSim Collector — Database problem");
                     return;
                 }
@@ -780,7 +809,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                 var totalDrops = db.Monsters.Values.Sum(m => m.Drops.Values.Sum(d => d.DropEvents + d.CreditedDropEvents));
 
                 var saveProblem = store.HasPendingDelta && _lastFlushProblem is { } p
-                    ? $"WARNING: the last save failed; the data is kept in memory and retried every flush.\n{p}\n\n"
+                    ? $"WARNING: the last save failed.\n{p}\n\n"
                     : "";
                 if (_lastSchemaProblem is { } schemaProblem)
                     saveProblem += $"WARNING: packet_schemas.json was not saved (nothing was written over it).\n{schemaProblem}\n\n";

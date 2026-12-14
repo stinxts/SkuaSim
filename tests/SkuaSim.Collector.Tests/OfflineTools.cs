@@ -25,6 +25,7 @@ internal static class OfflineTools
                 File.WriteAllText(output, JsonConvert.SerializeObject(RawPacketReplay.Rebuild(archive), Formatting.Indented));
                 Console.WriteLine($"Written: {output}");
                 return true;
+            case [InboxTests.ClientArgument, var database, var mutex, var id, var saves]: InboxTests.RunClient(database, mutex, id, int.Parse(saves)); return true;
             default: return false;
         }
     }

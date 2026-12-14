@@ -25,11 +25,14 @@ public sealed partial class GameDatabaseStore
     public string ExportForSharing(string exportDirectory)
     {
         Directory.CreateDirectory(exportDirectory);
+        try { MergeInboxNow(); }
+        catch (TimeoutException) { /* another client is merging: the package holds everything up to its last save */ }
         var db = LoadCurrent();
         var dataDir = Path.GetDirectoryName(PrimaryFilePath) ?? ".";
         db.ContributorId = GetOrCreateContributorId(dataDir);
         db.ExportedUtc = DateTime.UtcNow.Date;
         db.MigrationLog = new List<string>();
+        db.MergedDeltas = null; // local file names with their save times
 
         var zipPath = Path.Combine(exportDirectory, $"skuasim_share_{DateTime.UtcNow:yyyy-MM-dd_HHmmss}.zip");
         using (var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))

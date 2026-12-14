@@ -956,7 +956,7 @@ try
     var v2Store = new GameDatabaseStore(v2Path) { MutexName = TestMutex.Name, QuestHintsProvider = () => hints };
     var migrated = v2Store.FlushDelta(new GameDatabase());
     var mv = migrated.Monsters["id:700"];
-    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 7, "Database must be migrated v1->v2->v3->v4->v5->v6->v7->v8 with one log entry per step");
+    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 8, "Database must be migrated v1->v2->v3->v4->v5->v6->v7->v8 with one log entry per step");
     Assert(mv.Drops[4].RateSource == DropRates.SourceLegacy && mv.Drops[3].RateSource == DropRates.SourceNone,
         "Migrated rates are legacy (an unverified one has no source)");
     Assert(v2Store.LastMigrationBackupPath != null && File.Exists(v2Store.LastMigrationBackupPath) &&
@@ -1091,7 +1091,7 @@ try
     var v3Store = new GameDatabaseStore(v3Path) { MutexName = TestMutex.Name };
     var mergedV3 = v3Store.FlushDelta(v3Delta);
     var mm = mergedV3.Monsters["id:901"].Drops[77002];
-    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 6 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
+    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 7 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
         "A v2 file must be backed up and migrated to v3, then v4 and v5");
     Assert(mm.EligibleKills == 20 && mm.EstimatedDropChance is { } mmRate && Math.Abs(mmRate - 0.5) < 0.001,
         $"Legacy per-quest counts must not be summed (eligible={mm.EligibleKills}, chance={mm.EstimatedDropChance})");
@@ -1575,7 +1575,7 @@ try
         ap.StatsByProfile["L99|R10|ok"] = new CapturedLevelStatSnapshot { Level = 99, Strength = 400, Intellect = 120, Endurance = 300, Dexterity = 200, Wisdom = 100, Luck = 50 };
         v4.Classes["ArchPaladin"] = ap;
         var log = GameDatabaseMigrations.MigrateToCurrent(v4, null);
-        Assert(v4.SchemaVersion == GameDatabase.CurrentSchemaVersion && log.Count == 4 && log[0].Contains("removed 2 stat snapshot") &&
+        Assert(v4.SchemaVersion == GameDatabase.CurrentSchemaVersion && log.Count == 5 && log[0].Contains("removed 2 stat snapshot") &&
                ap.StatsByLevel.Keys.SequenceEqual(new[] { 99 }) && ap.StatsByProfile.Keys.SequenceEqual(new[] { "L99|R10|ok" }),
             $"v4->v5 removes only the partial-packet snapshots (a single 0 stays); log: {string.Join(" | ", log)}");
         Console.WriteLine("   OK: partial stu packets merge into the full state, every stu key kept, 2 bad v4 snapshots removed");
@@ -1671,15 +1671,15 @@ try
     var crashProblems = new List<string>();
     var fromBak = NewStore(crashPath, crashProblems).FlushDelta(GroveDelta());
     var crashCopies = Unreadable(crashDir);
-    Assert(Visits(fromBak) == 2 && fromBak.TotalFlushesMerged == 2,
-        $"Primary unreadable: the .bak is loaded and the delta merged into it, not into an empty database (visits {Visits(fromBak)}, flushes {fromBak.TotalFlushesMerged})");
+    Assert(Visits(fromBak) == 3 && fromBak.TotalFlushesMerged == 3,
+        $"Primary unreadable: the .bak is loaded, and what only the lost primary held is merged again from the inbox (visits {Visits(fromBak)}, flushes {fromBak.TotalFlushesMerged})");
     Assert(crashCopies.Length == 1 && Path.GetFileName(crashCopies[0]).StartsWith("gamedata.unreadable-") &&
            File.ReadAllBytes(crashCopies[0]).SequenceEqual(zeroFilled),
         $"The unreadable primary is kept byte for byte as a dated copy ({string.Join(", ", crashCopies.Select(Path.GetFileName))})");
     Assert(File.ReadAllBytes(crashPath + ".bak").SequenceEqual(goodBak), "The unreadable primary is never rotated into the .bak");
     Assert(crashProblems.Count == 1 && crashProblems[0].Contains("loaded gamedata.json.bak instead") && crashProblems[0].Contains("unreadable-"),
         $"Falling back to the .bak is reported ({string.Join(" | ", crashProblems)})");
-    Assert(Visits(GameDatabaseStore.ReadSharedFile(crashPath)) == 2, "The new primary loads");
+    Assert(Visits(GameDatabaseStore.ReadSharedFile(crashPath)) == 3, "The new primary loads");
 
     // (b) Primary truncated (as the real mirror gamedata.json.27916.tmp of 2026-12-03) and .bak zero-filled: nothing loads.
     var deadDir = Path.Combine(tempDir, "dead");
@@ -1701,7 +1701,7 @@ try
         $"Both unreadable files are kept once, dated, even after a retry ({string.Join(", ", deadCopies)})");
     var note = Path.Combine(deadDir, GameDatabaseStore.LoadErrorNoteFileName);
     Assert(File.Exists(note) && File.ReadAllText(note).Contains("do not load"), "The failure is written next to the database");
-    Assert(deadStore.HasPendingDelta, "The failed deltas stay in memory");
+    Assert(deadStore.HasPendingDelta, "The failed deltas wait in the inbox");
     var loadRefused = false;
     try { deadStore.LoadCurrent(); } catch (GameDatabaseUnreadableException) { loadRefused = true; }
     Assert(loadRefused, "LoadCurrent does not hand out an empty database either");
@@ -1912,8 +1912,8 @@ try
             "Merging adds counters and appends samples; the aggregate stays sample-free");
         var fileText = File.ReadAllText(v6Path);
         Assert(fileText.Contains("\"CritSamples\": [854,1195,1195,854,1195,1195]") && fileText.Contains("\"Ref\": \"aa\"") &&
-               fileText.Contains("\"SchemaVersion\": 8") && !fileText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(fileText, @"(?<![0-9.])4242(?![0-9])"),
-            "gamedata.json: compact sample lists, sAct keys, schema v7, no player name or entity ID");
+               fileText.Contains("\"SchemaVersion\": 9") && !fileText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(fileText, @"(?<![0-9.])4242(?![0-9])"),
+            "gamedata.json: compact sample lists, sAct keys, schema v9, no player name or entity ID");
         var reread = new GameDatabaseStore(v6Path) { MutexName = TestMutex.Name }.LoadCurrent().Classes["Sample Caster"].SkillCombatByProfile.Values.Single();
         Assert(reread.ByActRef["aa"].CritSamples!.Count == 6 && reread.HotTicks.Samples!.SequenceEqual(new[] { 954, 954 }),
             "Compact sample lists read back");
@@ -1942,7 +1942,7 @@ try
         oldCls.StatsByLevel[60] = new CapturedLevelStatSnapshot { Level = 60, Strength = 100, Intellect = 100, Endurance = 100, Dexterity = 100, Wisdom = 100, Luck = 100 };
         v5.Classes["Old"] = oldCls;
         var v6Log = GameDatabaseMigrations.MigrateToCurrent(v5, null);
-        Assert(v5.SchemaVersion == 8 && v6Log.Count == 3 && v6Log[0].Contains("v5->v6: no records removed") &&
+        Assert(v5.SchemaVersion == 9 && v6Log.Count == 4 && v6Log[0].Contains("v5->v6: no records removed") &&
                oldCls.SkillCombat != null && oldCls.SkillCombatByProfile != null && oldCls.Combat.Hits == 7 && oldCls.StatsByLevel.Count == 1,
             $"v5->v6 only adds empty buckets; log: {string.Join(" | ", v6Log)}");
 
@@ -2235,7 +2235,7 @@ try
         File.WriteAllText(oldClassPath, oldJson.ToString());
         var oldRead = GameDatabaseStore.ReadSharedFile(oldClassPath);
         Assert(oldRead.Classes["Mana Sample"].Mana is { Observations: 0 } && oldRead.Classes["Mana Sample"].ManaByProfile.Count == 0 &&
-               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 8,
+               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 9,
             "Additive: a schema 6 file without mana data loads with empty mana buckets (no schema bump)");
 
         // uotls: the own player's update is read for mana and sampled in full with "unm" redacted; another player's is not.
@@ -2430,7 +2430,7 @@ try
         File.WriteAllText(oldPath, oldJson.ToString());
         var oldRead = GameDatabaseStore.ReadSharedFile(oldPath);
         Assert(oldRead.Classes["Mana Context"].Mana.ByCause[ManaCauses.Taken] is { Samples: 4, Context: null } &&
-               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 8,
+               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 9,
             "Additive: a 1.8.0 file without contexts loads unchanged (schema stays 6)");
 
         // Bounds: cost states, cell histograms, and hand-edited keys mapped back onto the grid.
@@ -2697,7 +2697,7 @@ try
                    bVhl.SkillCombat.ByActRef["aa"].CritByChance![25] is { Results: 6, Crits: 2 } &&
                    bVhl.SkillCombat.DotTicksByAura!["Soul Breach"].Ticks == 4 && bVhl.ClassCategory == "M1" &&
                    db.Classes["Mage"].ClassCategory == "C1" &&
-                   db.Monsters["id:170"].Drops[898].GroupReceipt!["3:2:3"] == 1 && db.SchemaVersion == 8,
+                   db.Monsters["id:170"].Drops[898].GroupReceipt!["3:2:3"] == 1 && db.SchemaVersion == 9,
                 $"Two runs add up; category, receipts and new counters survive the file; got fights {bVhl.SkillCombat.Fights?.Fights}");
         }
         var bText = File.ReadAllText(bStorePath);
@@ -2936,7 +2936,7 @@ try
         var oldPath = Path.Combine(dir, "v190.json");
         File.WriteAllText(oldPath, old.ToString());
         var oldDb = GameDatabaseStore.ReadSharedFile(oldPath);
-        Assert(oldDb.SchemaVersion == 8 && oldDb.Classes["Room Sample"] is { Vitals: null, BenchRooms: null }, "A 1.9.0 file loads as it is (additive, no schema change)");
+        Assert(oldDb.SchemaVersion == 9 && oldDb.Classes["Room Sample"] is { Vitals: null, BenchRooms: null }, "A 1.9.0 file loads as it is (additive, no schema change)");
         GameDatabaseStore.MergeInto(oldDb, sharedVitals);
         Assert(oldDb.Classes["Room Sample"].Vitals!.HpObservations == 6 && oldDb.Classes["Room Sample"].BenchRooms!.Count == 1, "New data merges into a 1.9.0 file");
 
@@ -2965,6 +2965,7 @@ try
     QuestEconomyTests.Archive(Assert, tempDir);
     CombatWorldTests.Run(tempDir);
     ProtocolTests.Run(Assert, tempDir);
+    InboxTests.Run(Assert, tempDir, realDelta);
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }

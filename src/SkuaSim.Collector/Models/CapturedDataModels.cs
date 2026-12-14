@@ -45,12 +45,22 @@ public sealed class GameDatabase
     /// ambiguous kills and unexplained items kept outside the rates, the rest of the item/quest/drop fields and
     /// <see cref="Economy"/>. The migration deletes nothing.
     /// </para>
+    /// <para>
+    /// v9 (2026-12-14, collector 1.12.0): <see cref="MergedDeltas"/>. The game data is the same as in v8; the version goes up
+    /// so an older collector, which would drop that list and make the next merge count files twice, refuses to write the file.
+    /// </para>
     /// </summary>
-    public const int CurrentSchemaVersion = 8;
+    public const int CurrentSchemaVersion = 9;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public DateTime LastUpdatedUtc { get; set; } = DateTime.UtcNow;
     public long TotalFlushesMerged { get; set; }
+
+    /// <summary>
+    /// v9: names of the inbox files (see <c>GameDatabaseStore.Inbox.cs</c>) this file already holds, kept while they exist on
+    /// disk, so each one is merged exactly once even when a client dies between saving and cleaning up.
+    /// </summary>
+    public List<string>? MergedDeltas { get; set; }
 
     /// <summary>Human-readable record of schema migrations applied to this file.</summary>
     public List<string> MigrationLog { get; set; } = new();

@@ -299,7 +299,7 @@ internal static class QuestEconomyTests
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, Newtonsoft.Json.JsonConvert.SerializeObject(v7));
         var saved = new GameDatabaseStore(path) { MutexName = TestMutex.Name }.FlushDelta(db);
-        assert(saved.SchemaVersion == 8 && Directory.GetFiles(Path.GetDirectoryName(path)!, "gamedata.v7-backup-*.json").Length == 1 &&
+        assert(saved.SchemaVersion == 9 && Directory.GetFiles(Path.GetDirectoryName(path)!, "gamedata.v7-backup-*.json").Length == 1 &&
                saved.Quests[2082] is { TurnIns: 44, TurnInsBeforeV8: 44, TurnInCount: 88, ObservedReward: { Gold: 2500, Exp: 550 } } && saved.Quests[2082].BatchMultiples!.ContainsKey(3) &&
                saved.Quests[2857] is { TurnIns: 10060, ObservedReward: { Gold: 1000, Exp: 100 }, BatchMultiples: null } && saved.Economy.Unattributed.Count == 2,
             $"v7->v8 keeps the old counters, restarts the turn-ins and divides proven batch totals: {saved.MigrationLog.LastOrDefault()}");
