@@ -31,6 +31,13 @@ public sealed partial class MeasuredClassDamage
         internal static MeasuredDot? Find(CapturedClassProfile captured, List<(CapturedSkillCombat Combat, double Power)> set,
             List<(CapturedSkillCombat Combat, double Power)> all, double characterPower)
         {
+            // An aura that was alone on the monster when a tick came is a DoT of the class; its captured duration counts.
+            var duration = (captured.SkillCombat?.DotTicksByAura ?? [])
+                .Where(kv => kv.Value.Ticks > 0)
+                .Select(kv => captured.Auras.GetValueOrDefault(kv.Key) ?? captured.Auras.Values.FirstOrDefault(a => a.Name == kv.Key))
+                .Where(a => a is { TargetScope: "monster", DurationSeconds: > 0 })
+                .Select(a => a!.DurationSeconds * 1000).DefaultIfEmpty(0).Max();
+
             var timed = set.Where(c => WithoutKills(c.Combat) && WindowsCoverBucket(c.Combat)).ToList();
             if (timed.Sum(c => c.Combat.Fights!.Windows) < MinHasteWindows)
                 timed = all.Where(c => WithoutKills(c.Combat) && WindowsCoverBucket(c.Combat)).ToList();
@@ -38,17 +45,39 @@ public sealed partial class MeasuredClassDamage
             var ticks = timed.Sum(c => c.Combat.DotTicks.Ticks);
             if (windows < MinHasteWindows || ticks == 0)
                 return null;
-
-            // An aura that was alone on the monster when a tick came is a DoT of the class; its captured duration counts.
-            var duration = (captured.SkillCombat?.DotTicksByAura ?? [])
-                .Where(kv => kv.Value.Ticks > 0)
-                .Select(kv => captured.Auras.GetValueOrDefault(kv.Key) ?? captured.Auras.Values.FirstOrDefault(a => a.Name == kv.Key))
-                .Where(a => a is { TargetScope: "monster", DurationSeconds: > 0 })
-                .Select(a => a!.DurationSeconds * 1000).DefaultIfEmpty(0).Max();
             var mean = timed.Sum(c => c.Combat.DotTicks.Sum / c.Power) / ticks * characterPower;
             var shape = timed.Select(c => c.Combat.DotTicks.Samples).Where(s => s is { Count: > 0 })
                 .SelectMany(s => Normalized(s!)).ToList();
             return new MeasuredDot(ticks * (RoundMs / 10_000.0) / windows, mean, shape,
+                Math.Max(RoundMs, duration > 0 ? duration : AssumedDurationMs), duration > 0);
+        }
+
+        /// <summary>
+        /// The same for the heal ticks on the player; their duration comes from the skill texts. When the fitting gear has no
+        /// kill-free buckets with ticks, the ticks per skill use are read from its other buckets (a dying monster does not end them)
+        /// and only the uses per second from kill-free ones of any gear. Void Highlord: 0.55 ticks per use in thousands of uses,
+        /// hardly any in its few kill-free buckets.
+        /// </summary>
+        internal static MeasuredDot? FindHot(CapturedClassProfile captured, List<(CapturedSkillCombat Combat, double Power)> fitting,
+            List<(CapturedSkillCombat Combat, double Power)> all, double characterPower)
+        {
+            var timed = all.Where(c => WithoutKills(c.Combat) && WindowsCoverBucket(c.Combat)).ToList();
+            var windows = timed.Sum(c => c.Combat.Fights!.Windows);
+            var uses = fitting.Sum(c => DirectUses(c.Combat));
+            var ticks = fitting.Sum(c => c.Combat.HotTicks.Ticks);
+            if (windows < MinHasteWindows || uses == 0 || ticks == 0)
+                return null;
+            var direct = fitting.Where(c => WithoutKills(c.Combat) && WindowsCoverBucket(c.Combat)).ToList();
+            if (direct.Sum(c => c.Combat.Fights!.Windows) >= MinHasteWindows && direct.Sum(c => c.Combat.HotTicks.Ticks) is > 0 and var directTicks)
+            {
+                (fitting, timed, ticks) = (direct, direct, directTicks);
+                windows = direct.Sum(c => c.Combat.Fights!.Windows);
+                uses = direct.Sum(c => DirectUses(c.Combat));
+            }
+            var usesPerRound = timed.Sum(c => DirectUses(c.Combat)) * (RoundMs / 10_000.0) / windows;
+            var shape = fitting.Select(c => c.Combat.HotTicks.Samples).Where(s => s is { Count: > 0 }).SelectMany(s => Normalized(s!)).ToList();
+            var duration = HotDurationMs(captured);
+            return new MeasuredDot(ticks / (double)uses * usesPerRound, fitting.Sum(c => c.Combat.HotTicks.Sum / c.Power) / ticks * characterPower, shape,
                 Math.Max(RoundMs, duration > 0 ? duration : AssumedDurationMs), duration > 0);
         }
     }

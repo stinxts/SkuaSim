@@ -164,8 +164,13 @@ public sealed partial class SimWorld
             var gaps = Enumerable.Range(0, Math.Min(5, profile.Skills.Count))
                 .Where(i => !profile.Skills[i].Locked && measured.BySlot[i] is not { Measured: true }).ToList();
             Trace.Synthesize($"class-archetype:{name.ToLowerInvariant()}",
-                $"Class '{name}' deals its captured skill damage ({measured.Basis}). Its self-heal and damage reduction still come from " +
-                $"SkuaSim's invented archetype ({profile.ArchetypeBasis})." + (gaps.Count == 0 ? "" :
+                $"Class '{name}' deals its captured skill damage ({measured.Basis}) and heals as captured" +
+                (measured.Sustain.Heals ? "" : " (it was never seen healing itself)") + ". " +
+                (measured.Sustain.UnknownCosts.Count == 0 ? "" :
+                    $"The text of skill(s) {string.Join(", ", measured.Sustain.UnknownCosts)} names an HP cost that has no size, applies only in some state or was never seen in the captured HP: not simulated. ") +
+                (profile.ReductionIncludesPassives
+                    ? "Its damage reduction was captured."
+                    : "Its damage reduction was not captured: only its passives in the class catalog count.") + (gaps.Count == 0 ? "" :
                     $" Skill(s) {string.Join(", ", gaps)} were not captured: their damage is estimated from their coefficient."));
             return;
         }
@@ -222,9 +227,9 @@ public sealed partial class SimWorld
     private readonly HashSet<string> _displayCapReported = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// The client caps damage taken (<c>$cai ≤ 0.2</c>, "80 %*") and all-out damage (<c>$cao ≤ 0.1</c>) only in its stats
-    /// panel (statsPanel.fixValues); the server sends lower values (<c>$cai</c> down to −0.7) and whether it clamps them is
-    /// unknown (MECHANICS_RESEARCH.md §1.6, Q5). The simulator does not clamp: it reports once when a multiplier goes past
+    /// The client caps all-out damage (<c>$cao ≤ 0.1</c>) only in its stats panel (statsPanel.fixValues); whether the server clamps
+    /// it is unknown (MECHANICS_RESEARCH.md §1.6, Q5). The same cap of the damage taken is real
+    /// (<see cref="CoreStatRatings.DamageTakenFloor"/>). The simulator does not clamp: it reports once when a multiplier goes past
     /// the displayed cap.
     /// </summary>
     internal void ReportBelowDisplayCap(string key, double multiplier, double displayFloor, string what, string capName)
@@ -527,7 +532,8 @@ public sealed partial class SimWorld
 
     /// <summary>
     /// Combat healing: lifesteal on each hit (<paramref name="damageDealt"/>) and, once per 1 s combat round
-    /// (<paramref name="perSecondHeal"/>), the class's heal per second.
+    /// (<paramref name="perSecondHeal"/>), the class's heal per second: invented, or for a captured class only its HP gains without
+    /// a visible cause (the rest of its healing is in SimWorld.MeasuredSustain.cs).
     /// </summary>
     private void ApplyCombatSustain(int damageDealt, bool perSecondHeal)
     {
@@ -535,7 +541,12 @@ public sealed partial class SimWorld
             return;
 
         double healTotal = damageDealt * CombatProfile.LifestealRatio;
-        if (perSecondHeal && CombatProfile.CombatHealPerSecond > 0)
+        if (MeasuredSustain is { } sustain)
+        {
+            if (perSecondHeal)
+                healTotal += MaxHealth * sustain.SharePerSecond;
+        }
+        else if (perSecondHeal && CombatProfile.CombatHealPerSecond > 0)
         {
             var healRoll = CombatProfile.CombatHealPerSecond * (0.90 + _ctx.CombatRng.NextDouble() * 0.20);
             if (_ctx.CombatRng.NextDouble() < CombatProfile.Stats.CriticalChance)
@@ -543,16 +554,7 @@ public sealed partial class SimWorld
             healTotal += healRoll;
         }
 
-        var healed = (int)Math.Round(healTotal);
-        if (healed > 0)
-        {
-            var gained = Math.Min(MaxHealth - Health, healed);
-            if (gained > 0)
-            {
-                Health += gained;
-                TotalHealingDone += gained;
-            }
-        }
+        HealPlayer(healTotal);
     }
 
     private void ApplyMonsterRetaliationDamage(int avgDamage)
@@ -574,20 +576,15 @@ public sealed partial class SimWorld
         int dealt;
         if (!_ctx.Scenario.Player.DamagePerSecond.HasValue || !_ctx.Scenario.Player.MaxHealth.HasValue)
         {
-            var mitigated = rawDealt * (1.0 - CombatProfile.DamageReduction) * CombatProfile.IncomingDamageMultiplier;
-            dealt = Math.Max(1, (int)Math.Round(mitigated));
+            // The server adds every part of $cai (class, cape, auras) and stops at 80 % reduction (CoreStatRatings.DamageTakenFloor).
+            var taken = 1 - CombatProfile.DamageReduction +
+                        StatPercentOf(SelfAuras, Data.SpecStat.DamageIn, passives: !CombatProfile.ReductionIncludesPassives) / 100.0;
+            dealt = Math.Max(1, (int)Math.Round(rawDealt * Math.Max(CoreStatRatings.DamageTakenFloor, taken) * CombatProfile.IncomingDamageMultiplier));
         }
         else
         {
-            dealt = rawDealt;
+            dealt = (int)Math.Round(rawDealt * Math.Max(CoreStatRatings.DamageTakenFloor, 1 + AuraStatPercent(Data.SpecStat.DamageIn) / 100.0));
         }
-
-        // Self auras that change the damage taken (B3); 0 when none.
-        var takenPct = AuraStatPercent(Data.SpecStat.DamageIn);
-        if (takenPct != 0)
-            dealt = Math.Max(0, (int)Math.Round(dealt * Math.Max(0, 1 + takenPct / 100.0)));
-        ReportBelowDisplayCap("damage-taken", (1.0 - CombatProfile.DamageReduction) * CombatProfile.IncomingDamageMultiplier * Math.Max(0, 1 + takenPct / 100.0),
-            CoreStatRatings.DisplayDamageTakenFloor, "damage taken", "80 % damage reduction");
         Health -= dealt;
     }
 

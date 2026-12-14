@@ -129,9 +129,9 @@ public sealed partial class SimWorld
     /// <summary>A stat's total from the player's auras, in percent points; unknown amounts are reported, not applied.</summary>
     internal double AuraStatPercent(string stat) => StatPercentOf(SelfAuras, stat);
 
-    private double StatPercentOf(AuraState auras, string stat) =>
+    private double StatPercentOf(AuraState auras, string stat, bool passives = true) =>
         auras.StatPercent(stat, Now, (aura, mod) => Trace.Synthesize($"aura-amount:{aura.Name.ToLowerInvariant()}:{mod.Stat}",
-            $"Aura '{aura.Name}' ({aura.Source}) changes {mod.Stat} by an amount no source states: not applied."));
+            $"Aura '{aura.Name}' ({aura.Source}) changes {mod.Stat} by an amount no source states: not applied."), passives);
 
     /// <summary>Damage dealt multiplier from the player's auras and the target's "damage taken" auras (1 when none).</summary>
     private double AuraDamageMultiplier(SimMonster? target)
@@ -330,6 +330,8 @@ public sealed partial class SimWorld
             if (aura.Stacks > 1)
                 Trace.Synthesize($"aura-tickstacks:{name.ToLowerInvariant()}",
                     $"{o.Kind} '{name}' has {aura.Stacks} stacks: each tick is its per-tick amount times the stacks (no source states how stacks scale ticks).");
+            if (o.Kind == "hot" && MeasuredSustain != null)
+                return; // the captured heal ticks run instead (SimWorld.MeasuredSustain.cs)
             AuraTicks++;
             if (o.Kind == "hot")
             {

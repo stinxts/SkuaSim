@@ -167,7 +167,7 @@ public sealed partial class SimWorld
     /// <summary>
     /// One use of a slot with its captured damage: the target and, for an area skill, up to <c>MaxTargets</c> living monsters
     /// of the cell (2026-12-13 data: area skills reach exactly their sAct <c>tgtMax</c>, each target taking about the
-    /// single-target damage). Every target has its own avoid, crit and range roll. False when the target died.
+    /// single-target damage, or the captured share of it: <see cref="MeasuredClassDamage.Slot.OtherTargets"/>). Every target has its own avoid, crit and range roll. False when the target died.
     /// </summary>
     private bool DealMeasuredDamage(MeasuredClassDamage measured, int slot, SimMonster target)
     {
@@ -175,6 +175,7 @@ public sealed partial class SimWorld
             return true; // every source deals its own damage
         if (MeasuredMana is { } mana)
             GainMana((ManaSlot(slot)?.PerCast ?? 0) + mana.TicksPerUse);
+        ApplyMeasuredHeals(slot);
         if (slot >= measured.BySlot.Count || measured.BySlot[slot] is not { } source)
         {
             var className = CurrentClass?.Name ?? "?";
@@ -192,6 +193,8 @@ public sealed partial class SimWorld
         if (max > 1 && Map != null)
             targets.AddRange(Map.Monsters.Where(m => m != target && m.Alive && Eq(m.Cell, Cell)).OrderBy(m => m.MapID).Take(max - 1));
 
+        var landed = false;
+        var targetsHit = 0;
         double? variation = null; // one per use: the stacks are the class's, not the monster's
         foreach (var monster in targets)
         {
@@ -203,11 +206,13 @@ public sealed partial class SimWorld
             PlayerAttacks++;
             if (avoided)
                 continue;
+            landed = true;
+            targetsHit++;
             if (isCrit)
                 PlayerCrits++;
             var race = CombatProfile.GearBoosts.GetRaceMultiplier(monster.Race);
             variation ??= HitVariationFactor(source, slot, isCrit);
-            var damage = Math.Max(1, (int)Math.Round((isCrit ? source.CritMean : source.HitMean) * spread * race * variation.Value));
+            var damage = Math.Max(1, (int)Math.Round((isCrit ? source.CritMean : source.HitMean) * spread * race * variation.Value * (monster == target ? 1 : source.OtherTargets)));
             if ((isCrit ? ManaSlot(slot)?.Crit : ManaSlot(slot)?.Hit) is { } gain && (monster == target || gain.PerOwnHealth > 0))
                 GainMana(gain.For(damage, MaxHealth)); // a fixed gain counts once per use, a damage-proportional one per target
             if (monster == target)
@@ -232,6 +237,10 @@ public sealed partial class SimWorld
             monster.HP = Math.Max(0, monster.HP - damage);
             ApplyCombatSustain(damage, perSecondHeal: false);
         }
+
+        PayHpCost(slot, targetsHit, perTarget: true);
+        if (landed && MeasuredSustain is { } sustain && sustain.DrainSlots.Contains(slot))
+            HealPlayer(MaxHealth * sustain.DrainShare);
 
         // Deaths after every target was hit, the main target last: its death ends the player's attack.
         foreach (var monster in targets.Where(m => m != target && m.HP <= 0).ToList())
@@ -282,12 +291,35 @@ public sealed partial class SimWorld
         }
     }
 
+    /// <summary>Fewest captured hits with a known <c>$cai</c> before they correct a monster's average hit.</summary>
+    private const int MinKnownTakenHits = 50;
+
+    /// <summary>
+    /// The captured hits were already reduced by the defense of the characters they landed on. Where the Collector kept that
+    /// (<c>$cai</c> at each hit, 1.11.0 and later), this factor undoes it; 1 otherwise.
+    /// </summary>
+    private double UnmitigatedFactor(SimMonster monster)
+    {
+        if (monster.Data is not { } data || _ctx.Catalog.Captured.CombatWorld?.Monsters.GetValueOrDefault(data.Key) is not { } detail)
+            return 1;
+        long hits = 0;
+        double taken = 0;
+        foreach (var bucket in detail.Hits.Values)
+            foreach (var (key, count) in bucket.HitsByCai.Counts)
+                if (double.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var cai))
+                {
+                    hits += count;
+                    taken += count * Math.Max(CoreStatRatings.DamageTakenFloor, cai);
+                }
+        return hits >= MinKnownTakenHits ? hits / taken : 1;
+    }
+
     /// <summary>Average hit and attack interval of a monster: captured, else estimated from similar monsters, else assumed.</summary>
     private (int AvgDamage, int IntervalMs) MonsterAttackProfile(SimMonster monster)
     {
         var combat = monster.Data?.Combat;
         if (combat != null && combat.Hits + combat.Crits > 0)
-            return ((int)Math.Max(1, combat.AverageDamage),
+            return ((int)Math.Max(1, combat.AverageDamage * UnmitigatedFactor(monster)),
                 combat.AverageAttackIntervalMs > 0 ? (int)combat.AverageAttackIntervalMs : 2000);
 
         int avgDamage, interval;

@@ -89,8 +89,14 @@ public static class CoreStatRatings
 
     /// <summary>Haste bounds of the client's cooldown math: <c>1 − min(max($tha, −1), 0.5)</c>.</summary>
     public const double HasteCap = 0.5, HasteFloor = -1.0;
-    /// <summary>Stats panel display floors (<c>statsPanel.fixValues</c>): damage taken <c>$cai ≤ 0.2</c> shows "80%*", all-out <c>$cao ≤ 0.1</c> shows the 0.1 floor. Display only.</summary>
-    public const double DisplayDamageTakenFloor = 0.2, DisplayAllOutFloor = 0.1;
+    /// <summary>Stats panel display floors (<c>statsPanel.fixValues</c>): all-out <c>$cao ≤ 0.1</c> shows the 0.1 floor. Display only.</summary>
+    public const double DisplayAllOutFloor = 0.1;
+
+    /// <summary>
+    /// The least share of a monster's hit a player takes (80 % damage reduction). The server applies it: about 75,000 captured hits
+    /// of 2026-12-14 deal <c>max(0.2, $cai)</c> times the monster's base hit, also at <c>$cai</c> 0.1, 0 and −0.2.
+    /// </summary>
+    public const double DamageTakenFloor = 0.2;
 
     /// <summary>AS3 <c>Math.round</c>: halves round up (toward +∞).</summary>
     public static double AsRound(double x) => Math.Floor(x + 0.5);

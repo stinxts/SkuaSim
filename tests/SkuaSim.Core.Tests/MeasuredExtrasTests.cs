@@ -103,7 +103,7 @@ internal static class MeasuredExtrasTests
         Assert(Fight(With.Dot).Report.SynthesizedData.All(s => !s.Key.StartsWith("dot-duration")), "A captured duration is not reported as assumed");
 
         // A DoT that outlasts the respawn (11 s): the player's death ends its ticks, the first skill after it starts them again.
-        const int Fragile = 4000;
+        const int Fragile = 7000; // the class does not heal itself
         var mortal = Fight(With.Nothing, health: Fragile);
         var deaths = mortal.Report.FinalState!.Deaths;
         var longFight = Fight(With.Dot | With.LongDot, health: Fragile);

@@ -106,6 +106,12 @@ internal static class MeasuredDamageTests
         var area = Fight("UseIfAvailable", 991, 5);
         Assert(Math.Abs(area.Damage / Expected(area, 3) - 1) < 0.05, $"An area skill must hit MaxTargets monsters: got {area.Damage}, expected about {Expected(area, 3)}");
 
+        // A skill whose captured hits on the other targets are half as large as on the first (Mage's skill 3): 1 + 2 x 0.5 targets.
+        var halfData = Path.Combine(dir, "gamedata_half.json");
+        File.WriteAllText(halfData, JsonSerializer.Serialize(Database(otherTargets: 500)));
+        var half = Fight("UseIfAvailable", 991, 5, halfData);
+        Assert(Math.Abs(half.Damage / Expected(half, 2) - 1) < 0.05, $"The other targets must take their captured share: got {half.Damage}, expected about {Expected(half, 2)}");
+
         // Uses without windows have no known duration: they must not read as haste (that doubled the pace). The gear's own haste
         // (about 11 %) applies instead, so a few more attacks than with the measured haste are right.
         var mixed = Fight("UseIfAvailable", 991, 1, mixedData);
@@ -121,7 +127,7 @@ internal static class MeasuredDamageTests
 
     private sealed record WorldSnapshotView(long Damage, long[] Uses);
 
-    private static GameDatabase Database(bool mixed = false)
+    private static GameDatabase Database(bool mixed = false, long otherTargets = 1000)
     {
         CapturedSkillUseStats Uses(long uses, long damage) => new() { Uses = uses, Results = uses, Hits = uses, HitDamageSum = uses * damage };
         var cls = new CapturedClassProfile
@@ -149,6 +155,10 @@ internal static class MeasuredDamageTests
         {
             ByActRef = { ["aa"] = Uses(900, 1000) },
             Fights = new() { Windows = 180, WindowDamageSum = 900_000 }
+        };
+        cls.SkillCombat.ByActRef["a2"] = new()
+        {
+            ByTargetCount = new() { [3] = new() { Uses = 30, Hits = 90, HitDamageSum = 30 * 1000 + 60 * otherTargets, FirstHits = 30, FirstHitDamageSum = 30 * 1000 } }
         };
         if (mixed)
             cls.SkillCombatByProfile[Gear + "|I991"].ByActRef = new() { ["aa"] = Uses(180, 100), ["a1"] = Uses(120, 500), ["a2"] = Uses(30, 1000) };

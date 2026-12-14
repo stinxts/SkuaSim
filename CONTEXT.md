@@ -75,7 +75,7 @@ Execution order: **Collector (Plugin)** ✅ → **Simulator MVP & Data World** �
   - `src/SkuaSim.Core/Proxies/`: `ProxyHub.cs` (`DispatchProxy` + `DynamicMethod` non-virtual default interface method invoker)
   - `src/SkuaSim.Core/Scenarios/`: `Scenario.cs`, `AqwBoostGearCatalog.cs`, `EnhancementUnlockCatalog.cs`
   - `src/SkuaSim.Core/World/`: `SimWorld.cs`, `SimWorld.StatsAndCombat.cs`, `StatEngine.cs`
-    - Captured classes (PLAN §3.2 item 6): `MeasuredClassDamage.cs` + `MeasuredClassDamage.Variation.cs`, `MeasuredClassMana.cs`, `SimWorld.MeasuredExtras.cs` (weapon procs, DoT ticks and stack ramps over time, 2026-12-14)
+    - Captured classes (PLAN §3.2 item 6): `MeasuredClassDamage.cs` + `MeasuredClassDamage.Variation.cs`, `MeasuredClassMana.cs`, `SimWorld.MeasuredExtras.cs` (weapon procs, DoT ticks and stack ramps over time, 2026-12-14), `MeasuredClassDamage.Sustain.cs` + `SimWorld.MeasuredSustain.cs` (heals, drains, damage reduction, 2026-12-14)
   - `src/SkuaSim.Core/Api/`: `BotApi.cs`, `PlayerMapApis.cs`, `CombatKillHuntApis.cs`, `InventoryBankDropsApis.cs`, `QuestsShopsWaitApis.cs`, `SystemSupportApis.cs` (including `BoostsApi` and `ConfigApi`)
   - `src/SkuaSim.Cli/`: `Program.cs` (`skuasim db-stats`, `skuasim compile`, `skuasim run`)
 - **Automated Tests:** `tests/SkuaSim.Core.Tests/` (numbered tests 1-55, last full run 2026-12-14; includes the server list (24), the PvP match test (19), the server warnings test (20), fault injection (21), scenario asserts (22), frozen data snapshots (23), the cross-process determinism test, the Stalled detector, schema v2 drop rules and real-data/calendar consumption)

@@ -51,6 +51,8 @@ public sealed partial class SimWorld
                 GainMana(MeasuredMana?.PerProc.GetValueOrDefault(proc.Id) ?? 0);
                 if (proc.Damage is not { Expected: > 0 } source || _ctx.CombatRng.NextDouble() < source.AvoidChance)
                     continue;
+                if (proc.Id == "p4")
+                    HealPlayer(CombatProfile.HealthVampHeal);
                 var isCrit = _ctx.CombatRng.NextDouble() < source.CritChance;
                 damage += (isCrit ? source.CritMean : source.HitMean) * CoreStatRatings.RangeFactor(WeaponRangePercent, _ctx.CombatRng.NextDouble()) * race;
             }

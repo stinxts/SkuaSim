@@ -89,7 +89,12 @@ public sealed class ComputedCombatProfile
     public required double EffectiveDps { get; init; }
     public required double CombatHealPerSecond { get; init; }
     public required double LifestealRatio { get; init; }
+    /// <summary>Class and cape together; below 0 when the character takes more damage.</summary>
     public required double DamageReduction { get; init; }
+    /// <summary>True when <see cref="DamageReduction"/> was captured with the class passives on, so they must not count again.</summary>
+    public bool ReductionIncludesPassives { get; init; }
+    /// <summary>HP per captured Health Vamp proc; 0 without the proc on the weapon.</summary>
+    public double HealthVampHeal { get; init; }
     public required double IncomingDamageMultiplier { get; init; }
     public required AqwStatModel StatModel { get; init; }
     /// <summary>The class category the stat model used and where it came from.</summary>
@@ -144,6 +149,9 @@ public static class StatEngine
         var lvl = Math.Clamp(level, 1, 100);
         return 15.0 + 747.0 * (lvl - 1) / 99.0;
     }
+
+    /// <summary>What a cape enhancement adds to the share of damage taken (Penitence −25 %, Avarice +35 %), also as the server sends it.</summary>
+    internal static double CapeDamageTaken(int pattern) => pattern switch { 29 => -0.25, 12 => 0.35, _ => 0 };
 
     /// <summary>Base HP before Endurance, rounded as the client's getBaseHPByLevel (360 at Lv 1 -> 2,000 at Lv 100).</summary>
     public static double BaseHealthForLevel(int level) => CoreStatRatings.BaseHp(level);
@@ -233,14 +241,14 @@ public static class StatEngine
                     break;
                 case 12: // Avarice: +10% Haste, -35% Damage Resistance
                     bonusHaste += 0.10;
-                    incomingDamageMultiplier *= 1.35;
+                    forgeDrBonus -= CapeDamageTaken(12);
                     break;
                 case 24: // Vainglory: +15% Damage Boost, -50% Healing Intake
                     forgeOutDamageMultiplier *= 1.15;
                     healMultiplier *= 0.50;
                     break;
                 case 29: // Penitence: +25% Damage Resistance
-                    forgeDrBonus += 0.25;
+                    forgeDrBonus -= CapeDamageTaken(29);
                     break;
                 case 30: // Lament: +20% Critical Chance, -5% Haste
                     bonusCrit += 0.20;
@@ -430,9 +438,6 @@ public static class StatEngine
             combatHealPerSec = combatHealPerSec * 0.6 + obsHealEstimate * 0.4;
         }
 
-        // Damage reduction: only the logical bound [0, 1]. The client's 80 % cap is a stats-panel display rule
-        // (statsPanel.fixValues); whether the server clamps damage taken is unknown (MECHANICS_RESEARCH.md §1.6, Q5).
-        var totalDr = Math.Clamp(archetype.DamageReduction + forgeDrBonus, 0.0, 1.0);
         var skills = BuildSkills(normalizedClass, rank, archetype, capturedClass);
 
         // The damage the class's skills really dealt replaces the invented class DPS.
@@ -441,6 +446,18 @@ public static class StatEngine
             MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, gearBoosts.DamageAllMultiplier), critMult, derived.Haste, category.Category, skills, catalog);
         if (measured != null)
             effectiveDps = ExpectedDps(measured, skills, CoreStatRatings.HasteCooldownCoefficient(measured.Haste ?? haste));
+
+        // Damage reduction: the class's own captured one, else (captured damage only) what its passives in the class catalog say,
+        // else the invented archetype's. The server adds the cape's and the auras' parts to it and stops at 80 % (SimWorld).
+        var restingTaken = MeasuredClassDamage.RestingDamageTaken(capturedClass, rank);
+        var totalDr = (restingTaken is { } taken ? 1 - taken : measured != null ? 0 : archetype.DamageReduction) + forgeDrBonus;
+
+        // Captured Health Vamp procs heal one by one instead of as a share of all damage.
+        var healthVampHeal = weapon is { ProcID: 4 } && measured?.Procs.Any(p => p.Id == "p4") == true
+            ? MeasuredClassDamage.HealthVampHeal(MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, 1))
+            : 0;
+        if (healthVampHeal > 0)
+            lifestealRatio = 0;
 
         var stats = new PlayerStats
         {
@@ -466,6 +483,8 @@ public static class StatEngine
             CombatHealPerSecond = combatHealPerSec,
             LifestealRatio = lifestealRatio,
             DamageReduction = totalDr,
+            ReductionIncludesPassives = restingTaken != null,
+            HealthVampHeal = healthVampHeal,
             IncomingDamageMultiplier = incomingDamageMultiplier,
             StatModel = CoreStatRatings.ToStatModel(category.Category),
             Category = category,

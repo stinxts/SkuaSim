@@ -128,7 +128,6 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      only WaitForCooldown waits;
    - the measured haste of the class's own fights (its buffs included) sets the cadence;
    - area skills hit up to `MaxTargets` monsters of the cell; the captured `sClassCat` decides the stat model.
-   Open: self-heal and damage reduction (still invented), groups not compared yet.
    *After the data review (snapshot `2026-12-13`, 196 fights of 95 classes):* median 8 %, 16 % with the weapon hidden; off by more than
    2x: 1 (7 hidden). Worst: Chrono DataKnight (one rare, very large slot 4 hit decides the fight), Kathool Adept, MindBreaker, Oracle.
    *Weapon scaling (2026-12-14):* median 8 %, 11 % with the weapon hidden (was 16 %); within 25 %: 158 of 196 hidden (was 134); off by more
@@ -164,7 +163,24 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    which `class-accuracy` does not measure. Still open: all DoTs of a class run as one, because a tick does not name its skill.
    *Leaving combat (user, 2026-12-14):* by dying, jumping (the own cell too), changing maps or logging out, it resets the fight: with no other player
    in it, every monster that fought him is back at full HP without auras or DoTs (`SimWorld.Aggro.cs`, Core tests 37, 49, 55). Before, it kept its lost HP and an uncaptured class's DoT went on.
-   Next: captured self-heal instead of the invented one, damage reduction, groups (area skills deal the first target's damage to all).
+   *Healing, damage reduction, area skills (2026-12-14):* a captured class no longer uses the invented archetype for them
+   (`World/MeasuredClassDamage.Sustain.cs`, `World/SimWorld.MeasuredSustain.cs`, Core tests 52 and 56). What was found:
+   - direct heals scale like damage, damage boost included (Pyromancer 2,748 with a +51 % weapon, 1,820 without); heal ticks do not
+     (Frostval Barbarian 886 and 886) and come every 2 s per effect. Party heals count once per use for the player;
+   - drain skills (`dsrc` Leech…, HPSteal…) send no heal result: the HP rises by a fixed share of the maximum (Necromancer 27 %);
+   - one Health Vamp proc heals 2 × (weapon part + AP/10 + SP/10), no boost, no crit: predicted 446, 464, 488, captured 446, 463, 488;
+   - **the server applies the 80 % cap on damage reduction** (was open): damage = base hit × max(0.2, `$cai`), and
+     class, cape and auras add up in `$cai`. The resting value per class was captured; the monsters' average hits are corrected for the
+     defense of the characters they landed on when the data tells it (Collector 1.11.0 and later);
+   - most area skills hit every target alike; Mage 3 and ArchPaladin 4 deal half to the others, Enforcer 2 and Rustbucket 3 1.8 times.
+   - HP costs come from the captured skill texts ("Costs 20% of your maximum health", "10% … per target hit") and are paid only when
+     the class's own captured HP losses show them (Void Highlord: 2,055 of 2,055 losses on casts are 20 %); a cost without a size,
+     only in some state, or never seen is reported. What happens below the cost is unknown: 1 HP is left (reported);
+   - the duration of a heal over time comes from the same texts, else from the aura they name; 8 s (reported) for the rest.
+   Still open: no comparison of survival with captured fights (`class-accuracy` keeps the HP full; the captured HP changes are split by
+   cause, not by gear or monster). **Collector bug found 2026-12-14:** a class can be stored with another class's skill list
+   (ArchPaladin held Dragon of Time's on `2026-12-13`; in the live data Blaze Binder holds StoneCrusher's, Glacial Berserker and Lord of
+   Order share one, Bard holds FireLord Summoner's).
 7. **Golden spec + ratchet tests C4 (Calamitas):** no Roslyn, under 2 s.
 8. **Skua wait timing (MoonLord; added by the user 2026-12-11).** `Wait.ForTrue` timeouts count iterations ×
    WAIT_SLEEP like Skua.Core (not seconds), and WAIT_SLEEP = 100 ms as in Skua.Core (the simulator used 250).

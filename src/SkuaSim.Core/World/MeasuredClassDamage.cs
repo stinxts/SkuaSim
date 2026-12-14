@@ -38,17 +38,46 @@ public sealed partial class MeasuredClassDamage
 
         /// <summary>How the hits build up at the start of a fight and differ later; null when nothing was seen beyond the weapon's range.</summary>
         public HitVariation? Variation { get; init; }
+
+        /// <summary>What an area skill deals to each target after the first, as a share of the first one's damage.</summary>
+        public double OtherTargets { get; init; } = 1;
+    }
+
+    /// <summary>Fewest hits on the first and on the other targets before their difference is used.</summary>
+    public const int MinTargetHits = 20;
+
+    /// <summary>
+    /// Most area skills hit every target alike: on the 2026-12-13 data 69 of 86 differ by at most 10 %, with a median of 1.00. A few do
+    /// not, and repeat it in newer data (Mage's skill 3 0.50, ArchPaladin's 4 0.50, Enforcer's chaining 2 1.79, Rustbucket's 3 1.81).
+    /// Differences up to 15 % are taken as chance.
+    /// </summary>
+    private static double OtherTargetShare(CapturedClassProfile captured, int slot)
+    {
+        long firstHits = 0, firstSum = 0, hits = 0, sum = 0;
+        foreach (var (targets, cell) in captured.SkillCombat?.ByActRef.GetValueOrDefault(Ref(slot))?.ByTargetCount ?? [])
+        {
+            if (targets < 2)
+                continue;
+            firstHits += cell.FirstHits;
+            firstSum += cell.FirstHitDamageSum;
+            hits += cell.Hits - cell.FirstHits;
+            sum += cell.HitDamageSum - cell.FirstHitDamageSum;
+        }
+        if (firstHits < MinTargetHits || hits < MinTargetHits || firstSum == 0)
+            return 1;
+        var share = sum / (double)hits / (firstSum / (double)firstHits);
+        return Math.Abs(share - 1) <= 0.15 ? 1 : share;
     }
 
     /// <summary>
     /// The three weapon DPS values a skill can scale with, damage boost included: weapon part + AP/10, + SP/10, or + both.
     /// </summary>
-    public readonly record struct DamagePower(double Attack, double Spell, double Both)
+    public readonly record struct DamagePower(double Attack, double Spell, double Both, double Boost)
     {
         public static DamagePower Of(int weaponLevel, int attackPower, int spellPower, double boost)
         {
             double attack = CoreStatRatings.WeaponDps(weaponLevel, attackPower), spell = CoreStatRatings.MagicDps(weaponLevel, spellPower);
-            return new(attack * boost, spell * boost, (attack + spell - CoreStatRatings.WeaponBaseDps(weaponLevel)) * boost);
+            return new(attack * boost, spell * boost, (attack + spell - CoreStatRatings.WeaponBaseDps(weaponLevel)) * boost, boost);
         }
 
         /// <summary>
@@ -203,6 +232,10 @@ public sealed partial class MeasuredClassDamage
                     slots[i] = slot with { HitMean = slot.HitMean * full, CritMean = slot.CritMean * full, Variation = variation };
                 }
 
+            for (var i = 0; i < Slots; i++)
+                if (slots[i] is { } slot)
+                    slots[i] = slot with { OtherTargets = OtherTargetShare(captured, i) };
+
             double ticks = 0;
             long uses = 0;
             foreach (var (_, combat, power) in set)
@@ -226,6 +259,7 @@ public sealed partial class MeasuredClassDamage
                 Procs = procs,
                 Dot = dot,
                 UntimedTicksPerHit = dot == null ? ticksPerHit : 0,
+                Sustain = ClassSustain.Find(captured, set, candidates, tier, characterPower, Source, magic),
                 Haste = MeasureHaste(captured, hasteSources, tier, gearHaste, skills),
                 Scaled = tier >= 2,
                 Basis = $"{uses:N0} captured uses, " + tier switch
@@ -323,15 +357,19 @@ public sealed partial class MeasuredClassDamage
     {
         if (captured.StatsByProfile == null || !captured.StatsByProfile.TryGetValue(statKey, out var stats))
             return null;
-        // W{pattern}:{level}|…
-        var weapon = statKey.Split('|')[2];
-        var weaponLevel = int.TryParse(weapon[(weapon.IndexOf(':') + 1)..], out var l) && l > 0 ? l : 1;
         var boost = 1.0;
         var cut = skillKey.LastIndexOf("|I", StringComparison.Ordinal);
         if (cut > 0 && int.TryParse(skillKey.AsSpan(cut + 2), out var id) && catalog.Captured.Items.TryGetValue(id, out var item) &&
             !string.IsNullOrWhiteSpace(item.Meta))
             boost = StatEngine.EvaluateGearBoosts([new InventoryItem { Meta = item.Meta, Equipped = true }]).DamageAllMultiplier;
-        return DamagePower.Of(weaponLevel, stats.AttackPower, stats.SpellPower, boost);
+        return DamagePower.Of(WeaponLevelOf(statKey), stats.AttackPower, stats.SpellPower, boost);
+    }
+
+    /// <summary>The weapon's enhancement level in a stat key (<c>W{pattern}:{level}|…</c>), at least 1.</summary>
+    private static int WeaponLevelOf(string statKey)
+    {
+        var weapon = statKey.Split('|')[2];
+        return int.TryParse(weapon[(weapon.IndexOf(':') + 1)..], out var level) && level > 0 ? level : 1;
     }
 
     private static Slot? Measure(IEnumerable<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> set, string actRef,

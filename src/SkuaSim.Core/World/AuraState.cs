@@ -109,12 +109,12 @@ public sealed class AuraState
     /// <summary>Removes the permanent auras that came from <paramref name="sourcePrefix"/> (a class change drops its passives).</summary>
     public void RemovePermanent(Func<AuraInstance, bool> match) => _auras.RemoveAll(a => a.Permanent && match(a));
 
-    /// <summary>Sum of a stat's known amounts in percent points (per stack where the spec says so); unknown amounts are skipped.</summary>
-    public double StatPercent(string stat, long nowMs, Action<AuraInstance, StatMod>? unknown = null)
+    /// <summary>Sum of a stat's known amounts in percent points (per stack where the spec says so); unknown amounts are skipped. Permanent auras only with <paramref name="passives"/>.</summary>
+    public double StatPercent(string stat, long nowMs, Action<AuraInstance, StatMod>? unknown = null, bool passives = true)
     {
         Purge(nowMs);
         var total = 0.0;
-        foreach (var aura in _auras)
+        foreach (var aura in _auras.Where(a => passives || !a.Permanent))
             foreach (var mod in aura.StatMods)
             {
                 if (!string.Equals(mod.Stat, stat, StringComparison.Ordinal))
