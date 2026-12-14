@@ -9,6 +9,7 @@ using Skua.Core.Options;
 using SkuaSim.Collector.Models;
 using SkuaSim.Collector.Parsing;
 using SkuaSim.Collector.Storage;
+using SkuaSim.Collector.Updating;
 
 namespace SkuaSim.Collector;
 
@@ -17,7 +18,7 @@ namespace SkuaSim.Collector;
 /// Listens to incoming game packets and events on a background channel without interfering
 /// with running scripts or game state, and merges anonymized game data into gamedata.json.
 /// </summary>
-public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
+public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
 {
     private const string MenuButtonName = "SkuaSim Collector";
     private const string OptEnabled = "enabled";
@@ -26,6 +27,8 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
     private const string OptMirrorFile = "mirror_file_path";
     private const string OptPacketSchemas = "dev_capture_packet_schemas";
     private const string OptRawArchive = "raw_packet_archive";
+    private const string OptCheckUpdates = "check_for_updates";
+    private const string OptAutoUpdate = "install_updates_automatically";
 
     public string Name => "SkuaSim Collector";
     public string Author => "SkuaSim";
@@ -39,7 +42,9 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
         new Option<int>(OptFlushSeconds, "Save Interval (s)", "Interval in seconds to save collected data. One client at a time merges the saves of all clients into gamedata.json, about once a minute.", 30),
         new Option<string>(OptMirrorFile, "Mirror File Path (Optional)", "Extra file path to mirror gamedata.json (e.g., a SkuaSim workspace data folder). Empty by default; more paths can be listed in mirror_paths.txt in the data folder.", string.Empty),
         new Option<bool>(OptPacketSchemas, "Packet Schema Sampler", "Accumulates strictly anonymized sample payloads per combat/boss/event packet type into packet_schemas.json across sessions (zero personal data).", true),
-        new Option<bool>(OptRawArchive, "Raw Packet Archive", "Keeps a local, anonymized copy of quest, item, shop and drop packets (folder \"archive\", 256 MB at most) so new Collector versions can read them again. Never shared.", true)
+        new Option<bool>(OptRawArchive, "Raw Packet Archive", "Keeps a local, anonymized copy of quest, item, shop and drop packets (folder \"archive\", 256 MB at most) so new Collector versions can read them again. Never shared.", true),
+        new Option<bool>(OptCheckUpdates, "Check for Updates", "Looks for a new Collector on the project's GitHub page once a day and tells you. Nothing about you or the game is sent.", true),
+        new Option<bool>(OptAutoUpdate, "Install Updates Automatically", "Installs a new, signed Collector without asking. It is used from the next client start.", false)
     };
 
     private IScriptInterface? _bot;
@@ -111,6 +116,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
             catch (Exception ex) { Log($"[SkuaSim Collector] Saved database not read at start: {ex.GetType().Name}"); }
         });
         _flushTimerTask = Task.Run(() => PeriodicFlushLoopAsync(_cts.Token));
+        StartUpdater(_cts.Token);
 
         if (_bot?.Flash != null)
         {
@@ -782,7 +788,7 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
 
     private void OnMenuButtonClicked()
     {
-        _ = Task.Run(() =>
+        _ = Task.Run(async () =>
         {
             try
             {
@@ -816,8 +822,9 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                 var coverage = _engine.SchemaSampler.LastCoverage is { } c
                     ? $"• Protocol: {c.NewCommands} new commands, {c.NewFields} new fields ({Diagnostics.PacketSchemaSampler.CoverageFileName})\n"
                     : "";
+                var update = UpdateStatus(out var updateLabel);
                 var summary =
-                    saveProblem +
+                    saveProblem + update +
                     $"Status: {(active ? "ACTIVE (Collecting in background)" : "PAUSED")}\n\n" +
                     $"=== Accumulated Database (gamedata.json) ===\n" +
                     $"• Cataloged Maps: {db.Maps.Count}\n" +
@@ -840,15 +847,16 @@ public sealed class SkuaSimCollectorPlugin : ISkuaPlugin
                     return;
 
                 var toggleLabel = _runtimePaused ? "Resume Collection" : "Pause Collection";
-                var result = _bot.ShowMessageBox(
-                    summary,
-                    "SkuaSim Collector — Status",
-                    "Open Folder",
-                    "Export for Sharing",
-                    toggleLabel,
-                    "Close");
+                string[] buttons = updateLabel != null
+                    ? [updateLabel, "Open Folder", "Export for Sharing", toggleLabel, "Close"]
+                    : ["Open Folder", "Export for Sharing", toggleLabel, "Close"];
+                var result = _bot.ShowMessageBox(summary, "SkuaSim Collector — Status", buttons);
 
-                if (result.Text == "Open Folder")
+                if (updateLabel != null && result.Text == updateLabel)
+                {
+                    await UpdateNowAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                else if (result.Text == "Open Folder")
                 {
                     Directory.CreateDirectory(dataDir);
                     Process.Start(new ProcessStartInfo

@@ -1,15 +1,19 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SkuaSim.Collector.Models;
 using SkuaSim.Collector.Parsing;
 using SkuaSim.Collector.Storage;
+using SkuaSim.Collector.Updating;
 
 /// <summary>
 /// Developer modes of this runner, on files given by path:
 /// <c>--bench packet_schemas.json</c> (cost per packet), <c>--migrate copy-of-gamedata.json</c> (what a migration changes; never
 /// give it the live file), <c>--restore-rep gamedata.json backup.json...</c> (gives quests whose reputation is 0 the value an
 /// older backup still has; run it once, with the game clients closed; <c>--copy</c> before the path: a copy, no shared lock) and <c>--replay archive-folder out.json</c> (the raw archive through the current parsers).
+/// Releases: <c>--sign-release zip</c> writes <c>zip.sig</c>, which must be uploaded next to the zip; <c>--new-release-key</c> makes
+/// the key once (see <see cref="ReleaseKey"/>); <c>--check-release</c> shows what installed Collectors find on GitHub and tries its installation in a temporary folder.
 /// </summary>
 internal static class OfflineTools
 {
@@ -25,9 +29,56 @@ internal static class OfflineTools
                 File.WriteAllText(output, JsonConvert.SerializeObject(RawPacketReplay.Rebuild(archive), Formatting.Indented));
                 Console.WriteLine($"Written: {output}");
                 return true;
+            case ["--new-release-key"]: NewReleaseKey(); return true;
+            case ["--check-release"]: CheckRelease(); return true;
+            case ["--sign-release", var zip]: SignRelease(zip); return true;
             case [InboxTests.ClientArgument, var database, var mutex, var id, var saves]: InboxTests.RunClient(database, mutex, id, int.Parse(saves)); return true;
             default: return false;
         }
+    }
+
+    private static string ReleaseKeyPath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".skuasim", "collector-release-key.pem");
+
+    /// <summary>Never replaces a key: installed Collectors accept only the one they know.</summary>
+    private static void NewReleaseKey()
+    {
+        if (File.Exists(ReleaseKeyPath))
+            throw new InvalidOperationException($"There is already a key: {ReleaseKeyPath}");
+        Directory.CreateDirectory(Path.GetDirectoryName(ReleaseKeyPath)!);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        File.WriteAllText(ReleaseKeyPath, key.ExportPkcs8PrivateKeyPem());
+        Console.WriteLine($"Private key written to {ReleaseKeyPath}. Public key for ReleaseKey.cs:");
+        Console.WriteLine(Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+    }
+
+    private static void CheckRelease()
+    {
+        var dir = Directory.CreateTempSubdirectory("skuasim-release-").FullName;
+        try
+        {
+            var target = Path.Combine(dir, CollectorUpdater.DllName);
+            File.WriteAllText(target, "");
+            using var updater = new CollectorUpdater(target, new Version(0, 0, 0), dir);
+            var release = updater.FindAsync().GetAwaiter().GetResult();
+            Console.WriteLine(release == null ? "No signed release on GitHub." : $"Found {release.Version}: {release.Zip}");
+            if (release != null)
+                Console.WriteLine($"Installed in a temporary folder: {updater.InstallAsync(release).GetAwaiter().GetResult()}, version {updater.Installed}");
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    private static void SignRelease(string zip)
+    {
+        var data = File.ReadAllBytes(zip);
+        var signature = ReleaseKey.Sign(data, File.ReadAllText(ReleaseKeyPath));
+        if (!ReleaseKey.Verify(data, signature, ReleaseKey.Public))
+            throw new InvalidOperationException("The key on this PC is not the one in ReleaseKey.cs: installed Collectors would refuse this release.");
+        File.WriteAllText(zip + CollectorUpdater.SignatureExtension, signature);
+        Console.WriteLine($"Signed: {zip + CollectorUpdater.SignatureExtension}");
     }
 
     /// <summary>Feeds the stored samples of each command again and again; placeholders are dropped, numbers stay real.</summary>

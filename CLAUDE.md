@@ -95,7 +95,7 @@ dotnet run --project src\SkuaSim.UI
   Bank, friend, chat, login and house packets are never sampled. **Inventory (user decision 2026-12-10):** reading the
   inventory is allowed — which items are present is game data, not personal tracking — so item stats (ID, type,
   `iRng`/`iDPS`/`iLvl`/`iRty`…) of owned items may enter the item catalog; `CharItemID` and names stay redacted.
-- **The Collector is passive:** it never sends packets to the server. New data comes from packets the client
+- **The Collector is passive:** it never sends packets to the server. Its only network access is the updater (`Updating/`, `SkuaSimCollectorPlugin.Updates.cs`): plain downloads from this project's GitHub releases, nothing sent. It installs only zips signed with the maintainer's key (`%USERPROFILE%\.skuasim\collector-release-key.pem`, never in the repo; losing or replacing it cuts installed Collectors off). A `collector-v<ver>` release needs the zip **and** its `.sig` (Collector test runner: `--sign-release <zip>`, afterwards `--check-release`). New data comes from packets the client
   already receives (e.g. `monsterDrops` only when another tool requests it).
 - **Verify before parsing:** confirm real packet keys from `packet_schemas.json` samples (allowlist in
   `PacketSchemaSampler.ProtocolCommands`, plus the command census) before writing a parser, and build tests from
