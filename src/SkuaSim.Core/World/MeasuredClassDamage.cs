@@ -1,0 +1,272 @@
+using Skua.Core.Models.Items;
+using Skua.Core.Models.Skills;
+using SkuaSim.Collector.Models;
+using SkuaSim.Core.Data;
+
+namespace SkuaSim.Core.World;
+
+/// <summary>
+/// The damage each skill of a class really dealt, from the Collector's per-skill buckets
+/// (<see cref="CapturedClassProfile.SkillCombatByProfile"/>: level, rank, enhancements and weapon), scaled to the simulated
+/// character. It replaces the invented class DPS whenever the class was captured.
+/// <para>
+/// Scaling: a hit is proportional to the damage boost and to the client's wDPS (mDPS for magic classes). Checked on the
+/// 2026-12-13 sampler data: the same class, enhancements and skill with a +51 % weapon and with an unboosted one differ by a
+/// median of 0.65-0.68 (1/1.51 = 0.66), two unboosted weapons by 1.00.
+/// </para>
+/// <para>
+/// The averages were measured while the class's own auras were on, so those auras must not multiply them again. Weapon procs
+/// (<c>p…</c>) and DoT ticks have no skill of their own in the data: they are dealt as an extra per direct use.
+/// </para>
+/// </summary>
+public sealed class MeasuredClassDamage
+{
+    /// <summary>One slot: mean hit and crit on one target, and the chances. <see cref="Measured"/> false = filled from the coefficient.</summary>
+    public sealed record Slot(double HitMean, double CritMean, double CritChance, double AvoidChance, long Uses, bool Measured)
+    {
+        public double Expected => (1 - AvoidChance) * (HitMean * (1 - CritChance) + CritMean * CritChance);
+    }
+
+    /// <summary>Fewest direct uses a set of buckets needs before it is trusted.</summary>
+    public const int MinUses = 40;
+
+    /// <summary>Fewest uses of one slot; below it the slot falls back to the next wider set of buckets.</summary>
+    public const int MinSlotUses = 5;
+
+    private const int Slots = 5;
+
+    /// <summary>Slots 0-4; null = the class has this skill but no source gives its damage.</summary>
+    public required IReadOnlyList<Slot?> BySlot { get; init; }
+
+    /// <summary>Weapon proc and DoT damage per direct use (single target).</summary>
+    public required double ExtraPerUse { get; init; }
+
+    /// <summary>
+    /// The mean haste during the captured fights, own auras included: from the automatic slot 0's uses per second against its
+    /// base cooldown, moved by the difference between the character's and the bucket's gear haste. Null when slot 0 is not
+    /// automatic or no bucket has enough 10-second windows; the modelled haste then applies.
+    /// </summary>
+    public required double? Haste { get; init; }
+
+    /// <summary>Fewest 10-second windows for a measured haste.</summary>
+    public const int MinHasteWindows = 12;
+
+    /// <summary>Which buckets were used, for the report.</summary>
+    public required string Basis { get; init; }
+
+    /// <summary>True when the buckets have other enhancements than the character.</summary>
+    public required bool Scaled { get; init; }
+
+    private static string Ref(int slot) => slot == 0 ? "aa" : "a" + slot;
+
+    private static long Landed(CapturedSkillUseStats s) => s.Hits + s.Crits;
+
+    /// <summary>
+    /// The buckets that fit the character best, each normalized to one unit of damage power: exact gear and weapon, the same
+    /// gear, the same enhancement patterns, the same weapon enhancement, any gear; always a compatible rank. Null when the
+    /// class has no usable bucket.
+    /// </summary>
+    public static MeasuredClassDamage? Find(
+        CapturedClassProfile? captured, int level, int rank, string signature, int weaponId, bool magic,
+        int weaponDps, double damageBoost, double critMultiplier, double gearHaste, ClassCategory category,
+        IReadOnlyList<SkillInfo> skills, GameDataCatalog catalog)
+    {
+        if (captured?.SkillCombatByProfile is not { Count: > 0 } profiles || weaponDps <= 0)
+            return null;
+
+        var statKey = ClassProfileKeys.StatKey(level, rank, signature);
+        var skillKey = ClassProfileKeys.SkillKey(level, rank, signature, weaponId);
+        var patterns = ClassProfileKeys.PatternsOnly(signature);
+        var weaponPattern = patterns.Split('|')[0];
+        var maxRef = skills.Count;
+
+        var candidates = new List<(int Tier, CapturedSkillCombat Combat, double Power)>();
+        var hasteSources = new List<(int Tier, CapturedSkillCombat Combat, double GearHaste)>();
+        // Ordinal key order, so sums never depend on the dictionary's insertion order.
+        foreach (var (key, combat) in profiles.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            var own = ClassProfileKeys.StatKeyOfSkillKey(key);
+            var parts = own.Split('|', 3);
+            if (parts.Length != 3 || !int.TryParse(parts[0], out var capturedLevel) ||
+                !int.TryParse(parts[1].AsSpan(1), out var capturedRank) || !RanksCompatible(capturedRank, rank))
+                continue;
+            if (PowerOf(captured, own, key, capturedLevel, magic, catalog) is not { } power)
+                continue;
+            var sig = parts[2];
+            var tier = key == skillKey ? 0
+                : own == statKey ? 1
+                : ClassProfileKeys.PatternsOnly(sig) == patterns ? 2
+                : sig.Split(':')[0] == weaponPattern ? 3
+                : 4;
+            candidates.Add((tier, combat, power));
+            var stats = captured.StatsByProfile[own];
+            hasteSources.Add((tier, combat, CoreStatRatings.Apply(category, capturedLevel,
+                new PrimaryStats(stats.Strength, stats.Endurance, stats.Dexterity, stats.Intellect, stats.Wisdom, stats.Luck)).Haste));
+        }
+
+        for (var tier = 0; tier <= 4; tier++)
+        {
+            var set = candidates.Where(c => c.Tier <= tier).ToList();
+            if (set.Sum(c => DirectUses(c.Combat)) < MinUses)
+                continue;
+
+            var characterPower = weaponDps * damageBoost;
+            var slots = new Slot?[Slots];
+            for (var i = 0; i < Slots; i++)
+            {
+                if (i >= maxRef)
+                    continue;
+                // A slot the best buckets hardly used is read from the wider sets.
+                for (var t = tier; t <= 4 && slots[i] == null; t++)
+                    slots[i] = Measure(candidates.Where(c => c.Tier <= t), Ref(i), characterPower, critMultiplier);
+            }
+            FillFromCoefficients(slots, skills, critMultiplier);
+
+            double extra = 0;
+            long uses = 0;
+            foreach (var (_, combat, power) in set)
+            {
+                extra += (combat.DotTicks.Sum + combat.ByActRef.Where(kv => kv.Key.StartsWith('p')).Sum(kv => kv.Value.DamageSum)) / power;
+                uses += DirectUses(combat);
+            }
+            return new MeasuredClassDamage
+            {
+                BySlot = slots,
+                ExtraPerUse = extra / uses * characterPower,
+                Haste = MeasureHaste(captured, hasteSources, tier, gearHaste, skills),
+                Scaled = tier >= 2,
+                Basis = $"{uses:N0} captured uses, " + tier switch
+                {
+                    0 => "same enhancements and weapon",
+                    1 => "same enhancements, other weapons scaled by their damage boost",
+                    2 => "same enhancement patterns, scaled by weapon DPS and damage boost",
+                    3 => "same weapon enhancement but other armor enhancements, scaled by weapon DPS and damage boost",
+                    _ => "other enhancements, scaled by weapon DPS and damage boost"
+                }
+            };
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// In order: kill-free buckets of the matched gear, kill-free buckets of any gear, then the class's slot 0 intervals on an
+    /// unchanged target. Buckets with kills are not used: their rate includes the time between two monsters.
+    /// </summary>
+    private static double? MeasureHaste(CapturedClassProfile captured, List<(int Tier, CapturedSkillCombat Combat, double GearHaste)> sources,
+        int firstTier, double gearHaste, IReadOnlyList<SkillInfo> skills)
+    {
+        if (skills.Count == 0 || !skills[0].Auto || skills[0].Cooldown <= 0)
+            return null;
+        double cooldown = skills[0].Cooldown;
+        for (var tier = firstTier; tier <= 4; tier++)
+        {
+            double weighted = 0;
+            long windows = 0;
+            foreach (var (_, combat, bucketHaste) in sources.Where(s => s.Tier <= tier))
+            {
+                // Short buckets have more uses outside their windows than inside: their rate would be too high.
+                if (combat.Fights is not { Fights: 0, Windows: >= MinHasteWindows } fights ||
+                    !combat.ByActRef.TryGetValue(Ref(0), out var auto) || auto.Uses == 0)
+                    continue;
+                var haste = Math.Clamp(1 - fights.Windows * 10_000.0 / auto.Uses / cooldown, 0, CoreStatRatings.HasteCap);
+                weighted += (haste + gearHaste - bucketHaste) * fights.Windows;
+                windows += fights.Windows;
+            }
+            if (windows > 0)
+                return Math.Clamp(weighted / windows, CoreStatRatings.HasteFloor, CoreStatRatings.HasteCap);
+        }
+
+        if (captured.SkillCombat?.ByActRef.TryGetValue(Ref(0), out var all) != true || all!.IntervalHistograms is not { } histograms)
+            return null;
+        double sum = 0;
+        long count = 0;
+        foreach (var split in new[] { CapturedSkillUseStats.IntervalSplits.Same, CapturedSkillUseStats.IntervalSplits.Haste })
+            if (histograms.TryGetValue(split, out var histogram))
+                foreach (var (bin, n) in histogram.Where(h => h.Key >= cooldown * 0.4 && h.Key <= cooldown * 1.5)) // longer = not attacking
+                {
+                    sum += (double)bin * n;
+                    count += n;
+                }
+        return count >= MinUses ? Math.Clamp(1 - sum / count / cooldown, 0, CoreStatRatings.HasteCap) : null;
+    }
+
+    private static long DirectUses(CapturedSkillCombat combat)
+    {
+        long sum = 0;
+        for (var i = 0; i < Slots; i++)
+            if (combat.ByActRef.TryGetValue(Ref(i), out var s))
+                sum += s.Uses;
+        return sum;
+    }
+
+    private static bool RanksCompatible(int captured, int wanted) => captured == 0 || Group(captured) == Group(wanted);
+
+    private static int Group(int rank) => rank >= 10 ? 2 : rank >= 4 ? 1 : 0;
+
+    /// <summary>Damage power of a bucket: the client's weapon DPS for its stats times the weapon's damage boost. Null when its stats are unknown.</summary>
+    private static double? PowerOf(CapturedClassProfile captured, string statKey, string skillKey, int level, bool magic, GameDataCatalog catalog)
+    {
+        if (captured.StatsByProfile == null || !captured.StatsByProfile.TryGetValue(statKey, out var stats))
+            return null;
+        // W{pattern}:{level}|…
+        var weapon = statKey.Split('|')[2];
+        var weaponLevel = int.TryParse(weapon[(weapon.IndexOf(':') + 1)..], out var l) && l > 0 ? l : 1;
+        var dps = magic ? CoreStatRatings.MagicDps(weaponLevel, stats.SpellPower) : CoreStatRatings.WeaponDps(weaponLevel, stats.AttackPower);
+        if (dps <= 0)
+            return null;
+        var boost = 1.0;
+        var cut = skillKey.LastIndexOf("|I", StringComparison.Ordinal);
+        if (cut > 0 && int.TryParse(skillKey.AsSpan(cut + 2), out var id) && catalog.Captured.Items.TryGetValue(id, out var item) &&
+            !string.IsNullOrWhiteSpace(item.Meta))
+            boost = StatEngine.EvaluateGearBoosts([new InventoryItem { Meta = item.Meta, Equipped = true }]).DamageAllMultiplier;
+        return dps * boost;
+    }
+
+    private static Slot? Measure(IEnumerable<(int Tier, CapturedSkillCombat Combat, double Power)> set, string actRef, double characterPower, double critMultiplier)
+    {
+        long uses = 0, hits = 0, crits = 0, avoided = 0;
+        double hitSum = 0, critSum = 0;
+        foreach (var (_, combat, power) in set)
+        {
+            if (!combat.ByActRef.TryGetValue(actRef, out var s))
+                continue;
+            uses += s.Uses;
+            hits += s.Hits;
+            crits += s.Crits;
+            avoided += s.Misses + s.Dodges;
+            hitSum += s.HitDamageSum / power;
+            critSum += s.CritDamageSum / power;
+        }
+        if (uses < MinSlotUses)
+            return null;
+        var landed = hits + crits;
+        if (landed == 0)
+            return new Slot(0, 0, 0, 0, uses, true); // used and never dealt damage: a buff, heal or pure DoT skill
+        var hit = hits > 0 ? hitSum / hits : critSum / crits / critMultiplier;
+        var crit = crits > 0 ? critSum / crits : hit * critMultiplier;
+        return new Slot(hit * characterPower, crit * characterPower, crits / (double)landed, avoided / (double)(landed + avoided), uses, true);
+    }
+
+    /// <summary>An uncaptured slot: its sAct damage coefficient times what the class's measured skills deal per coefficient.</summary>
+    private static void FillFromCoefficients(Slot?[] slots, IReadOnlyList<SkillInfo> skills, double critMultiplier)
+    {
+        double hit = 0, coefficient = 0, crit = 0, avoid = 0;
+        long uses = 0;
+        for (var i = 0; i < slots.Length; i++)
+            if (slots[i] is { Measured: true, HitMean: > 0 } s && skills[i].Damage > 0)
+            {
+                hit += s.HitMean * s.Uses;
+                coefficient += skills[i].Damage * s.Uses;
+                crit += s.CritChance * s.Uses;
+                avoid += s.AvoidChance * s.Uses;
+                uses += s.Uses;
+            }
+        for (var i = 0; i < slots.Length && i < skills.Count; i++)
+        {
+            if (slots[i] != null || uses == 0 || skills[i].Damage == 0)
+                continue;
+            var mean = skills[i].Damage < 0 ? 0 : hit / coefficient * skills[i].Damage;
+            slots[i] = new Slot(mean, mean * critMultiplier, crit / uses, avoid / uses, 0, false);
+        }
+    }
+}

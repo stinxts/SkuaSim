@@ -112,7 +112,7 @@ When it finishes (or whenever you like), send your data as described below.
 
 1. Open the **SkuaSim Collector** button and press **Export for Sharing**.
 2. A message shows the file it created, `skuasim_share_<date>.zip`, inside the `exports` folder next to the data. **Open Folder** takes you there.
-3. Send that `.zip` file to the SkuaSim maintainer.
+3. Send that `.zip` file to the SkuaSim maintainer: **stinxts** on Discord.
 
 The `.zip` contains:
 

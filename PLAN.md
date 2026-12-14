@@ -99,9 +99,21 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    (the research used `Game4000r9.swf`).
 5. **Wiki specs (Skeletron), tracks A3 and A4.** A3 parsers round 2 (conditions, stack consumption, stances/resources,
    procs, summons, lifesteal); A4 hand-checked specs, captured classes first, plus the 3 partial catalog pages.
-6. **Vertical slice B5 (MoonLord), after 1-3.** Chrono ShadowHunter (non-automatic slot 0, ammo, stance), Dragon
-   Knight (auto attack drives DoT stacks and stuns), ShadowStalker of Time (recorded damage echo), one plain and one
-   mana-heavy captured class, each compared with captured fights. Then the rest of the classes as data.
+6. **Class fidelity against captured fights (MoonLord), after 1-3.** Every class with sampler data (item 3: 95 classes) is simulated
+   and compared with its own captured fights: damage per skill, mana, auras, single target and groups. The largest gaps are
+   fixed first. Classes without captured data are not test targets.
+   *Progress (2026-12-13):* `skuasim class-accuracy` fights the class-hall dummy with each captured gear bucket and compares it with the
+   game (209 single-target fights of 94 classes; `--holdout` hides the tested weapon's data). Median DPS error 47 % → 9 % (16 % with
+   the weapon hidden); fights off by more than 2x: 95 → 7. What changed:
+   - skill damage comes from the captured hits and crits per skill, scaled by weapon DPS and damage boost
+     (`World/MeasuredClassDamage.cs`), instead of the invented class DPS; classes without data keep the old estimate, reported;
+   - UseIfAvailable rotations move on from a skill on cooldown (holding gave 48 % of the real skill uses, moving on 97 %);
+     only WaitForCooldown waits;
+   - the measured haste of the class's own fights (its buffs included) sets the cadence;
+   - area skills hit up to `MaxTargets` monsters of the cell; the captured `sClassCat` decides the stat model.
+   Open: mana (passive regeneration alone starves every class: mana gained on hits is missing, so mana stays off), damage
+   that depends on stacks or buffs at the moment of the hit (today the average of the captured fights), DoT and weapon procs
+   dealt per use instead of over time, self-heal and damage reduction (still invented), groups not compared yet.
 7. **Golden spec + ratchet tests C4 (Calamitas):** no Roslyn, under 2 s.
 8. **Skua wait timing (MoonLord; added by the user 2026-12-11).** `Wait.ForTrue` timeouts count iterations ×
    WAIT_SLEEP like Skua.Core (not seconds), and WAIT_SLEEP = 100 ms as in Skua.Core (the simulator used 250).
@@ -136,7 +148,6 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
 - Mana: HPREL formula; the +2 step (party aura?); whether a missed cast costs mana (waits for a `ct_self_cast_avoided` sample). Needs the solo session.
 - DoTs: do they crit, how stacks scale a tick, and avoiding counting DoT damage twice (spec ticks are subtracted from the measured share, user decision).
 - Skua rotation: what counts as an "invalid mode"; WaitForCooldown mode and `ResetComboOnTargetChange` not modeled.
-- Chrono ShadowHunter: a live capture must confirm slot 0 arrives with `auto: false`.
 - Haste "first source only" and other party-aura stacking wait for captured values.
 
 ### 3.4 Code-health fixes from the graphify graph (2026-12-11, noted, not started)

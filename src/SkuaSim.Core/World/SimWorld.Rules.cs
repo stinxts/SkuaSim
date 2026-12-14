@@ -4,8 +4,10 @@ namespace SkuaSim.Core.World;
 /// Skua's skill executor with the rotation's use rules evaluated (Phase 1 stage B3). One poll follows Skua.Core 2.1.6's
 /// <c>ScriptSkill._Poll</c> (decompiled from the installed VibeSkua Skua.Core.dll, 2026-12-10):
 /// <list type="number">
-/// <item><c>GetNextSkill</c>: the current entry; it is held (the rotation does not advance) while its skill is unlocked
-/// but cannot be used, else the rotation advances;</item>
+/// <item><c>GetNextSkill</c>: the current entry. In WaitForCooldown mode it is held (the rotation does not advance) while its
+/// skill is unlocked but cannot be used; in UseIfAvailable mode the rotation always advances. Measured on 209 captured fights of
+/// 94 classes (2026-12-13, <c>skuasim class-accuracy</c>): holding in UseIfAvailable gave 48 % of the real skill uses, advancing
+/// gives 97 %; in WaitForCooldown holding gives 87 % and advancing 121 %;</item>
 /// <item><c>ShouldUseSkill(index, canUse)</c> (<c>AdvancedSkillCommand.ShouldUse</c>): the entry's rules in order —
 /// Health / Mana (inclusive, percent truncated to an int), Aura / MultiAura (stack counts, self or target), PartyHealth,
 /// Wait (the poll sleeps that long); a failed rule ends the check; a failed rule of a skip entry ('S') answers "skip";</item>
@@ -34,7 +36,7 @@ public sealed partial class SimWorld
             _rotationIndex = 0;
         var index = _rotationIndex;
         var slot = rotation.SkillIds[index];
-        if (SlotUnlocked(slot) && !CanUseNow(slot))
+        if (rotation.HoldsEntries && SlotUnlocked(slot) && !CanUseNow(slot))
             return (index, slot, true);
         _rotationIndex = (_rotationIndex + 1) % rotation.SkillIds.Count;
         return (index, slot, false);

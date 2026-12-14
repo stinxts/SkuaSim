@@ -109,6 +109,8 @@ public sealed class ComputedCombatProfile
     public double? ObservedCritRate { get; init; }
     public double? ObservedDodgeRate { get; init; }
     public required ClassDamageKind DamageKind { get; init; }
+    /// <summary>The captured damage per skill scaled to this character; null when the class has none (then <see cref="EffectiveDps"/> is the invented estimate).</summary>
+    public MeasuredClassDamage? MeasuredDamage { get; init; }
     public required IReadOnlyList<SkillInfo> Skills { get; init; }
     /// <summary>
     /// Per slot 0-5, the captured sAct <c>tgt</c>: "h" hostile, "f" friendly, "s" self (the cases of the game client's
@@ -158,9 +160,8 @@ public static class StatEngine
 
         var capturedClass = catalog.FindClassProfile(normalizedClass);
         var archetype = ResolveArchetype(normalizedClass, capturedClass, out var archetypeBasis);
-        // The class category of the client's stat model. sClassCat is not stored by the Collector yet (Collector 1.9):
-        // the packet tier is passed as null until it is.
-        var category = ClassCategoryResolver.Resolve(normalizedClass, null, capturedClass, categoryIndex, archetype, archetypeBasis);
+        // The class category of the client's stat model: the captured sClassCat (Collector 1.9+) first.
+        var category = ClassCategoryResolver.Resolve(normalizedClass, capturedClass?.ClassCategory, capturedClass, categoryIndex, archetype, archetypeBasis);
 
         InventoryItem? weapon = null, clsItem = null, helm = null, cape = null;
         foreach (var item in equippedItems)
@@ -404,6 +405,7 @@ public static class StatEngine
         var effectiveDps = baseAutoSkillDps * critExpectedMult * hasteAttackMult * procDpsFactor * forgeOutDamageMultiplier * enhPenalty * gearBoosts.DamageAllMultiplier;
 
         // If Collector captured real class combat damage for this class, gently calibrate with level-normalized observed DPS
+        // (only used when no per-skill damage was captured, see MeasuredClassDamage below).
         if (observed is { } clsCombat && clsCombat.Hits + clsCombat.Crits >= 10 && clsCombat.AverageDamagePerHit > 0)
         {
             var obsPool = StatPoolForLevel((int)Math.Clamp(Math.Round(clsCombat.AverageDamageSampleLevel), 1, 100));
@@ -430,6 +432,13 @@ public static class StatEngine
         // (statsPanel.fixValues); whether the server clamps damage taken is unknown (MECHANICS_RESEARCH.md §1.6, Q5).
         var totalDr = Math.Clamp(archetype.DamageReduction + forgeDrBonus, 0.0, 1.0);
         var skills = BuildSkills(normalizedClass, rank, archetype, capturedClass);
+
+        // The damage the class's skills really dealt replaces the invented class DPS.
+        var magic = category.Category is ClassCategory.C1 or ClassCategory.C2 or ClassCategory.C3;
+        var measured = MeasuredClassDamage.Find(capturedClass, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
+            magic ? magicDps : weaponDps, gearBoosts.DamageAllMultiplier, critMult, derived.Haste, category.Category, skills, catalog);
+        if (measured != null)
+            effectiveDps = ExpectedDps(measured, skills, CoreStatRatings.HasteCooldownCoefficient(measured.Haste ?? haste));
 
         var stats = new PlayerStats
         {
@@ -467,6 +476,7 @@ public static class StatEngine
             ObservedCritRate = observedCrit,
             ObservedDodgeRate = observedDodge,
             DamageKind = archetype.DamageKind,
+            MeasuredDamage = measured,
             Skills = skills,
             SkillTargetKinds = Enumerable.Range(0, 6)
                 .Select(i => capturedClass?.Skills.FirstOrDefault(s => s.Slot == i)?.TargetType ?? "")
@@ -571,6 +581,33 @@ public static class StatEngine
     /// <summary>SkuaSim's own range for a skill whose real range is unknown (no source): callers must report it.</summary>
     public static int InventedSkillRange(ClassArchetype? archetype) =>
         archetype?.DamageKind == ClassDamageKind.Magic ? 800 : 300;
+
+    /// <summary>
+    /// Single-target DPS when every skill is used as soon as it is ready (the fight itself uses the rotation): each slot at its
+    /// cooldown, the non-auto skills together at most one per global cooldown.
+    /// </summary>
+    private static double ExpectedDps(MeasuredClassDamage measured, IReadOnlyList<SkillInfo> skills, double hasteCoefficient)
+    {
+        var gcd = SimWorld.BaseGlobalCooldownMs * hasteCoefficient;
+        double autoDps = 0, skillDps = 0, skillRate = 0;
+        for (var i = 0; i < measured.BySlot.Count && i < skills.Count; i++)
+        {
+            if (measured.BySlot[i] is not { } slot || skills[i].Locked || !skills[i].IsOk)
+                continue;
+            var auto = i == 0 && skills[0].Auto;
+            var perSecond = 1000.0 / Math.Max(100, auto ? skills[i].Cooldown * hasteCoefficient : Math.Max(gcd, skills[i].Cooldown * hasteCoefficient));
+            var dps = (slot.Expected + measured.ExtraPerUse) * perSecond;
+            if (auto)
+                autoDps += dps;
+            else
+            {
+                skillDps += dps;
+                skillRate += perSecond;
+            }
+        }
+        var limit = 1000.0 / Math.Max(100, gcd);
+        return autoDps + (skillRate > limit ? skillDps * limit / skillRate : skillDps);
+    }
 
     private static List<SkillInfo> BuildSkills(
         string className,

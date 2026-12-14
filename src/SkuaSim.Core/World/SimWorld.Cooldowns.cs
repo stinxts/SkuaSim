@@ -57,7 +57,9 @@ public sealed partial class SimWorld
     /// The cooldown multiplier from haste: <c>1 − clamp(haste, −1, 0.5)</c>, haste including the self auras' haste
     /// (<c>$tha</c> is the summed stat the server sends; the client recomputes the GCD on every change).
     /// </summary>
-    internal double HasteMultiplier => CoreStatRatings.HasteCooldownCoefficient((CombatProfile?.Stats.Haste ?? 0) + AuraStatPercent(Data.SpecStat.Haste) / 100.0);
+    internal double HasteMultiplier => MeasuredDamage?.Haste is { } measured
+        ? CoreStatRatings.HasteCooldownCoefficient(measured) // the class's own haste auras are already in it
+        : CoreStatRatings.HasteCooldownCoefficient((CombatProfile?.Stats.Haste ?? 0) + AuraStatPercent(Data.SpecStat.Haste) / 100.0);
 
     internal int GlobalCooldownMs => (int)Math.Round(BaseGlobalCooldownMs * HasteMultiplier);
 

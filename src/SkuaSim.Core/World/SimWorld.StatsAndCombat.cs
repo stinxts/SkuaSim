@@ -151,14 +151,24 @@ public sealed partial class SimWorld
 
     /// <summary>
     /// The class archetype (DPS multiplier, self-heal, passive bonuses, damage reduction) is SkuaSim's own table, not
-    /// captured data: report it once per class. No capture replaces it today; a matching collected combat profile only
-    /// blends 30 % of the DPS and a scenario damagePerSecond only replaces the DPS, so the report says which applies.
+    /// captured data: report it once per class. Captured skill damage (<see cref="MeasuredClassDamage"/>) replaces the DPS; without
+    /// it a matching collected combat profile only blends 30 % of the DPS, and a scenario damagePerSecond only replaces the DPS, so the report says which applies.
     /// </summary>
     private void ReportInventedArchetype(string className, ComputedCombatProfile profile)
     {
         if (profile.Archetype is not { } a)
             return;
         var name = className.Trim();
+        if (MeasuredDamage is { } measured)
+        {
+            var gaps = Enumerable.Range(0, Math.Min(5, profile.Skills.Count))
+                .Where(i => !profile.Skills[i].Locked && measured.BySlot[i] is not { Measured: true }).ToList();
+            Trace.Synthesize($"class-archetype:{name.ToLowerInvariant()}",
+                $"Class '{name}' deals its captured skill damage ({measured.Basis}). Its self-heal and damage reduction still come from " +
+                $"SkuaSim's invented archetype ({profile.ArchetypeBasis})." + (gaps.Count == 0 ? "" :
+                    $" Skill(s) {string.Join(", ", gaps)} were not captured: their damage is estimated from their coefficient."));
+            return;
+        }
         var dps = _ctx.Scenario.Player.DamagePerSecond.HasValue
             ? "the scenario's damagePerSecond replaces the DPS, the other values still apply"
             : profile.ObservedCombatMatch.Length > 0
