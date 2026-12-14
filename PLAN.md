@@ -162,6 +162,8 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    The average was already right, so the DPS error hardly moves: median 5 % → 6 %, mean 8.9 % both; weapon hidden median 9 % → 10 %, mean
    12.9 % both; within 25 %: 182 → 181 (hidden 165 → 168); none off by more than 2x. The gain is in short fights, farm kills and target changes,
    which `class-accuracy` does not measure. Still open: all DoTs of a class run as one, because a tick does not name its skill.
+   *Leaving combat (user, 2026-12-14):* by dying, jumping (the own cell too), changing maps or logging out, it resets the fight: with no other player
+   in it, every monster that fought him is back at full HP without auras or DoTs (`SimWorld.Aggro.cs`, Core tests 37, 49, 55). Before, it kept its lost HP and an uncaptured class's DoT went on.
    Next: captured self-heal instead of the invented one, damage reduction, groups (area skills deal the first target's damage to all).
 7. **Golden spec + ratchet tests C4 (Calamitas):** no Roslyn, under 2 s.
 8. **Skua wait timing (MoonLord; added by the user 2026-12-11).** `Wait.ForTrue` timeouts count iterations ×

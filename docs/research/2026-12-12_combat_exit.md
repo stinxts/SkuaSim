@@ -33,8 +33,9 @@ that come with no cast or kill, such as a move.
   delay and reports it (`combat-exit-delay`).
 - **"You cannot do that too soon after combat."** (367 warnings, before `equipItem` 188, `moveToCell` 71, `restRequest` 70)
   is another server lock that outlasts the combat state. Its length is unknown; it is not simulated.
-- Whether a monster returns to full HP when the player leaves, and whether a DoT tick on a monster left behind starts the
-  fight again. The simulator keeps the monster's HP and gives no aggro for ticks.
+- Whether a DoT tick on a monster left behind starts the fight again: settled by the next point, the DoT is gone.
+- *Settled (user, 2026-12-14):* when the player leaves the combat, alive or dead, and nobody else fights the monster, it is back at
+  full HP at once and loses every aura and DoT. Simulated.
 - Whether a skill on an ally who is fighting starts combat (`ct_party_buff` shows state 2, but the player may already have
   been fighting).
 

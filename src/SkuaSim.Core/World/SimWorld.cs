@@ -1359,9 +1359,7 @@ public sealed partial class SimWorld
     {
         monster.HP = 0;
         DropAggro(monster); // the last one ends the combat in the same instant
-        monster.Auras.ClearAll();
-        monster.MeasuredDotUntilMs = -1;
-        monster.MeasuredDotChain++;
+        ClearEffects(monster);
         Kills++;
         KillsByMonster[monster.Name] = KillsByMonster.GetValueOrDefault(monster.Name) + 1;
 
@@ -1408,7 +1406,7 @@ public sealed partial class SimWorld
         Health = 0;
         Target = null;
         AutoAttacking = false;
-        DropAllAggro();
+        ResetFight();
         Deaths++;
         ResetRotation(); // AdvancedSkillProvider.OnPlayerDeath
         ResetStackRamp();

@@ -22,6 +22,7 @@ internal static class CombatExitTests
         public class CombatExitBot
         {
             private IScriptInterface Bot = null!;
+            private bool Full(string name) { var m = Bot.Monsters.CurrentMonsters.First(m => m.Name == name); return m.HP == m.MaxHP; }
             private int State(string name) => Bot.Monsters.CurrentMonsters.First(m => m.Name == name).State;
 
             private void KillWeak()
@@ -60,6 +61,7 @@ internal static class CombatExitTests
                 bot.Log($"SECOND inCombat={bot.Player.InCombat} strong={State("Zz Strong A")}");
 
                 // 4. Fleeing to another cell: out of combat, no more hits, the monster is idle, HP comes back.
+                bool wounded = !Full("Zz Strong A");
                 bot.Map.Jump("Enter", "Spawn");
                 bool fled = bot.Player.InCombat;
                 hp = bot.Player.Health;
@@ -67,13 +69,14 @@ internal static class CombatExitTests
                 for (int i = 0; i < 300; i++) { bot.Sleep(50); lowest = Math.Min(lowest, bot.Player.Health); }
                 bool healed = bot.Player.Health > hp;
                 bot.Map.Jump("r1", "Left");
-                bot.Log($"FLEE inCombat={fled} exit={bot.Wait.ForCombatExit(1)} hit={lowest < hp} healed={healed} monster={State("Zz Strong A")} back={bot.Player.InCombat}");
+                bot.Log($"FLEE inCombat={fled} exit={bot.Wait.ForCombatExit(1)} hit={lowest < hp} healed={healed} monster={State("Zz Strong A")} back={bot.Player.InCombat} wounded={wounded} full={Full("Zz Strong A")}");
 
                 // 5. Jumping to the own cell (Skua's Combat.Exit, CoreBots.JumpWait) also leaves the fight and the target.
                 bot.Combat.Attack("Zz Strong A");
                 bot.Sleep(3000);
+                wounded = !Full("Zz Strong A");
                 bot.Map.Jump("r1", "Left");
-                bot.Log($"OWNCELL inCombat={bot.Player.InCombat} target={bot.Player.HasTarget}");
+                bot.Log($"OWNCELL inCombat={bot.Player.InCombat} target={bot.Player.HasTarget} wounded={wounded} full={Full("Zz Strong A")}");
                 bot.Sleep(3000);
                 bot.Log($"OWNCELL2 inCombat={bot.Player.InCombat}");
 
@@ -95,6 +98,7 @@ internal static class CombatExitTests
                 bot.Log($"TWO a={State("Zz Strong A")} b={State("Zz Strong B")}");
                 while (bot.Player.Alive) bot.Sleep(20);
                 bool dead = bot.Player.InCombat;
+                bot.Log($"RESET a={Full("Zz Strong A")} b={Full("Zz Strong B")}");
                 while (!bot.Player.Alive) bot.Sleep(20);
                 hp = bot.Player.Health;
                 bot.Sleep(20000);
@@ -177,12 +181,13 @@ internal static class CombatExitTests
         Line("KILL before=False during=True after=False state=1", "The last monster's death ends the combat at once");
         Line("CANCEL target=False inCombat=True waited=False monster=2 lost=True", "A cancelled target keeps fighting");
         Line("SECOND inCombat=True strong=2", "Another monster with aggro keeps the player in combat after a kill");
-        Line("FLEE inCombat=False exit=True hit=False healed=True monster=1 back=False", "Another cell ends the combat");
-        Line("OWNCELL inCombat=False target=False", "A jump to the own cell ends the combat and drops the target");
+        Line("FLEE inCombat=False exit=True hit=False healed=True monster=1 back=False wounded=True full=True", "Another cell ends the combat");
+        Line("OWNCELL inCombat=False target=False wounded=True full=True", "A jump to the own cell ends the combat and drops the target");
         Line("OWNCELL2 inCombat=False", "Nothing restarts the fight after it");
         Line("MAP inCombat=False", "Another map ends the combat");
         Line("TWO a=2 b=2", "Both attacked monsters fight");
         Line("DEATH inCombat=False after=False cell=r1 a=1 b=1 hit=False", "Death drops the aggro of every monster");
+        Line("RESET a=True b=True", "The player's death puts every monster of the fight back at full HP");
         Check(a.FinalState.Deaths == 1 && a.FinalState.RestRequests == 1 && a.FinalState.RestCallsIgnored == 1,
             $"Resting reads the same state: accepted right after the kill, ignored while the cancelled monster fights: {a.FinalState.RestRequests}/{a.FinalState.RestCallsIgnored}, deaths {a.FinalState.Deaths}");
         Check(a.SynthesizedData.Any(s => s.Key == "combat-exit-delay"), "The unmeasured delay after a move is reported");

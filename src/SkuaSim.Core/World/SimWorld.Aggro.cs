@@ -14,13 +14,18 @@ namespace SkuaSim.Core.World;
 /// its target and stops the auto attack (moveToCell → exitCell → exitCombat). The server's delay after a move is not
 /// measured (at most about 1 s in the class sampler's sessions): simulated as none and reported.</item>
 /// </list>
+/// <para>Leaving the combat alive or dead resets the fight (user, 2026-12-14): with nobody else fighting it, each monster goes
+/// back to full HP and loses every aura and DoT at once.</para>
 /// Every monster with aggro attacks in its own chain (SimWorld.CombatEvents.cs), targeted or not. Not modelled: aggressive
-/// monsters and Skua's AggroMonsters options, monsters resetting their HP when left, the server's own "too soon after
+/// monsters and Skua's AggroMonsters options, the server's own "too soon after
 /// combat" lock. Callers hold <see cref="Sync"/>.
 /// </summary>
 public sealed partial class SimWorld
 {
     private readonly List<SimMonster> _aggro = new();
+
+    /// <summary>Grows with every reset: a delayed effect of an older fight does nothing.</summary>
+    private long _fightResets;
 
     /// <summary>Living monsters that fight the player.</summary>
     public int MonstersWithAggro => _aggro.Count;
@@ -44,10 +49,27 @@ public sealed partial class SimWorld
         monster.AttackChain++; // its scheduled attack stops by itself
     }
 
-    private void DropAllAggro()
+    /// <summary>The player left the combat or died, and a run has no other player: the monsters that fought him start over.</summary>
+    private void ResetFight()
     {
+        if (_aggro.Count > 0)
+            _fightResets++;
         foreach (var monster in _aggro.ToList())
+        {
             DropAggro(monster);
+            if (monster.HP < monster.MaxHP)
+                Trace.World($"{monster.Name} lost its target and is back at full HP ({monster.HP:N0} -> {monster.MaxHP:N0}).");
+            monster.HP = monster.MaxHP;
+            ClearEffects(monster);
+        }
+    }
+
+    /// <summary>Removes every aura and DoT from a monster; their ticks stop by themselves.</summary>
+    private static void ClearEffects(SimMonster monster)
+    {
+        monster.Auras.ClearAll();
+        monster.MeasuredDotUntilMs = -1;
+        monster.MeasuredDotChain++;
     }
 
     /// <summary>The player moves away (cell, map) or logs out: no target, no auto attack, no aggro.</summary>
@@ -59,6 +81,6 @@ public sealed partial class SimWorld
                 "after a move is not measured (at most about 1 s in the class sampler's sessions).");
         Target = null;
         AutoAttacking = false;
-        DropAllAggro();
+        ResetFight();
     }
 }

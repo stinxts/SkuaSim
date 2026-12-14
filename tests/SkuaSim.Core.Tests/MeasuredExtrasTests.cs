@@ -46,7 +46,12 @@ internal static class MeasuredExtrasTests
                         {
                             bot.Sleep(1000);
                             if (!bot.Player.Alive)
+                            {
                                 dead = true;
+                                var dummy = bot.Monsters.CurrentMonsters[0];
+                                if (dummy.HP != dummy.MaxHP)
+                                    bot.Log("HURT WHILE DEAD");
+                            }
                             else if (dead) // back from the respawn
                             {
                                 dead = false;
@@ -101,7 +106,9 @@ internal static class MeasuredExtrasTests
         const int Fragile = 4000;
         var mortal = Fight(With.Nothing, health: Fragile);
         var deaths = mortal.Report.FinalState!.Deaths;
-        var longDot = Fight(With.Dot | With.LongDot, health: Fragile).Damage - mortal.Damage;
+        var longFight = Fight(With.Dot | With.LongDot, health: Fragile);
+        var longDot = longFight.Damage - mortal.Damage;
+        Assert(longFight.Report.ScriptLogs.All(l => !l.Text.Contains("HURT")), "The death resets the monster: full HP, and no DoT tick while the player is dead");
         Assert(deaths == 1, $"The fixture must die once, died {deaths} times");
         Assert(longDot > 0.65 * dot, $"The DoT must come back after the respawn (49 of 60 s alive), got {longDot} of {dot}");
 

@@ -2684,23 +2684,23 @@ internal static class CoreTests
         specs.Save(specsPath);
         var noSpecsPath = Path.Combine(tempDir, "no_such_class_specs.json");
 
-        Scenario MakeScenario() => new()
+        Scenario MakeScenario(int? mortalHealth = null) => new()
         {
             Name = "B3",
-            Player = new PlayerSetup { Level = 100, Class = "Zz Bench Class", ClassRank = 10, MaxHealth = 1_000_000, DamagePerSecond = 1000, Invulnerable = true },
+            Player = new PlayerSetup { Level = 100, Class = "Zz Bench Class", ClassRank = 10, MaxHealth = mortalHealth ?? 1_000_000, DamagePerSecond = 1000, Invulnerable = mortalHealth == null },
             Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
             {
                 ["zzauramap"] = new MapSetup
                 {
                     Cells = new List<string> { "Enter", "r1" },
-                    Monsters = new List<MonsterSetup> { new() { Name = "Aura Beast", Cell = "r1", MaxHP = 50_000_000, Level = 10 } }
+                    Monsters = new List<MonsterSetup> { new() { Name = "Aura Beast", Cell = "r1", MaxHP = 50_000_000, Level = mortalHealth == null ? 10 : 100 } }
                 }
             },
             World = new WorldSetup { SynthesizeDrops = false },
             Limits = new LimitsSetup { MaxVirtualMinutes = 30, MaxRealSeconds = 60 }
         };
-        SimulationReport Run(string script, string specsFile) =>
-            runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = MakeScenario(), SeedOverride = 9, ClassSpecsPath = specsFile });
+        SimulationReport Run(string script, string specsFile, int? mortalHealth = null) =>
+            runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = MakeScenario(mortalHealth), SeedOverride = 9, ClassSpecsPath = specsFile });
 
         // 1. The auto attack after an offensive skill.
         string Script(string name, string body)
@@ -2758,6 +2758,19 @@ internal static class CoreTests
         Assert(u.SequenceEqual(b.FinalState.SkillUses) && a.FinalState.TotalDamageDealt == b.FinalState.TotalDamageDealt &&
                a.FinalState.AuraTickDamage == b.FinalState.AuraTickDamage,
             "Same scenario and seed must repeat the auras, ticks and skill uses exactly");
+
+        // 3. The player's death resets the fight: full HP, no aura, and the 6 s DoT deals nothing more.
+        var death = Run(Script("AuraDeath", """
+            bot.Skills.LoadAdvanced("1", 250, SkillUseMode.UseIfAvailable);
+            bot.Skills.Start();
+            bot.Combat.Attack("Aura Beast");
+            bool burned = false, hurt = false, full = true;
+            while (bot.Player.Alive) { burned |= bot.Target.HasActiveAura("Zz Burn"); var m = bot.Monsters.CurrentMonsters[0]; hurt |= m.HP < m.MaxHP; bot.Sleep(50); }
+            for (int i = 0; i < 160; i++) { var m = bot.Monsters.CurrentMonsters[0]; full &= m.HP == m.MaxHP; bot.Sleep(50); }
+            bot.Log($"B3DEATH burned={burned} hurt={hurt} full={full}");
+            """), specsPath, mortalHealth: 2_000);
+        Assert(death.ScriptLogs.Any(l => l.Text.Contains("B3DEATH burned=True hurt=True full=True")),
+            $"A death must reset the monster for good: {death.Outcome} {death.StopReason} {string.Join("; ", death.ScriptLogs.Select(l => l.Text))}");
         Console.WriteLine($"   OK: auto attack after a skill {on.FinalState.SkillUses[0]} hits (cancelled: {off.FinalState.SkillUses[0]}); " +
                           $"rotation uses {string.Join("/", u)} (no spec: {string.Join("/", plain.FinalState.SkillUses)}); " +
                           $"{a.FinalState.AuraTicks} DoT ticks, {a.FinalState.AuraTickDamage:N0} damage; {line}");

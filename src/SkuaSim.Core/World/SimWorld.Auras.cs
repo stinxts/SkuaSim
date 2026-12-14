@@ -229,11 +229,11 @@ public sealed partial class SimWorld
                         ReportUnknown(ctx, "delayed effect", "its delay");
                     else
                     {
-                        var generation = _combatGeneration;
+                        var (generation, resets) = (_combatGeneration, _fightResets);
                         _ctx.Clock.Scheduler.Schedule(Now + delay, "aura:delayed", () =>
                         {
                             lock (Sync)
-                                if (Alive && generation == _combatGeneration)
+                                if (Alive && generation == _combatGeneration && resets == _fightResets)
                                     RunEffects(d.Then, ctx);
                         }, CombatEventOrder.DelayedEffect);
                     }
