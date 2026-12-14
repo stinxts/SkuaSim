@@ -592,8 +592,9 @@ public sealed partial class GameDatabaseStore
             if (srcQuest.ObservedReward is { } srcReward)
             {
                 var samples = srcReward.Samples + (dstQuest.ObservedReward?.Samples ?? 0);
+                var dstReward = dstQuest.ObservedReward;
                 // A value whose batch size is unknown never replaces a per-unit one.
-                if (dstQuest.ObservedReward is not { } dstReward ||
+                if (dstReward == null ||
                     (srcReward.BatchUnknown == dstReward.BatchUnknown ? srcReward.LastSeenUtc >= dstReward.LastSeenUtc : dstReward.BatchUnknown))
                     dstQuest.ObservedReward = new CapturedQuestReward
                     {
@@ -601,6 +602,10 @@ public sealed partial class GameDatabaseStore
                         ClassPoints = srcReward.ClassPoints, Coins = srcReward.Coins, LastSeenUtc = srcReward.LastSeenUtc,
                         BatchUnknown = srcReward.BatchUnknown
                     };
+                // Whichever record lost may still know the reputation.
+                dstQuest.ObservedReward!.KeepReputationOf(srcReward);
+                if (dstReward != null)
+                    dstQuest.ObservedReward.KeepReputationOf(dstReward);
                 dstQuest.ObservedReward.Samples = samples;
             }
         }

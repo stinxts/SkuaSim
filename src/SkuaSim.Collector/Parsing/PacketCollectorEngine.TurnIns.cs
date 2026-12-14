@@ -327,14 +327,19 @@ public sealed partial class PacketCollectorEngine
         if (unknown && !r.BatchUnknown)
             return; // never replace the values of one turn-in by a total of unknown size
         var divisor = unknown ? 1 : batch;
-        r.Exp = values[0] / divisor;
-        r.Gold = values[1] / divisor;
-        r.Rep = values[2] / divisor;
-        r.ClassPoints = values[3] / divisor;
-        r.Coins = values[4] / divisor;
-        r.FactionID = ParseInt(reward["FactionID"]);
-        r.BatchUnknown = unknown;
-        r.LastSeenUtc = now;
+        quest.ObservedReward = new CapturedQuestReward
+        {
+            Samples = r.Samples,
+            Exp = values[0] / divisor,
+            Gold = values[1] / divisor,
+            Rep = values[2] / divisor,
+            ClassPoints = values[3] / divisor,
+            Coins = values[4] / divisor,
+            FactionID = ParseInt(reward["FactionID"]),
+            BatchUnknown = unknown,
+            LastSeenUtc = now
+        };
+        quest.ObservedReward.KeepReputationOf(r);
     }
 
     /// <summary>Commits the confirmed turn-ins whose reward window has passed and drops the requests never answered.</summary>

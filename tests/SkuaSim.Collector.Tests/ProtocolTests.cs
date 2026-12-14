@@ -218,7 +218,7 @@ internal static class ProtocolTests
 
         var share = Path.Combine(dir, "share");
         Directory.CreateDirectory(share);
-        var store = new GameDatabaseStore(Path.Combine(share, "gamedata.json"), Array.Empty<string>());
+        var store = new GameDatabaseStore(Path.Combine(share, "gamedata.json"), Array.Empty<string>()) { MutexName = TestMutex.Name };
         store.FlushDelta(engine.TakeDeltaSnapshot());
         File.WriteAllText(Path.Combine(share, "packet_schemas.json"), legacy);
         using (var zip = System.IO.Compression.ZipFile.OpenRead(store.ExportForSharing(Path.Combine(share, "out"))))

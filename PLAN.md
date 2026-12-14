@@ -41,7 +41,9 @@ bugs that depend on exact server timing or Flash quirks need the combat engine a
 | 4 — Multi-client (Army) | Up to 20 clients, CBO roles, live swaps, consumables, boss/aura scripts (§5) | 🔜 After the current stage (user, 2026-12-10) |
 | 6 — Replay & release | Session replay, OMNISCOPE unification, packaging (§6) | 🔜 Planned |
 
-**Collector:** 1.10.0 deployed 2026-12-12 (schema 7, own HP, class sampler v3). **Scenario suite:** 3 scenarios with asserts
+**Collector:** 1.10.0 deployed 2026-12-12 (schema 7, own HP, class sampler v3). **1.11.0** (schema 8: turn-ins counted once with
+reward statistics, protocol registry, raw packet archive up to 256 MB, monster attacks, aura effects; from `collector-complete`) is
+merged and tested on a copy of the real data, not installed yet. **Scenario suite:** 3 scenarios with asserts
 (`joinlegion_faults_lv100`, `sandsea_rep_lv100`, `shaman_rankup_lv100`), 3/3 at the last baseline (B3).
 
 ## 3. Current stage — one-client combat fidelity (class remodeling)
@@ -101,9 +103,10 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      backup: the rest is consistent. For Barber, ArchPaladin and Cryomancer with the level-1 weapon the new part is auto attacks only.
      `MeasuredClassDamage.WindowsCoverBucket` keeps these buckets out of the haste measurement and out of `class-accuracy`.
    - The ultra phase is shorter than 170 s in 54 of 103 runs (death cap).
-   - **Collector bug, open:** `ObservedReward` keeps only the last turn-in, so one without reputation erases the known value: quests 491,
-     795, 796, 922, 2082, 2083 and 2677 lost theirs (backups v3-v5 have it). Also in branch `collector-complete`: fix it there, then restore
-     the values. Until then `sandsea_rep_lv100` fails on the new snapshot (quest 922 gives 0), so the scenarios stay on `2026-11-24`.
+   - **Collector bug, fixed 2026-12-14 in 1.11.0 (not installed yet):** a turn-in that paid no reputation erased the known value: quests
+     491, 795, 796, 922, 2082, 2083 and 2677 lost theirs. `CapturedQuestReward.KeepReputationOf` keeps it. At the install, with all clients
+     closed, restore the values once with the Collector test runner: `--restore-rep <gamedata.json> <v3-v5 backups>` (tried on a copy: exactly
+     those 7 quests change). Until a newer snapshot has them, the scenarios stay on `2026-11-24` (on `2026-12-13` quest 922 gives 0).
 4. **Sources (Skeletron).** Drop eligibility rules, level-difference effects, and the Game.swf build Skua loads today
    (the research used `Game4000r9.swf`).
 5. **Wiki specs (Skeletron), tracks A3 and A4.** A3 parsers round 2 (conditions, stack consumption, stances/resources,

@@ -478,12 +478,12 @@ internal static class CombatWorldTests
         old.Monsters["id:170"].SpecialMessages["Die, <PLAYER>!"] = 2;
         old.Monsters["id:170"].SpecialMessages["\"Kneel before a Chaorrupted Knight.\""] = 4;
         old.Monsters["id:170"].SkillEvents["charge|die, roomguest!"] = new CapturedMonsterSkillEvent { Key = "charge|die, roomguest!", Message = "Die, RoomGuest!" };
-        new GameDatabaseStore(path).FlushDelta(old);
+        new GameDatabaseStore(path) { MutexName = TestMutex.Name }.FlushDelta(old);
         Assert(File.ReadAllText(path).Contains("RoomGuest"), "The old file holds the name");
 
         var delta = RunFight(out var client);
         var one = JsonConvert.DeserializeObject<CapturedCombatWorld>(JsonConvert.SerializeObject(delta.CombatWorld))!;
-        var store = new GameDatabaseStore(path) { GameTextMask = client.Engine.MaskGameText };
+        var store = new GameDatabaseStore(path) { MutexName = TestMutex.Name, GameTextMask = client.Engine.MaskGameText };
         store.FlushDelta(delta);
         store.FlushDelta(RunFight(out _));
         var messages = store.LoadCurrent().Monsters["id:170"].SpecialMessages;

@@ -1039,6 +1039,28 @@ public sealed class CapturedQuestReward
 
     /// <summary>v8: no request and no base value told the batch size, so the values may be a multiple of one turn-in.</summary>
     public bool BatchUnknown { get; set; }
+
+    /// <summary>
+    /// The server sometimes pays no reputation for a quest that has some (seen on 7 of 490 quests), so 0 is not proof that the
+    /// quest gives none: a known value stays. When a batch size is unknown, gold and XP tell the scale between the two
+    /// records; without one the value is not taken over.
+    /// </summary>
+    public void KeepReputationOf(CapturedQuestReward other)
+    {
+        if (Rep != 0 || other.Rep <= 0)
+            return;
+        int rep;
+        if (!BatchUnknown && !other.BatchUnknown)
+            rep = other.Rep;
+        else if (Storage.GameDatabaseMigrations.RewardMultiple(Gold, Exp, other.Gold, other.Exp) is >= 1 and var down && other.Rep % down == 0)
+            rep = other.Rep / down;
+        else if (Storage.GameDatabaseMigrations.RewardMultiple(other.Gold, other.Exp, Gold, Exp) is >= 1 and var up)
+            rep = other.Rep * up;
+        else
+            return;
+        Rep = rep;
+        FactionID = other.FactionID;
+    }
 }
 
 public sealed class CapturedSellPrice

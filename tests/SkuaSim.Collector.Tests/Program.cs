@@ -1119,6 +1119,29 @@ try
     GameDatabaseStore.MergeInto(rewardMerged, rewardDelta);
     Assert(rewardMerged.Quests[7277].ObservedReward!.Samples == 2 && rewardMerged.Quests[7277].ObservedReward!.Rep == 150 && rewardMerged.Factions.Count == 2,
         "Merge must keep the latest base reward, count samples and keep faction names");
+    // A later turn-in without reputation must not erase the known value (quests 922, 2082... lost theirs), in either merge order,
+    // in the engine itself, and with the batch size taken into account (2082: 3 turn-ins paid 2250, one pays 750).
+    GameDatabase Rewarded(int rep, int gold, int exp, bool unknown, int minute) => new()
+    {
+        Quests = { [2082] = new CapturedQuest { ID = 2082, ObservedReward = new CapturedQuestReward { Samples = 1, Rep = rep, FactionID = rep > 0 ? 17 : 0, Gold = gold, Exp = exp, BatchUnknown = unknown,
+            LastSeenUtc = new DateTime(2026, 12, 1, 0, minute, 0, DateTimeKind.Utc) } } }
+    };
+    CapturedQuestReward MergedReward(params GameDatabase[] parts)
+    {
+        var target = new GameDatabase();
+        foreach (var part in parts)
+            GameDatabaseStore.MergeInto(target, part);
+        return target.Quests[2082].ObservedReward!;
+    }
+    var paid = Rewarded(750, 2500, 550, false, 0);
+    var unpaid = Rewarded(0, 2500, 550, false, 5);
+    Assert(MergedReward(paid, unpaid) is { Rep: 750, FactionID: 17, Samples: 2 } && MergedReward(unpaid, paid) is { Rep: 750, FactionID: 17, Samples: 2 }, "A turn-in without reputation keeps the known value");
+    Assert(MergedReward(Rewarded(2250, 7500, 1650, true, 0), unpaid) is { Rep: 750, Gold: 2500, BatchUnknown: false }, "A total of unknown batch size is scaled by gold and XP");
+    Assert(MergedReward(Rewarded(750, 2500, 550, true, 0), Rewarded(0, 7500, 1650, true, 5)) is { Rep: 2250, Gold: 7500 }, "The scale also works upwards");
+    Assert(MergedReward(Rewarded(750, 2500, 551, true, 0), unpaid) is { Rep: 0 }, "Without a common scale the reputation is not guessed");
+    rewardEng.ProcessExtensionPacketJson("""{ "params": { "type": "json", "dataObj": {"QuestID":922,"msg":"","rewardObj":{"FactionID":13,"typ":"q","intCoins":0,"intExp":150,"iCP":0,"iRep":1000,"intGold":150},"sName":"Gift Horse","cmd":"ccqr","bSuccess":1} } }""");
+    rewardEng.ProcessExtensionPacketJson("""{ "params": { "type": "json", "dataObj": {"QuestID":922,"msg":"","rewardObj":{"typ":"q","intCoins":0,"intExp":150,"iCP":0,"intGold":150},"sName":"Gift Horse","cmd":"ccqr","bSuccess":1} } }""");
+    Assert(rewardEng.TakeDeltaSnapshot().Quests[922].ObservedReward is { Rep: 1000, FactionID: 13, Gold: 150, Samples: 2 }, "The engine keeps the reputation within one session");
 
     // (e2) Class points per kill (real addGoldExp sample, Arctic Wolf lv 15) and a sale paired with its request
     // (real sellItem response; the client request carries the item ID, CharItemID/iQtyNow are never stored).

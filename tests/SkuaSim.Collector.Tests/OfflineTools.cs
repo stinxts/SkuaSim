@@ -8,7 +8,8 @@ using SkuaSim.Collector.Storage;
 /// <summary>
 /// Developer modes of this runner, on files given by path:
 /// <c>--bench packet_schemas.json</c> (cost per packet), <c>--migrate copy-of-gamedata.json</c> (what a migration changes; never
-/// give it the live file) and <c>--replay archive-folder out.json</c> (the raw archive through the current parsers).
+/// give it the live file), <c>--restore-rep gamedata.json backup.json...</c> (gives quests whose reputation is 0 the value an
+/// older backup still has; run it once, with the game clients closed; <c>--copy</c> before the path: a copy, no shared lock) and <c>--replay archive-folder out.json</c> (the raw archive through the current parsers).
 /// </summary>
 internal static class OfflineTools
 {
@@ -18,6 +19,8 @@ internal static class OfflineTools
         {
             case ["--bench", var samples]: Bench(samples); return true;
             case ["--migrate", var copy]: Migrate(copy); return true;
+            case ["--restore-rep", "--copy", var target, .. var backups]: RestoreReputation(target, backups, TestMutex.Name); return true;
+            case ["--restore-rep", var target, .. var backups]: RestoreReputation(target, backups, GameDatabaseStore.DefaultMutexName); return true;
             case ["--replay", var archive, var output]:
                 File.WriteAllText(output, JsonConvert.SerializeObject(RawPacketReplay.Rebuild(archive), Formatting.Indented));
                 Console.WriteLine($"Written: {output}");
@@ -70,11 +73,31 @@ internal static class OfflineTools
         }
     }
 
+    private static void RestoreReputation(string target, string[] backups, string mutexName)
+    {
+        var store = new GameDatabaseStore(target, Array.Empty<string>()) { MutexName = mutexName };
+        var current = store.LoadCurrent();
+        var delta = new GameDatabase();
+        foreach (var path in backups)
+        {
+            var old = new GameDatabaseStore(path, Array.Empty<string>()) { MutexName = TestMutex.Name }.LoadCurrent(); // migrated in memory, so batch totals are already split
+            foreach (var (id, quest) in old.Quests)
+                if (quest.ObservedReward is { Rep: > 0 } known && current.Quests.GetValueOrDefault(id) is { ObservedReward.Rep: 0 } now)
+                {
+                    known.Samples = 0; // the same turn-ins are already counted
+                    delta.Quests[id] = new CapturedQuest { ID = id, Once = now.Once, Upgrade = now.Upgrade, LastSeenUtc = quest.LastSeenUtc, ObservedReward = known };
+                }
+        }
+        var after = store.FlushDelta(delta);
+        foreach (var id in delta.Quests.Keys.Order())
+            Console.WriteLine($"quest {id}: reputation 0 -> {after.Quests[id].ObservedReward!.Rep} (faction {after.Quests[id].ObservedReward!.FactionID})");
+    }
+
     private static void Migrate(string copy)
     {
         var before = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(copy))!;
         var watch = Stopwatch.StartNew();
-        var after = new GameDatabaseStore(copy).FlushDelta(new GameDatabase());
+        var after = new GameDatabaseStore(copy) { MutexName = TestMutex.Name }.FlushDelta(new GameDatabase());
         Console.WriteLine($"v{before.SchemaVersion} -> v{after.SchemaVersion} in {watch.Elapsed.TotalSeconds:F1} s; file {new FileInfo(copy).Length / 1e6:F1} MB; backups: {string.Join(", ", Directory.GetFiles(Path.GetDirectoryName(copy)!, "*backup*").Select(Path.GetFileName))}");
         Console.WriteLine(after.MigrationLog.LastOrDefault());
         Console.WriteLine($"quests {before.Quests.Count}/{after.Quests.Count}, monsters {before.Monsters.Count}/{after.Monsters.Count}, items {before.Items.Count}/{after.Items.Count}, classes {before.Classes.Count}/{after.Classes.Count}, shops {before.Shops.Count}/{after.Shops.Count}");
