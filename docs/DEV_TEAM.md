@@ -54,6 +54,12 @@ The director stops and asks the user before:
   - Run `dotnet build SkuaSim.slnx` (0 warnings) and the test runners your change touches.
   - If a test fails, fix and rerun, up to **5 attempts**. After the fifth, stop and report three things: what you
     tried, how you tried it, and your opinion on why it still fails.
+  - **Run tests in the foreground and wait for them.** Never leave a background process (test run, build, script)
+    running when you hand back: it wakes you again after the report and you send the same report several times. Before
+    the report, make sure every process you started has ended (kill your own leftovers by their PID).
+  - Run only the Core tests your change touches with `SKUASIM_CORE_ONLY` (for example `sampler`, `tiers`, `sharing`); the
+    whole Core suite (tens of minutes) is the director's job after the merge.
+- **One report.** Send the stage report once, at the end. Do not resend or summarize it again later.
 - **Worktree notes.**
   - `data/` is git-ignored, so a worktree has no `data\snapshots\`: the director runs `skuasim test scenarios` after
     the merge.
