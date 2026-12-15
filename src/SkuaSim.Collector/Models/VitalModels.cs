@@ -419,12 +419,27 @@ public sealed class CapturedTargetCountCell
 /// <summary>
 /// Own results in one room of a test map (<see cref="BenchMaps"/>), so the solo, farm and other-level rooms of the class
 /// sampler stay apart (the other fight counters mix every monster). Key of <see cref="CapturedClassProfile.BenchRooms"/>:
-/// "cell|MonID", e.g. "r4e|5139".
+/// "map|cell|MonID|w&lt;weaponItemId&gt;", e.g. "classhall|r4e|5139|w12345" (map lower-case; "w0" = weapon unknown), so the
+/// sampler's tests with different weapons stay apart. Files from before 1.14.0 hold "cell|MonID" keys: they still load and
+/// merge unchanged (the key is an opaque string; no schema change).
 /// </summary>
 public sealed class CapturedBenchRoom
 {
-    public static readonly HashSet<string> BenchMaps = new(StringComparer.OrdinalIgnoreCase) { "classhall" };
-    public const int MaxRooms = 16;
+    /// <summary>
+    /// THE list of maps whose rooms are split per monster and weapon. Edit here only.
+    /// PLACEHOLDER: "classhall" is the only confirmed map; the final class-sampler test maps are added by the director.
+    /// </summary>
+    public static readonly HashSet<string> BenchMaps = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "classhall",
+        // TODO(director): add the final sampler map names here.
+    };
+
+    /// <summary>~12 targets x 3 weapons x ~3 modes = 108 rooms per class, plus the legacy keys; one room is ~0.5 KB of JSON.</summary>
+    public const int MaxRooms = 128;
+
+    public static string RoomKey(string map, string cell, int monsterId, int weaponItemId) =>
+        $"{(map ?? string.Empty).ToLowerInvariant()}|{cell}|{monsterId}|w{Math.Max(0, weaponItemId)}";
 
     public string MonsterName { get; set; } = "";
     public int MonsterLevel { get; set; }
