@@ -30,7 +30,7 @@ dotnet run --project src\SkuaSim.UI
   they decide (0 all passed, 4 one failed; compile error stays 2). `skuasim test scenarios` runs every scenario with
   `script` + `asserts` as a regression suite (`Runtime/ScenarioAssertions.cs`, Core test 22).
 - `skuasim class-accuracy [--class X] [--holdout] [--out file.md]` compares each captured class's simulated DPS and skill uses with its
-  real fights (`Runtime/ClassAccuracy.cs`). Run it after any combat change: baseline 2026-12-13 (`--gamedata data\snapshots\2026-12-13\gamedata.json`) is 5 % median and 9 % mean error, 9 % and 13 % with `--holdout` (since 2026-12-14; each fight is the average of 5 fixed seeds, about 5-10 min per run).
+  real fights (`Runtime/ClassAccuracy.cs`). Run it after any combat change: baseline 2026-12-13 (`--gamedata data\snapshots\2026-12-13\gamedata.json`) is 6 % median and 8.9 % mean error, 10 % and 12.9 % with `--holdout` (since the stack/DoT timing of 2026-12-14, PLAN §3.2 item 6; unchanged by the clone fallback; each fight is the average of 5 fixed seeds, about 5-10 min per run).
 - `skuasim bug-report <diagnostic.json>` runs a diagnostic made in Skua by `tools\skua\SkuaSim_Diagnostic.cs` and writes the
   filled `docs\BUG_REPORT_TEMPLATE.md` (`Runtime/BugReportWriter.cs`). Core test 26 runs that Skua script inside the
   simulator, so a change to it must keep compiling against the real Skua DLLs and must never write the character name
