@@ -1580,21 +1580,24 @@ public class SkuaSimClassSample
             });
     }
 
-    /// <summary>Wears a weapon: the equip is asynchronous, so the inventory is read again for up to 5 s, and the equip is repeated once.</summary>
+    /// <summary>
+    /// Wears a weapon. CoreBots' Equip already tries 5 times (about 8 s); the inventory is then read again for up to 3 s,
+    /// because the equip is asynchronous. One call only, so a weapon that cannot be worn costs about 11 s, not more.
+    /// </summary>
     private static bool WearWeapon(int id)
     {
-        for (var attempt = 0; attempt < 2 && !Bot.ShouldExit; attempt++)
+        Core.Equip(id);
+        for (var i = 0; i < 12 && !Bot.ShouldExit; i++)
         {
-            Core.Equip(id);
-            for (var i = 0; i < 20 && !Bot.ShouldExit; i++)
-            {
-                if (Bot.Inventory.Items.Any(x => x.ID == id && x.Equipped))
-                    return true;
-                Bot.Sleep(250);
-            }
+            if (Bot.Inventory.Items.Any(x => x.ID == id && x.Equipped))
+                return true;
+            Bot.Sleep(250);
         }
         return Bot.Inventory.Items.Any(x => x.ID == id && x.Equipped);
     }
+
+    /// <summary>At most this many weapons are tried per weapon test, so the client never stands still long enough for a watchdog to step in.</summary>
+    private const int MaxWearTries = 3;
 
     /// <summary>
     /// Wears the weapon of a weapon test: of the inventory and the bank (<c>iRng</c> read as for <see cref="ChooseWeapons"/>;
@@ -1631,9 +1634,12 @@ public class SkuaSimClassSample
             Bot.Log($"[ClassSample] no {tier} weapon ({text}): {tier} weapon test skipped.");
             return false;
         }
-        // The best weapon that can be worn; one that cannot (Skua does not report it worn after two tries) is logged and the next is tried.
+        // The best weapon that can be worn; one that cannot is logged and the next is tried, at most MaxWearTries.
+        var tries = 0;
         foreach (var (item, range) in ordered)
         {
+            if (Bot.ShouldExit || tries++ >= MaxWearTries)
+                break;
             if (HasCombatBoost(item.Meta))
                 Bot.Log($"[ClassSample] {tier} weapon test: {item.Name} has a combat boost; used because no unboosted weapon of that range could be worn.");
             var fromBank = false;
@@ -1646,9 +1652,17 @@ public class SkuaSimClassSample
                 }
                 fromBank = true;
             }
+            // A weapon cannot be worn everywhere (in a house after the login or after a watchdog rescue the equip never shows up):
+            // change it in a private /classhall room.
+            if (!Bot.Inventory.IsEquipped(item.ID) && !string.Equals(Bot.Map.Name, LegacyMap, StringComparison.OrdinalIgnoreCase))
+            {
+                SetRoom(RegenRoom);
+                EnsureSoloRoom();
+                JumpToSafety();
+            }
             if (!WearWeapon(item.ID))
             {
-                Bot.Log($"[ClassSample] {tier} weapon test: could not wear {item.Name} (iRng {range}; member item {item.Upgrade}, player level {Bot.Player.Level}, member {Bot.Player.IsMember}): Skua did not show it worn after 2 tries; trying the next weapon.");
+                Bot.Log($"[ClassSample] {tier} weapon test: could not wear {item.Name} (iRng {range}; member item {item.Upgrade}, player level {Bot.Player.Level}, member {Bot.Player.IsMember}, map {Bot.Map.Name}): Skua did not show it worn; trying the next weapon.");
                 if (fromBank)
                     BankWeapon(item.ID);
                 continue;
