@@ -112,10 +112,11 @@ public class SkuaSimClassSample
     public bool DontPreconfigure = true;
     public List<IOption> Options = new()
     {
-        new Option<int>("MinutesPerPhase", "Minutes per phase", "Length of every phase below. With 3 minutes and the default phases a class takes about 25 minutes (7 phases). You can stop at any time: the next run continues where this one stopped.", 3),
+        new Option<int>("MinutesPerPhase", "Minutes per phase", "Length of every phase below. With 3 minutes and the default phases a class takes about 39 minutes (13 phases: 5 + 4 + 4; a hard boss phase ends at the first death). You can stop at any time: the next run continues where this one stopped.", 3),
         new Option<bool>("WeaponTests", "Weapon tests (fixed, medium, high)", "On: every class fights the target phases below three times, with your fixed-damage weapon (iRng 5 or less), a medium one (iRng 20 to 60) and a high one (iRng 80 or more), taken from the inventory or the bank. A test without such a weapon is skipped. Off: the older /classhall dummy phases further down are used instead.", true),
-        new Option<bool>("TargetPack", "Farm pack", "One phase per weapon test: farm rotation against the first reachable pack of the target list (see the Targets table in the script).", true),
-        new Option<bool>("TargetBoss", "Boss", "One phase per weapon test: solo rotation against the first reachable boss of the target list.", true),
+        new Option<bool>("TargetPack", "Farm pack", "One phase per weapon test: farm rotation against a pack of the target list (see the Targets table in the script), from a class-specific start on.", true),
+        new Option<bool>("TargetBoss", "Bosses", "Two phases per weapon test: solo rotation against two bosses of the target list, from a class-specific start on.", true),
+        new Option<bool>("TargetHard", "Hard boss", "One phase per weapon test, only for a class that did not die in the phases before: a boss that hits hard; the phase ends at the first death.", true),
         new Option<bool>("RegenPhase", "HP and mana return", "One phase per class (with the fixed-damage weapon only), split in 5 steps: auto attack only, in combat without attacking, idle, resting by request, resting with Skua's Rest packets option.", true),
         new Option<bool>("MainPhase", "Old /classhall: 1 target", "Only with Weapon tests off. One phase: solo rotation against the Testing Dummy.", true),
         new Option<bool>("UltraPhase", "Old /classhall: Ultra Dummy", "Only with Weapon tests off. One phase: solo rotation against the Ultra Dummy, which hits very hard (dying there is normal).", true),
@@ -168,22 +169,38 @@ public class SkuaSimClassSample
     private sealed record Target(string Key, string Map, string Cell, string Pad, int[] Ids, ClassType Type);
 
     /// <summary>
-    /// THE target table, the only place to change targets. Per kind, ordered from the softest (first = tried first; the
-    /// entry after it is what a class that died gets next). Cells, pads and MonMapIDs come from docs/research/SAMPLER_*.md and
-    /// the Collector's data. PLACEHOLDER entries until docs/research/SAMPLER_TARGETS_SOFT.md is settled. Every Map here must
-    /// be in the Collector's CapturedBenchRoom.BenchMaps (Core test 29 checks it by reading this file).
+    /// THE target table, the only place to change targets. Per kind, ordered from the softest. Cells, pads and MonMapIDs come
+    /// from docs/research/SAMPLER_TARGETS_SOFT.md and the Collector's data. A pad that no player was seen to use is "Spawn"
+    /// (Skua's default pad). Every Map here must be in the Collector's CapturedBenchRoom.BenchMaps (Core test 29 checks it by
+    /// reading this file). Never send the bot to timekeep r9, fireavatar r5/r9.
     /// </summary>
     private static readonly Dictionary<string, Target[]> Targets = new()
     {
         ["pack"] = new Target[]
         {
+            new("hydrachallenge-h65", "hydrachallenge", "h65", "Spawn", new[] { 23, 24, 25 }, ClassType.Farm),
+            new("hydrachallenge-h75", "hydrachallenge", "h75", "Spawn", new[] { 26, 27, 28 }, ClassType.Farm),
+            new("hydrachallenge-h85", "hydrachallenge", "h85", "Spawn", new[] { 29, 30, 31 }, ClassType.Farm),
+            new("timekeep-r3", "timekeep", "r3", "Left", new[] { 4, 5, 6 }, ClassType.Farm),
+            new("fireavatar-r3", "fireavatar", "r3", "Spawn", new[] { 6, 7, 8 }, ClassType.Farm),
             new("icestormunder-r2", "icestormunder", "r2", "Top", Enumerable.Range(1, 15).ToArray(), ClassType.Farm),
             new("ruinedcrown-r6", "ruinedcrown", "r6", "Left", new[] { 9, 10, 11 }, ClassType.Farm),
         },
         ["boss"] = new Target[]
         {
+            new("sloth-r13a", "sloth", "r13a", "Left", new[] { 27 }, ClassType.Solo),
+            new("noxustower-r15", "noxustower", "r15", "Left", new[] { 37 }, ClassType.Solo),
+            new("dreadrock-r8", "dreadrock", "r8", "Spawn", new[] { 13 }, ClassType.Solo),
+            new("lust-r14", "lust", "r14", "Left", new[] { 27 }, ClassType.Solo),
+            new("greed-r16", "greed", "r16", "Left", new[] { 28 }, ClassType.Solo),
+            new("magnumopus-r2", "magnumopus", "r2", "Bottom", new[] { 1 }, ClassType.Solo),
+        },
+        // Only for a class that did not die in any earlier phase of its weapon test; the phase ends at its first death.
+        ["hard"] = new Target[]
+        {
             new("legionarena-boss", "legionarena", "Boss", "Left", new[] { 10 }, ClassType.Solo),
-            new("ultraalteon-r10", "ultraalteon", "r10", "Left", new[] { 1 }, ClassType.Solo),
+            new("underlair-r7", "underlair", "r7", "Left", new[] { 17 }, ClassType.Solo),
+            new("icewing-enter", "icewing", "Enter", "Spawn", new[] { 1 }, ClassType.Solo),
         },
     };
 
@@ -192,6 +209,8 @@ public class SkuaSimClassSample
     {
         new("pack1", "TargetPack", "pack", "", "", ClassType.Farm, Kind: "pack"),
         new("boss1", "TargetBoss", "boss", "", "", ClassType.Solo, Kind: "boss"),
+        new("boss2", "TargetBoss", "boss", "", "", ClassType.Solo, Kind: "boss"),
+        new("hard1", "TargetHard", "hard", "", "", ClassType.Solo, Kind: "hard"),
     };
 
     /// <summary>Where the HP and mana step and the Reload phase fight: the first pack target (a soft one).</summary>
@@ -457,8 +476,7 @@ public class SkuaSimClassSample
     /// <summary>The phases each weapon test runs per class and the time they need, once at the start.</summary>
     private void LogPlan()
     {
-        var targets = TargetPhases.Count(p => _optionOn(p.Option));
-        var perClass = Tiers.Select(t => targets + (t == Tiers[0] && _regen ? 1 : 0)).ToList();
+        var perClass = Tiers.Select(t => TargetPhases.Count(p => _optionOn(p.Option)) + (t == Tiers[0] && _regen ? 1 : 0)).ToList();
         Bot.Log($"[ClassSample] Weapon tests: {string.Join(", ", Tiers.Select((t, i) => $"{t} {perClass[i]} phases"))} per class; " +
                 $"{perClass.Sum()} phases, about {perClass.Sum() * _phaseSeconds / 60.0:0} min per class at {_phaseSeconds / 60} min per phase (plus switching).");
     }
@@ -728,7 +746,7 @@ public class SkuaSimClassSample
             return;
         try
         {
-            Fight(run, phase, _phaseSeconds - run.Before);
+            Fight(run, phase, _phaseSeconds - run.Before, phase.Kind == "hard" ? () => run.Deaths > 0 : null);
         }
         finally
         {
@@ -736,40 +754,66 @@ public class SkuaSimClassSample
             run.Clock.Stop();
             if (run.FirstDeathAt != null)
                 record["firstDeathSeconds"] = run.FirstDeathAt;
-            SavePhase(unit, phase.Label, record, run, start, FightResult(run));
-            if (target != null && run.Deaths > 0 && !Bot.ShouldExit)
-                NextTargetAfterDeath(name, rank, phase.Kind!, chosenIndex);
+            SavePhase(unit, phase.Label, record, run, start, FightResult(run, phase.Kind == "hard"));
+            if (target != null && !Bot.ShouldExit)
+                AfterTargetPhase(name, rank, phase.Kind!, chosenIndex, run.Deaths > 0);
         }
     }
 
-    private static string TargetStateKey(string name, int rank, string kind) => $"{name}|{rank}|{kind}";
+    private string TargetStateKey(string name, int rank, string kind) => $"{name}|{rank}|{_tier}|{kind}";
 
-    /// <summary>The list position this account's class starts at for a kind (0 = the first, softest target).</summary>
-    private int TargetStart(string name, int rank, string kind) =>
-        Math.Clamp((int?)Peek("targets")?[TargetStateKey(name, rank, kind)] ?? 0, 0, Targets[kind].Length - 1);
-
-    /// <summary>A death in a phase: the class's next phase of this kind uses the next target of the list (the last one repeats).</summary>
-    private void NextTargetAfterDeath(string name, int rank, string kind, int usedIndex)
+    /// <summary>FNV-1a of the class name: the same on every PC and run (string.GetHashCode is randomized per process).</summary>
+    private static int StableIndex(string text, int count)
     {
-        var next = Math.Min(usedIndex + 1, Targets[kind].Length - 1);
-        if (next != TargetStart(name, rank, kind))
-            Update(() => Mine("targets")[TargetStateKey(name, rank, kind)] = next);
+        var hash = 2166136261u;
+        foreach (var c in text.ToLowerInvariant())
+            hash = (hash ^ c) * 16777619u;
+        return (int)(hash % (uint)count);
     }
+
+    /// <summary>
+    /// The list position the class's next phase of this kind starts at: its own start (a stable hash of the class name, so the
+    /// classes spread over the list) the first time, then the position after the last one used, or the softest (0) after a death.
+    /// Hard targets always start at the first.
+    /// </summary>
+    private int TargetStart(string name, int rank, string kind)
+    {
+        var length = Targets[kind].Length;
+        var saved = (int?)Peek("targets")?[TargetStateKey(name, rank, kind)];
+        return kind == "hard" ? 0 : Math.Clamp(saved ?? StableIndex(name, length), 0, length - 1);
+    }
+
+    /// <summary>After a phase: a death sends the next phase of this kind back to the softest target, else on to the next one.</summary>
+    private void AfterTargetPhase(string name, int rank, string kind, int usedIndex, bool died)
+    {
+        var next = died ? 0 : (usedIndex + 1) % Targets[kind].Length;
+        Update(() =>
+        {
+            Mine("targets")[TargetStateKey(name, rank, kind)] = next;
+            if (died)
+                Mine("targets")[$"{name}|{rank}|{_tier}|died"] = true;
+        });
+    }
+
+    private bool DiedInThisTest(string name, int rank) => (bool?)Peek("targets")?[$"{name}|{rank}|{_tier}|died"] == true;
 
     private readonly HashSet<string> _unreachable = new();
 
     /// <summary>
-    /// The first reachable target of the kind, from the class's list position on (<see cref="TargetStart"/>). Each is entered
-    /// with <see cref="PrepareTarget"/>; one that cannot be entered is logged, remembered for this run and skipped. Phase null =
-    /// none reachable. The reason is recorded in the phase.
+    /// The first reachable target of the kind, from the class's list position on (<see cref="TargetStart"/>, wrapping round
+    /// the list). Each is entered with <see cref="PrepareTarget"/>; one that cannot be entered is logged, remembered for this
+    /// run and skipped. Phase null = none reachable (or, for the hard kind, the class died earlier). The reason is recorded.
     /// </summary>
     private (FightPhase? Phase, int Index, string Reason) ChooseTarget(string name, int rank, string kind, FightPhase slot)
     {
+        if (kind == "hard" && DiedInThisTest(name, rank))
+            return (null, 0, "the class died in an earlier phase of this weapon test");
         var list = Targets[kind];
         var start = TargetStart(name, rank, kind);
         var notes = new List<string>();
-        for (var i = start; i < list.Length && !Bot.ShouldExit; i++)
+        for (var n = 0; n < list.Length && !Bot.ShouldExit; n++)
         {
+            var i = (start + n) % list.Length;
             var t = list[i];
             if (_unreachable.Contains(t.Key))
             {
@@ -780,9 +824,9 @@ public class SkuaSimClassSample
             var problem = PrepareTarget(phase);
             if (problem == null)
             {
-                var reason = i == 0 ? "first target of the list"
-                    : start > 0 && notes.Count == 0 ? "the class died in an earlier phase of this kind: next target of the list"
-                    : "earlier targets not reachable: " + string.Join("; ", notes);
+                var reason = notes.Count > 0 ? "earlier targets not reachable: " + string.Join("; ", notes)
+                    : i == 0 ? "softest target of the list (first run, or after a death)"
+                    : $"list position {i}: the class's start or the one after its last phase";
                 return (phase, i, reason);
             }
             _unreachable.Add(t.Key);
@@ -792,8 +836,9 @@ public class SkuaSimClassSample
         return (null, 0, notes.Count == 0 ? "no target" : string.Join("; ", notes));
     }
 
-    private (string Status, string? Reason) FightResult(PhaseRun run) =>
+    private (string Status, string? Reason) FightResult(PhaseRun run, bool endsAtDeath = false) =>
         run.Before + run.Clock.Elapsed.TotalSeconds >= _phaseSeconds ? ("done", null)
+        : endsAtDeath && run.Deaths > 0 ? ("done", $"the class died after {run.FirstDeathAt} s (hard target: the phase ends at the first death)")
         : Bot.ShouldExit ? ("partial", Stopped)
         : run.Deaths >= DeathsExcuseCap ? ("done", $"{CapReached} after {run.Deaths} deaths")
         : ("partial", CapReached);

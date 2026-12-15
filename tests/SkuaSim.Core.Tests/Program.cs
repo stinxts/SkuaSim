@@ -2290,40 +2290,68 @@ internal static class CoreTests
             Items = ranges.ToDictionary(r => r.Id.ToString(), r => new { ID = r.Id, r.Name, Category = "Sword", ItemGroup = "Weapon", ItemRange = r.Range })
         }));
         ItemSetup Weapon((int Id, string Name, int Range) r, bool equipped = false) => new() { Name = r.Name, Id = r.Id, Category = "Sword", Equipped = equipped };
-        Scenario Make(string progress, params (int Id, string Name, int Range)[] owned)
+        Scenario Make(string progress, string[] missingMaps, params (int Id, string Name, int Range)[] owned)
         {
             var s = ClassSampleScenario(progress, true, 120, ("WeaponTests", true), ("WeaponPass", false), ("RegenPhase", false));
             s.Player.Invulnerable = true;
             foreach (var w in owned) s.Inventory.Add(Weapon(w));
-            MonsterSetup M(string name, string cell, int count) => new() { Name = name, Cell = cell, Count = count, MaxHP = 50_000_000, Level = 60 };
-            s.Maps["icestormunder"] = new MapSetup { Cells = new() { "Enter", "Spawn", "r2" }, Monsters = new() { M("Frost Spirit", "r2", 15) } };
-            s.Maps["ruinedcrown"] = new MapSetup { Cells = new() { "Enter", "Spawn", "r6" }, Monsters = new() { M("Frenzied Mana", "r6", 11) } };
-            s.Maps["legionarena"] = new MapSetup { Cells = new() { "Enter", "Spawn", "Boss" }, Monsters = new() { M("Filler", "Boss", 9), M("Legion Fiend Rider", "Boss", 1) } };
-            s.Maps["ultraalteon"] = new MapSetup { Cells = new() { "Enter", "Spawn", "r10" }, Monsters = new() { M("Ultra Chaos Alteon", "r10", 1) } };
+            // The script's target table: monsters get MapIDs 1, 2, 3... per map in list order, so earlier ids are filled with dummies.
+            var table = new (string Map, string Cell, string Name, int FirstId, int Count)[]
+            {
+                ("hydrachallenge", "h65", "Hydra Head 65", 23, 3), ("hydrachallenge", "h75", "Hydra Head 75", 26, 3), ("hydrachallenge", "h85", "Hydra Head 85", 29, 3),
+                ("timekeep", "r3", "Decaying Locust", 4, 3), ("fireavatar", "r3", "Shadefire Major", 6, 3), ("icestormunder", "r2", "Frost Spirit", 1, 15),
+                ("ruinedcrown", "r6", "Frenzied Mana", 9, 3), ("sloth", "r13a", "Phlegnn", 27, 1), ("noxustower", "r15", "General Goldhammer", 37, 1),
+                ("dreadrock", "r8", "Azal the Infernal", 13, 1), ("lust", "r14", "Lascivia", 27, 1), ("greed", "r16", "Goregold", 28, 1),
+                ("magnumopus", "r2", "Flame of the Beyond", 1, 1), ("legionarena", "Boss", "Legion Fiend Rider", 10, 1),
+                ("underlair", "r7", "ArchFiend DragonLord", 17, 1), ("icewing", "Enter", "Warlord Icewing", 1, 1)
+            };
+            foreach (var group in table.Where(t => !missingMaps.Contains(t.Map)).GroupBy(t => t.Map))
+            {
+                var map = new MapSetup { Cells = new() { "Enter", "Spawn" }, Monsters = new() };
+                var next = 1;
+                foreach (var t in group.OrderBy(t => t.FirstId))
+                {
+                    if (t.FirstId > next)
+                        map.Monsters.Add(new() { Name = "Filler", Cell = "Enter", Count = t.FirstId - next, MaxHP = 1_000, Level = 5 });
+                    if (!map.Cells.Contains(t.Cell))
+                        map.Cells.Add(t.Cell);
+                    map.Monsters.Add(new() { Name = t.Name, Cell = t.Cell, Count = t.Count, MaxHP = 50_000_000, Level = 60 });
+                    next = t.FirstId + t.Count;
+                }
+                s.Maps[group.Key] = map;
+            }
             return s;
         }
         SimulationReport Run(Scenario s) => runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = s, GameDataPath = data });
         var progress = Path.Combine(dir, "progress.json");
-        var report = Run(Make(progress, ranges));
+        var report = Run(Make(progress, [], ranges));
         var text = LogText(report);
         var file = ClassSampleProgress(progress);
         var keys = file.GetProperty("entries").EnumerateObject().Select(p => p.Name).ToList();
         Assert(keys.Any(k => k.EndsWith("|tfixed")) && keys.Any(k => k.EndsWith("|tmedium")) && keys.Any(k => k.EndsWith("|thigh")),
             "Each weapon test keeps its own entries: " + string.Join(", ", keys.Take(12)));
-        var tiers = file.GetProperty("entries").EnumerateObject().Where(p => p.Value.TryGetProperty("tier", out _))
-            .ToDictionary(p => p.Name, p => (Tier: p.Value.GetProperty("tier").GetString(), Weapon: p.Value.TryGetProperty("weaponId", out var w) ? w.GetInt32() : 0));
-        Assert(tiers.Values.Any(v => v.Tier == "fixed" && v.Weapon == 990701) && tiers.Values.Any(v => v.Tier == "medium" && v.Weapon == 990702)
-            && tiers.Values.Any(v => v.Tier == "high" && v.Weapon == 990703), "Phase records carry the tier and the weapon picked by iRng");
-        Assert(file.GetProperty("entries").EnumerateObject().Any(p => p.Value.TryGetProperty("target", out _) && p.Value.TryGetProperty("selectorReason", out _)),
-            "Fight phases record the chosen target and why");
+        System.Text.Json.JsonElement[] Phases(System.Text.Json.JsonElement f) => f.GetProperty("entries").EnumerateObject()
+            .Where(e => e.Value.TryGetProperty("phases", out _)).SelectMany(e => e.Value.GetProperty("phases").EnumerateObject().Select(p => p.Value)).ToArray();
+        var fights = Phases(file).Where(v => v.TryGetProperty("tier", out _) && v.TryGetProperty("target", out _)).ToArray();
+        var tiers = fights.Select(v => (Tier: v.GetProperty("tier").GetString(), Weapon: v.GetProperty("weaponId").GetInt32(), Range: v.GetProperty("weaponRange").GetInt32())).Distinct().ToList();
+        Assert(tiers.Contains(("fixed", 990701, 3)) && tiers.Contains(("medium", 990702, 33)) && tiers.Contains(("high", 990703, 90)),
+            "Phase records carry the tier, the weapon and its iRng, picked by iRng: " + string.Join(", ", tiers) + " | log " + text[..Math.Min(text.Length, 1500)]);
+        Assert(fights.All(v => v.TryGetProperty("selectorReason", out _) && v.TryGetProperty("kind", out _)), "Fight phases record the chosen target and why");
+        var kinds = fights.Select(v => v.GetProperty("kind").GetString()).GroupBy(k => k).ToDictionary(g => g.Key!, g => g.Count());
+        Assert(kinds.GetValueOrDefault("pack") == 3 && kinds.GetValueOrDefault("boss") == 6 && kinds.GetValueOrDefault("hard") == 3, "Per weapon test: 1 pack, 2 bosses, 1 hard phase: " + string.Join(", ", kinds));
         // Without a medium and a high weapon those two tests are skipped and logged, not farmed for.
         var onlyFixed = Path.Combine(dir, "progress_fixed.json");
-        var r2 = Run(Make(onlyFixed, ranges[0]));
+        var r2 = Run(Make(onlyFixed, [], ranges[0]));
         var t2 = LogText(r2);
         Assert(t2.Contains("no medium weapon") && t2.Contains("no high weapon"), "A missing tier is logged and skipped: " + t2[..Math.Min(t2.Length, 300)]);
         var keys2 = ClassSampleProgress(onlyFixed).GetProperty("entries").EnumerateObject().Select(p => p.Name).ToList();
         Assert(!keys2.Any(k => k.EndsWith("|tmedium") || k.EndsWith("|thigh")), "No entries for a skipped tier");
-        Console.WriteLine($"   OK: TIERS {keys.Count} entries, weapons by iRng {string.Join(",", tiers.Values.Select(v => v.Tier + ":" + v.Weapon).Distinct())}; missing tiers skipped");
+        // The first hard target is not there: logged and skipped, the next one is used.
+        var noLegion = Path.Combine(dir, "progress_nolegion.json");
+        var r3 = Run(Make(noLegion, ["legionarena"], ranges[0]));
+        var hardRecord = Phases(ClassSampleProgress(noLegion)).Where(v => v.TryGetProperty("target", out var t) && t.GetString() == "underlair-r7").ToList();
+        Assert(LogText(r3).Contains("target legionarena-boss skipped") && hardRecord.Count > 0, "An unreachable hard target is skipped and the next one used");
+        Console.WriteLine($"   OK: TIERS {keys.Count} entries, weapons by iRng {string.Join(",", tiers.Select(v => v.Tier + ":" + v.Weapon))}; missing tiers skipped");
     }
 
     private static void TestClassSampleWeaponPass(SimulationRunner runner, string tempDir)
