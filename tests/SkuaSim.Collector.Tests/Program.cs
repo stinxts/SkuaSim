@@ -956,7 +956,7 @@ try
     var v2Store = new GameDatabaseStore(v2Path) { MutexName = TestMutex.Name, QuestHintsProvider = () => hints };
     var migrated = v2Store.FlushDelta(new GameDatabase());
     var mv = migrated.Monsters["id:700"];
-    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 8, "Database must be migrated v1->v2->v3->v4->v5->v6->v7->v8 with one log entry per step");
+    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 9, "Database must be migrated v1->v2->v3->v4->v5->v6->v7->v8 with one log entry per step");
     Assert(mv.Drops[4].RateSource == DropRates.SourceLegacy && mv.Drops[3].RateSource == DropRates.SourceNone,
         "Migrated rates are legacy (an unverified one has no source)");
     Assert(v2Store.LastMigrationBackupPath != null && File.Exists(v2Store.LastMigrationBackupPath) &&
@@ -1091,7 +1091,7 @@ try
     var v3Store = new GameDatabaseStore(v3Path) { MutexName = TestMutex.Name };
     var mergedV3 = v3Store.FlushDelta(v3Delta);
     var mm = mergedV3.Monsters["id:901"].Drops[77002];
-    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 7 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
+    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 8 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
         "A v2 file must be backed up and migrated to v3, then v4 and v5");
     Assert(mm.EligibleKills == 20 && mm.EstimatedDropChance is { } mmRate && Math.Abs(mmRate - 0.5) < 0.001,
         $"Legacy per-quest counts must not be summed (eligible={mm.EligibleKills}, chance={mm.EstimatedDropChance})");
@@ -1575,7 +1575,7 @@ try
         ap.StatsByProfile["L99|R10|ok"] = new CapturedLevelStatSnapshot { Level = 99, Strength = 400, Intellect = 120, Endurance = 300, Dexterity = 200, Wisdom = 100, Luck = 50 };
         v4.Classes["ArchPaladin"] = ap;
         var log = GameDatabaseMigrations.MigrateToCurrent(v4, null);
-        Assert(v4.SchemaVersion == GameDatabase.CurrentSchemaVersion && log.Count == 5 && log[0].Contains("removed 2 stat snapshot") &&
+        Assert(v4.SchemaVersion == GameDatabase.CurrentSchemaVersion && log.Count == 6 && log[0].Contains("removed 2 stat snapshot") &&
                ap.StatsByLevel.Keys.SequenceEqual(new[] { 99 }) && ap.StatsByProfile.Keys.SequenceEqual(new[] { "L99|R10|ok" }),
             $"v4->v5 removes only the partial-packet snapshots (a single 0 stays); log: {string.Join(" | ", log)}");
         Console.WriteLine("   OK: partial stu packets merge into the full state, every stu key kept, 2 bad v4 snapshots removed");
@@ -1912,8 +1912,8 @@ try
             "Merging adds counters and appends samples; the aggregate stays sample-free");
         var fileText = File.ReadAllText(v6Path);
         Assert(fileText.Contains("\"CritSamples\": [854,1195,1195,854,1195,1195]") && fileText.Contains("\"Ref\": \"aa\"") &&
-               fileText.Contains("\"SchemaVersion\": 9") && !fileText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(fileText, @"(?<![0-9.])4242(?![0-9])"),
-            "gamedata.json: compact sample lists, sAct keys, schema v9, no player name or entity ID");
+               fileText.Contains("\"SchemaVersion\": 10") && !fileText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(fileText, @"(?<![0-9.])4242(?![0-9])"),
+            "gamedata.json: compact sample lists, sAct keys, schema v10, no player name or entity ID");
         var reread = new GameDatabaseStore(v6Path) { MutexName = TestMutex.Name }.LoadCurrent().Classes["Sample Caster"].SkillCombatByProfile.Values.Single();
         Assert(reread.ByActRef["aa"].CritSamples!.Count == 6 && reread.HotTicks.Samples!.SequenceEqual(new[] { 954, 954 }),
             "Compact sample lists read back");
@@ -1942,7 +1942,7 @@ try
         oldCls.StatsByLevel[60] = new CapturedLevelStatSnapshot { Level = 60, Strength = 100, Intellect = 100, Endurance = 100, Dexterity = 100, Wisdom = 100, Luck = 100 };
         v5.Classes["Old"] = oldCls;
         var v6Log = GameDatabaseMigrations.MigrateToCurrent(v5, null);
-        Assert(v5.SchemaVersion == 9 && v6Log.Count == 4 && v6Log[0].Contains("v5->v6: no records removed") &&
+        Assert(v5.SchemaVersion == GameDatabase.CurrentSchemaVersion && v6Log.Count == 5 && v6Log[0].Contains("v5->v6: no records removed") &&
                oldCls.SkillCombat != null && oldCls.SkillCombatByProfile != null && oldCls.Combat.Hits == 7 && oldCls.StatsByLevel.Count == 1,
             $"v5->v6 only adds empty buckets; log: {string.Join(" | ", v6Log)}");
 
@@ -2166,8 +2166,15 @@ try
         var a3 = B(ManaCauses.CastPrefix + "a3");
         Assert(a2.Samples == 1 && a2.DeltaSum == -29 && a2.Events == 2 && a2.Crits == 2 && a3.Samples == 1 && a3.DeltaSum == -9 && a3.Events == 1,
             $"Own casts per actRef: a2 -29 (2 results, 2 crits), a3 -9; got a2 {a2.Samples}/{a2.DeltaSum}/{a2.Events}/{a2.Crits}, a3 {a3.Samples}/{a3.DeltaSum}");
-        Assert(!mana.ByCause.ContainsKey(ManaCauses.CastPrefix + "p3") && !mana.ByCause.ContainsKey(ManaCauses.Mixed) &&
-               mana.ByCause.Values.Sum(b => b.Samples) == 9,
+        // v10: the p3 proc that ended at the maximum is censored in its own bucket (no exact sample); the aa packet with no
+        // intMP is an implicit zero delta of cast:aa.
+        var p3 = B(ManaCauses.CastPrefix + "p3");
+        var aaCast = B(ManaCauses.CastPrefix + "aa");
+        Assert(p3.Samples == 0 && p3.CensoredSamples == 1 && p3.CensoredDeltaSum == 100 - 75 && p3.CensoredElapsedMs == 1000,
+            $"An interval that ends at the maximum is censored in its cause bucket (lower bound 25); got {p3.CensoredSamples}/{p3.CensoredDeltaSum}/{p3.CensoredElapsedMs}");
+        Assert(aaCast.Samples == 1 && aaCast.ImplicitUnchanged == 1 && aaCast.Unchanged == 1 && aaCast.ElapsedMs == 0 && aaCast.Events == 2 && aaCast.Crits == 1,
+            "An own auto attack with no intMP is filed as an implicit zero delta with no elapsed time");
+        Assert(!mana.ByCause.ContainsKey(ManaCauses.Mixed) && mana.ByCause.Values.Sum(b => b.Samples) == 10,
             $"Every paired interval below the maximum is in exactly one bucket; got [{string.Join(", ", mana.ByCause.Select(p => $"{p.Key}:{p.Value.Samples}"))}]");
 
         // A cast and a hit taken in one packet are "mixed"; death and a class change restart the series.
@@ -2235,7 +2242,7 @@ try
         File.WriteAllText(oldClassPath, oldJson.ToString());
         var oldRead = GameDatabaseStore.ReadSharedFile(oldClassPath);
         Assert(oldRead.Classes["Mana Sample"].Mana is { Observations: 0 } && oldRead.Classes["Mana Sample"].ManaByProfile.Count == 0 &&
-               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 9,
+               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 10,
             "Additive: a schema 6 file without mana data loads with empty mana buckets (no schema bump)");
 
         // uotls: the own player's update is read for mana and sampled in full with "unm" redacted; another player's is not.
@@ -2381,7 +2388,7 @@ try
                a2.ByHpPercent.Keys.SequenceEqual(new[] { 80 }) && a2.ByOwnHpRatio[0].DeltaSum == -20 && a2.AllAvoided.Samples == 0,
             "A party heal deals no damage (negative hp is healing): ratio 0, not all-avoided");
         Assert(byCause.Where(p => p.Key != ManaCauses.Taken && !p.Key.StartsWith(ManaCauses.CastPrefix)).All(p => p.Value.Context == null) &&
-               !byCause.ContainsKey(ManaCauses.CastPrefix + "p3") &&
+               (!byCause.TryGetValue(ManaCauses.CastPrefix + "p3", out var p3AtMax) || (p3AtMax.Samples == 0 && p3AtMax.CensoredSamples > 0)) &&
                cls.ManaByProfile.Values.SelectMany(m => m.ByCause.Values).All(b => b.Context == null),
             "Only cast/taken buckets of the class aggregate carry a context (not quiet buckets, not profiles, not intervals at the maximum)");
         // v7: the raw tuple of a single-result cast [damage, own HP max, crit, delta, $cmc x1000 (-1 unknown), target HP max]
@@ -2397,7 +2404,7 @@ try
         var ctxSchemaPath = Path.Combine(tempDir, "mana_context_schemas.json");
         eng.SchemaSampler.FlushToFiles(ctxSchemaPath);
         var ctxCounts = (JObject)JObject.Parse(File.ReadAllText(ctxSchemaPath))["CommandCounts"]!;
-        Assert(ctxCounts.Value<long>("mana:selfResultType:hit") == 1 && ctxCounts.Value<long>("mana:selfResultType:crit") == 2 &&
+        Assert(ctxCounts.Value<long>("mana:selfResultType:hit") == 1 && ctxCounts.Value<long>("mana:selfResultType:crit") == 3 &&
                ctxCounts.Properties().Count(p => p.Name.StartsWith("mana:selfResultType:")) == 2,
             $"Own cast result types are counted per classified interval (a1 hit, a2 two crits); got {string.Join(", ", ctxCounts.Properties().Where(p => p.Name.StartsWith("mana:")).Select(p => $"{p.Name}={p.Value}"))}");
 
@@ -2430,7 +2437,7 @@ try
         File.WriteAllText(oldPath, oldJson.ToString());
         var oldRead = GameDatabaseStore.ReadSharedFile(oldPath);
         Assert(oldRead.Classes["Mana Context"].Mana.ByCause[ManaCauses.Taken] is { Samples: 4, Context: null } &&
-               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 9,
+               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 10,
             "Additive: a 1.8.0 file without contexts loads unchanged (schema stays 6)");
 
         // Bounds: cost states, cell histograms, and hand-edited keys mapped back onto the grid.
@@ -2697,7 +2704,7 @@ try
                    bVhl.SkillCombat.ByActRef["aa"].CritByChance![25] is { Results: 6, Crits: 2 } &&
                    bVhl.SkillCombat.DotTicksByAura!["Soul Breach"].Ticks == 4 && bVhl.ClassCategory == "M1" &&
                    db.Classes["Mage"].ClassCategory == "C1" &&
-                   db.Monsters["id:170"].Drops[898].GroupReceipt!["3:2:3"] == 1 && db.SchemaVersion == 9,
+                   db.Monsters["id:170"].Drops[898].GroupReceipt!["3:2:3"] == 1 && db.SchemaVersion == GameDatabase.CurrentSchemaVersion,
                 $"Two runs add up; category, receipts and new counters survive the file; got fights {bVhl.SkillCombat.Fights?.Fights}");
         }
         var bText = File.ReadAllText(bStorePath);
@@ -2775,9 +2782,9 @@ try
         At(1, Quiet(4500, 60, 1));      // at the max: in no bucket
         var v = eng.TakeDeltaSnapshot().Classes["Regen Sample"].Vitals!;
         CapturedHpBucket Hp(string cause) => v.HpByCause.GetValueOrDefault(cause) ?? new CapturedHpBucket();
-        Assert(v is { HpObservations: 8, HpUnpaired: 1, HpEndedAtMax: 1, MaxHpSeen: 4500, RestRequests: 0 } && v.HpByCause.Count == 6 &&
-               v.HpByCause.Values.Sum(b => b.Samples) == 6,
-            $"8 values: 1 first, 1 at the maximum, 6 in one bucket each; got {v.HpObservations}/{v.HpUnpaired}/{v.HpEndedAtMax} [{string.Join(", ", v.HpByCause.Keys)}]");
+        Assert(v is { HpObservations: 8, HpUnpaired: 1, HpEndedAtMax: 1, MaxHpSeen: 4500, RestRequests: 0 } && v.HpByCause.Count == 7 &&
+               v.HpByCause.Values.Sum(b => b.Samples) == 6 && Hp(HpCauses.QuietIdle) is { CensoredSamples: 1, CensoredDeltaSum: > 0 },
+            $"8 values: 1 first, 1 at the maximum (censored in its cause, v10), 6 in one bucket each; got {v.HpObservations}/{v.HpUnpaired}/{v.HpEndedAtMax} [{string.Join(", ", v.HpByCause.Keys)}]");
         Assert(Hp(HpCauses.Taken) is { DeltaSum: -317, Unexplained: 0, Losses: 1, Histogram: null } && Hp(HpCauses.Mixed) is { DeltaSum: 22, Unexplained: 0 } &&
                Hp(HpCauses.Hot) is { DeltaSum: 86, Unexplained: 0, GainSum: 86 } && Hp(HpCauses.Ally) is { DeltaSum: 2402, UnexplainedLosses: 1 } &&
                Hp(HpCauses.Cast) is { DeltaSum: -2079, Unexplained: -2079 },
@@ -2936,7 +2943,7 @@ try
         var oldPath = Path.Combine(dir, "v190.json");
         File.WriteAllText(oldPath, old.ToString());
         var oldDb = GameDatabaseStore.ReadSharedFile(oldPath);
-        Assert(oldDb.SchemaVersion == 9 && oldDb.Classes["Room Sample"] is { Vitals: null, BenchRooms: null }, "A 1.9.0 file loads as it is (additive, no schema change)");
+        Assert(oldDb.SchemaVersion == GameDatabase.CurrentSchemaVersion && oldDb.Classes["Room Sample"] is { Vitals: null, BenchRooms: null }, "A 1.9.0 file loads as it is (additive, no schema change)");
         GameDatabaseStore.MergeInto(oldDb, sharedVitals);
         Assert(oldDb.Classes["Room Sample"].Vitals!.HpObservations == 6 && oldDb.Classes["Room Sample"].BenchRooms!.Count == 1, "New data merges into a 1.9.0 file");
 

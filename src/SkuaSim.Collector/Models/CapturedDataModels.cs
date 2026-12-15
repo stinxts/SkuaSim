@@ -49,8 +49,15 @@ public sealed class GameDatabase
     /// v9 (2026-12-14, collector 1.12.0): <see cref="MergedDeltas"/>. The game data is the same as in v8; the version goes up
     /// so an older collector, which would drop that list and make the next merge count files twice, refuses to write the file.
     /// </para>
+    /// <para>
+    /// v10 (2026-12-14): intervals that ended at the mana / HP maximum are filed in their cause bucket as censored (lower
+    /// bound) instead of being dropped, casts with no own <c>intMP</c> file a zero delta, <c>sar</c> results count like
+    /// <c>ct.sara</c> ones, and the combat bench / class detail gain the per-skill aura pairing, result tallies by target
+    /// aura, hits taken by own aura state, stun gaps, aura timeline, summon casters, window damage and cooldown events. All
+    /// new members start empty; the migration changes no record.
+    /// </para>
     /// </summary>
-    public const int CurrentSchemaVersion = 9;
+    public const int CurrentSchemaVersion = 10;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public DateTime LastUpdatedUtc { get; set; } = DateTime.UtcNow;

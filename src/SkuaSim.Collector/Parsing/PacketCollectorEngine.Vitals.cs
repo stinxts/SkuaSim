@@ -56,6 +56,12 @@ public sealed partial class PacketCollectorEngine
         public bool Cast, OwnTick, Taken, Dot, SelfDamage, HealOwn, Ally, Hot, Aura;
         public long Explained;
 
+        /// <summary>The own actRefs of the packet's own results (v10, G3); null when none.</summary>
+        public HashSet<string>? CastRefs;
+
+        /// <summary>The single own actRef of a cast / own-heal cause, else null.</summary>
+        public readonly string? SingleCastRef => CastRefs is { Count: 1 } ? CastRefs.First() : null;
+
         public readonly bool Quiet => !(Cast || OwnTick || Taken || Dot || SelfDamage || HealOwn || Ally || Hot || Aura);
 
         /// <summary>The HP cause (see <see cref="HpCauses"/>); null when quiet.</summary>
@@ -111,6 +117,8 @@ public sealed partial class PacketCollectorEngine
             }
             if (bySelf)
             {
+                if (act["actRef"]?.ToString() is { Length: > 0 and <= 8 } actRef)
+                    (s.CastRefs ??= new HashSet<string>(StringComparer.Ordinal)).Add(actRef);
                 if (!onSelf || hp == 0)
                     s.Cast = true;
                 else if (hp < 0)
@@ -159,7 +167,7 @@ public sealed partial class PacketCollectorEngine
         var actions = ReadSelfActions(dataObj);
         _explainedHp += actions.Explained;
         if (FindSelfPlayerState(dataObj) is { } self)
-            RecordOwnVitals(self, cls, actions.Cause(), actions.Quiet);
+            RecordOwnVitals(self, cls, actions.Cause(), actions.Quiet, actions.SingleCastRef);
 
         var now = CombatClockUtc();
         if (actions.Cast || actions.HealOwn || actions.SelfDamage)
@@ -170,7 +178,7 @@ public sealed partial class PacketCollectorEngine
             _lastAllyActionUtc = now;
     }
 
-    private void RecordOwnVitals(JObject self, CapturedClassProfile cls, string? cause, bool quiet)
+    private void RecordOwnVitals(JObject self, CapturedClassProfile cls, string? cause, bool quiet, string? castRef = null)
     {
         var now = CombatClockUtc();
         if (!string.Equals(_vitalsClass, cls.Name, StringComparison.OrdinalIgnoreCase))
@@ -221,12 +229,18 @@ public sealed partial class PacketCollectorEngine
             }
             else if (hpMax > 0 && hp >= hpMax)
             {
+                // v10: counted as before and also filed, censored, in its cause (a heal that tops up to the max is a lower bound).
                 vitals.HpEndedAtMax++;
+                var key = cause ?? QuietHpCause() + (rest ? HpCauses.RestSuffix : string.Empty);
+                vitals.HpBucket(key).RecordCensored(dHp, sinceHp, _explainedHp);
             }
             else
             {
                 var key = cause ?? QuietHpCause() + (rest ? HpCauses.RestSuffix : string.Empty);
                 vitals.HpBucket(key).Record(dHp, sinceHp, _explainedHp, hpMax, exact: cause == null);
+                // v10 (G3): which own skill heals or costs HP (lifesteal, self heal).
+                if (castRef != null && (cause == HpCauses.Cast || cause == HpCauses.HealOwn || cause == HpCauses.SelfDamage))
+                    vitals.CastRefBucket(cause + ":" + castRef)?.Record(dHp, sinceHp, _explainedHp, hpMax, exact: false);
             }
             _explainedHp = 0;
             _vitalsHp = hp;

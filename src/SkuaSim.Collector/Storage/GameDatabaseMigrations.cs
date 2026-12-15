@@ -81,7 +81,25 @@ public static class GameDatabaseMigrations
             lines.Add(MigrateToV8(db));
         if (db.SchemaVersion < 9)
             lines.Add(MigrateToV9(db));
+        if (db.SchemaVersion < 10)
+            lines.Add(MigrateToV10(db));
         return lines;
+    }
+
+    /// <summary>
+    /// v9 → v10. Deletes nothing and changes no value: the censored mana / HP counters, the implicit-unchanged counter and the
+    /// new per-skill, per-aura and window records are new members that start empty (a missing member loads as its default,
+    /// so there is nothing to initialize beyond the version). Data kept in v9 never held the intervals that ended at the pool
+    /// maximum, so they cannot be rebuilt; they accumulate from the first v10 collector on.
+    /// </summary>
+    public static string MigrateToV10(GameDatabase db)
+    {
+        if (db.SchemaVersion >= 10)
+            return "already v10";
+        db.SchemaVersion = 10;
+        var summary = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z v9->v10: no records changed; censored (at-maximum) intervals, implicit zero-mana casts and the new pairing records start empty.";
+        db.MigrationLog.Add(summary);
+        return summary;
     }
 
     /// <summary>v8 → v9. Changes no game data: <see cref="GameDatabase.MergedDeltas"/> is new and starts empty.</summary>
