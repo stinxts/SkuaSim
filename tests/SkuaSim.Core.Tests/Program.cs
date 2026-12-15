@@ -38,6 +38,11 @@ internal static class CoreTests
         {
             var runner = new SimulationRunner(installation);
             FreezeLiveData(runner, tempDir);
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "sharing") // test 48 only
+            {
+                ClassSampleSharingTests.Run(runner, tempDir);
+                return 0;
+            }
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "sampler") // the class sampler tests only (29, 39, 39b, 48)
             {
                 TestClassSampleScript(runner, tempDir);
@@ -2300,7 +2305,7 @@ internal static class CoreTests
         ItemSetup Weapon((int Id, string Name, int Range) r, bool equipped = false) => new() { Name = r.Name, Id = r.Id, Category = "Sword", Equipped = equipped };
         Scenario Make(string progress, string classText, string[] missingMaps, params (int Id, string Name, int Range)[] owned)
         {
-            var s = ClassSampleScenario(progress, true, 120, ("WeaponTests", true), ("WeaponPass", false), ("RegenPhase", false));
+            var s = ClassSampleScenario(progress, true, 120, ("LegacyDummyFlow", false), ("WeaponPass", false), ("RegenPhase", false));
             s.Player.Invulnerable = true;
             s.Inventory[0].Description = classText;
             foreach (var w in owned) s.Inventory.Add(Weapon(w));
@@ -3141,6 +3146,9 @@ internal static class CoreTests
     /// </summary>
     internal static Scenario ClassSampleScenario(string progressPath, bool reset, double maxVirtualMinutes, params (string Name, object Value)[] options)
     {
+        // "Start over" is done once per 15 minutes now (one reset marker per group): a test that wants a fresh file starts without one.
+        if (reset && File.Exists(progressPath))
+            File.Delete(progressPath);
         MonsterSetup Dummy(string name, string cell, int id, int count, int maxHp, int level) =>
             new() { Name = name, Cell = cell, Id = id, Count = count, MaxHP = maxHp, Level = level };
         var scenario = new Scenario
@@ -3173,13 +3181,21 @@ internal static class CoreTests
                 ["ProgressPath"] = System.Text.Json.JsonSerializer.SerializeToElement(progressPath),
                 ["ResetProgress"] = System.Text.Json.JsonSerializer.SerializeToElement(reset),
                 ["AutoEnhance"] = System.Text.Json.JsonSerializer.SerializeToElement(false), // on by default in the script; test 50 turns it on
-                ["WeaponTests"] = System.Text.Json.JsonSerializer.SerializeToElement(false), // version 4 default: the weapon tests; these tests cover the /classhall flow of version 3
-                ["WeaponPass"] = System.Text.Json.JsonSerializer.SerializeToElement(true) // off by default in version 4
             },
             Limits = new LimitsSetup { MaxVirtualMinutes = maxVirtualMinutes, StallRealSeconds = 30 }
         };
+        // The old /classhall flow (version 3) is no longer offered as options: its settings go to the script through the
+        // environment variable only the tests set. These tests cover that flow unless they say otherwise.
+        var legacy = new System.Text.Json.Nodes.JsonObject { ["LegacyDummyFlow"] = true, ["WeaponPass"] = true };
+        var legacyNames = new HashSet<string> { "LegacyDummyFlow", "MainPhase", "UltraPhase", "FarmPhase", "MiniBossPhase", "WeaponPass", "WeaponPassMaxWeapons", "WeaponPassWeapons", "BossPhase", "MobPhase", "ElitePhase" };
         foreach (var (name, value) in options)
-            scenario.Options[name] = System.Text.Json.JsonSerializer.SerializeToElement(value);
+        {
+            if (legacyNames.Contains(name))
+                legacy[name] = System.Text.Json.JsonSerializer.SerializeToNode(value);
+            else
+                scenario.Options[name] = System.Text.Json.JsonSerializer.SerializeToElement(value);
+        }
+        Environment.SetEnvironmentVariable("SKUASIM_CLASSSAMPLE_LEGACY", legacy.ToJsonString());
         return scenario;
     }
 

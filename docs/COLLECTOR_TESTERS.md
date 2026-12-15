@@ -90,9 +90,10 @@ one progress file and split the classes between them:
 - You can close or stop a client at any time. What it was working on is free again at once after a normal stop, and after
   about 5 minutes if the client was closed or crashed.
 - The time in the log is for that client working alone. Together it takes less.
-- "Start over" does nothing while another client is running the script: the new client joins the others instead. Stop them
-  all first, start **one** with "Start over", and turn the option off again before the next run. The old progress is kept in a
-  copy next to the file.
+- "Start over" is done once for the whole group: start all clients together with "Start over" on; the first one resets the
+  progress and the others see that and join it. If you start a client with it on while others are running and nobody has
+  started over in the last 15 minutes, nothing is reset (the log says how to fix it). Within 15 minutes of a reset it never
+  resets again, so a restart with the option still on is safe. The old progress is kept in a copy next to the file.
 - Use the same version of the script in all clients: stop the script in every client, copy the new file, then start again.
 
 If you used an older version of this script, keep its progress file: classes already finished only do the new parts. The

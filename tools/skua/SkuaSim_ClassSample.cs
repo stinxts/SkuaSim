@@ -112,31 +112,20 @@ public class SkuaSimClassSample
     public List<IOption> Options = new()
     {
         new Option<int>("MinutesPerPhase", "Minutes per phase", "Length of every phase below. With 3 minutes and the default phases a class takes about 30 minutes (10 phases: 4 + 3 + 3; the hard boss phase ends at the first death). You can stop at any time: the next run continues where this one stopped.", 3),
-        new Option<bool>("WeaponTests", "Weapon tests (fixed, medium, high)", "On: every class fights the target phases below three times, with your fixed-damage weapon (iRng 5 or less), a medium one (iRng 20 to 60) and a high one (iRng 80 or more), taken from the inventory or the bank. A test without such a weapon is skipped. Off: the older /classhall dummy phases further down are used instead.", true),
         new Option<bool>("TargetSolo", "Solo target", "One phase per weapon test: solo rotation against the /classhall Testing Dummy (Chaos Lord Alteon in /swordhavenfalls for a class with a Dragonkin bonus).", true),
         new Option<bool>("TargetFarm", "Farm target", "One phase per weapon test: farm rotation against the 15 Frost Spirits of /icestormunder.", true),
         new Option<bool>("TargetHard", "Hard boss", "One phase per weapon test: ULTRA Alteon (/alteonbattle), ULTRA Sepulchure (/sepulchurebattle) for a class with a Human bonus. Dying is expected: the phase ends at the first death and it is recorded.", true),
         new Option<bool>("RegenPhase", "HP and mana return", "One phase per class (with the fixed-damage weapon only), split in 5 steps: auto attack only, in combat without attacking, idle, resting by request, resting with Skua's Rest packets option.", true),
-        new Option<bool>("MainPhase", "Old /classhall: 1 target", "Only with Weapon tests off. One phase: solo rotation against the Testing Dummy.", true),
-        new Option<bool>("UltraPhase", "Old /classhall: Ultra Dummy", "Only with Weapon tests off. One phase: solo rotation against the Ultra Dummy, which hits very hard (dying there is normal).", true),
-        new Option<bool>("FarmPhase", "Old /classhall: 6 targets", "Only with Weapon tests off. One phase: farm rotation against 6 Mob Dummies.", true),
-        new Option<bool>("MiniBossPhase", "Old /classhall: 3 strong targets", "Only with Weapon tests off. One phase: farm rotation against 3 Mini Boss Dummies.", true),
-        new Option<bool>("WeaponPass", "Old /classhall: other weapons", "Only with Weapon tests off. Off by default. One phase per weapon: solo rotation with your weapons of the lowest and highest damage range.", false),
-        new Option<int>("WeaponPassMaxWeapons", "Other weapons: per class", "Only with Weapon tests off. At most this many weapons per class.", 2),
-        new Option<string>("WeaponPassWeapons", "Other weapons: names", "Only with Weapon tests off. Optional: weapon names separated by commas (empty = chosen by damage range).", ""),
         new Option<bool>("WeaponPassFromBank", "Weapons: use the bank", "Also look at bank weapons: each is taken out once to read its damage range and banked again (the weapon of a weapon test stays out while the test runs).", true),
         new Option<int>("WeaponPassBankScan", "Weapons: bank weapons to check", "At most this many bank weapons are checked (only once, about 5 s each; needs 2 free inventory slots).", 60),
         new Option<bool>("UnboostedGear", "Unboosted gear", "Before a class fights, wears owned weapon, armor, helm and cape without damage, race or class boosts (Meta tags such as dmgAll:1.30 or Undead:1.20; gold, rep, cp and exp boosts are fine), so the samples carry no gear boost. A slot with no such item in the inventory keeps what is worn and the progress file says so. The gear worn before is put back when the script ends (CoreBots puts it back on a stop).", true),
         new Option<bool>("ReloadPhase", "Chrono ShadowHunter: Reload with 4 Temporal Rifts", "Only for Chrono ShadowHunter. One phase: builds 4 Temporal Rifts with FMJ Rounds, Reloads (the case that costs mana), then fires Silver Bullet, again and again with the skills used by hand.", true),
         new Option<bool>("AutoEnhance", "Enhance for each class (spends gold)", "Enhance the worn gear and the sampled weapons for each class with CoreAdvanced's SmartEnhance. This spends gold and changes the enhancements of your items for good. With less than 300,000 gold left the script stops and tells you. Does nothing when auto enhance is off in your CBO.", true),
-        new Option<bool>("BossPhase", "Extra: Boss Dummy", "Off by default. One phase: solo rotation against the Boss Dummy.", false),
-        new Option<bool>("MobPhase", "Extra: 3 weak targets", "Off by default. One phase: farm rotation against 3 Mob Dummies.", false),
-        new Option<bool>("ElitePhase", "Extra: 3 Elite Dummies", "Off by default. One phase: farm rotation against 3 Elite Dummies.", false),
         new Option<int>("PhaseExtraSeconds", "Waiting limit per phase (s)", "Time spent dead, waiting for dummies or changing rooms does not count as phase time. This is the most of it a phase may add.", 120),
         new Option<string>("ProgressPath", "Progress file",
             "Where progress is saved; %VARIABLES% are expanded (empty = VibeSkua\\SkuaSim\\class_sample_progress.json).", ""),
         new Option<bool>("RepeatOtherAccounts", "Repeat classes other accounts already did", "Off: a class that one of your accounts finished at the same rank is skipped by the others, and clients running at the same time split the classes. On: this account samples all its classes itself.", false),
-        new Option<bool>("ResetProgress", "Start over", "Forget saved progress and sample every class again. Not done while another client is sampling. Turn it off again for the next run.", false),
+        new Option<bool>("ResetProgress", "Start over", "Forget saved progress and sample every class again. Start all clients together with it on: the first resets, the others join it (within 15 minutes of a reset nothing is reset again). If others are already sampling and none of them started over, nothing is reset.", false),
         CoreBots.Instance.SkipOptions,
     };
 
@@ -366,18 +355,33 @@ public class SkuaSimClassSample
         Core.SetOptions(false);
     }
 
+    /// <summary>Options of the old /classhall flow (version 3): no longer offered, only the tests set them. Not set = this default.</summary>
+    private static readonly HashSet<string> LegacyOn = new() { "MainPhase", "UltraPhase", "FarmPhase", "MiniBossPhase" };
+
+    private static T Hidden<T>(string name, T fallback) where T : IConvertible
+    {
+        // Only the SkuaSim tests set these (environment variable SKUASIM_CLASSSAMPLE_LEGACY, a JSON object): Skua users cannot.
+        try
+        {
+            if (JObject.Parse(Environment.GetEnvironmentVariable("SKUASIM_CLASSSAMPLE_LEGACY") ?? "{}")[name] is { Type: not JTokenType.Null } token)
+                return (T)Convert.ChangeType(token.ToObject<object>(), typeof(T), CultureInfo.InvariantCulture);
+        }
+        catch { }
+        return fallback;
+    }
+
     private void Run()
     {
         var config = Bot.Config!;
         _phaseSeconds = Math.Max(1, config.Get<int>("MinutesPerPhase")) * 60;
-        _optionOn = o => config.Get<bool>(o);
-        _tiers = config.Get<bool>("WeaponTests");
+        _optionOn = o => TargetPhases.Any(p => p.Option == o) ? config.Get<bool>(o) : Hidden(o, LegacyOn.Contains(o));
+        _tiers = !Hidden("LegacyDummyFlow", false);
         _regen = config.Get<bool>("RegenPhase");
         _unboosted = config.Get<bool>("UnboostedGear");
         _reloadPhase = config.Get<bool>("ReloadPhase");
-        _weaponPass = !_tiers && config.Get<bool>("WeaponPass");
+        _weaponPass = !_tiers && Hidden("WeaponPass", false);
         _enhance = config.Get<bool>("AutoEnhance") && !(Core.CBOBool("DisableAutoEnhance", out var off) && off);
-        _weaponMax = Math.Max(1, config.Get<int>("WeaponPassMaxWeapons"));
+        _weaponMax = Math.Max(1, Hidden("WeaponPassMaxWeapons", 2));
         _extraSeconds = Math.Max(10, config.Get<int>("PhaseExtraSeconds"));
         _progressPath = Environment.ExpandEnvironmentVariables((config.Get<string>("ProgressPath") ?? "").Trim());
         if (_progressPath.Length == 0)
@@ -402,7 +406,7 @@ public class SkuaSimClassSample
             SetPhases();
             // The weapons are only chosen (and the bank only looked through) when some class still misses one.
             if (_weaponPass && classes.Any(c => Playable(c) && WeaponsDone(c.Name, Rank(c)) < _weaponMax))
-                _weapons = ChooseWeapons(config.Get<string>("WeaponPassWeapons") ?? "", bankScan);
+                _weapons = ChooseWeapons(Hidden("WeaponPassWeapons", "") ?? "", bankScan);
             RunClasses(classes);
             return;
         }
@@ -1373,8 +1377,13 @@ public class SkuaSimClassSample
         ? Properties(Peek("phases")).Count(p => p.Name.StartsWith($"{Key(name, rank)}/w", StringComparison.Ordinal) && IsDone(p.Value))
         : Entries.Properties().Count(p => p.Name.StartsWith($"{Key(name, rank)}|w", StringComparison.Ordinal) && IsDone(p.Value));
 
+    private static readonly HashSet<string> WeaponCategories = new(StringComparer.OrdinalIgnoreCase)
+        { "Sword", "Axe", "Dagger", "Gun", "HandGun", "Rifle", "Bow", "Mace", "Polearm", "Staff", "Wand", "Whip", "Gauntlet" };
+
+    /// <summary>A real weapon: the weapon group, a weapon category (lore scrolls and the like are in the weapon group too).</summary>
     private static bool IsWeapon(InventoryItem item) =>
-        string.Equals(item.ItemGroup, "Weapon", StringComparison.OrdinalIgnoreCase);
+        string.Equals(item.ItemGroup, "Weapon", StringComparison.OrdinalIgnoreCase) && WeaponCategories.Contains(item.Category.ToString())
+        && !item.Name.Contains("Lore Scroll", StringComparison.OrdinalIgnoreCase);
 
     private static bool Usable(InventoryItem i) => IsWeapon(i) && !i.Temp && (!i.Upgrade || Bot.Player.IsMember);
 
@@ -1571,6 +1580,22 @@ public class SkuaSimClassSample
             });
     }
 
+    /// <summary>Wears a weapon: the equip is asynchronous, so the inventory is read again for up to 5 s, and the equip is repeated once.</summary>
+    private static bool WearWeapon(int id)
+    {
+        for (var attempt = 0; attempt < 2 && !Bot.ShouldExit; attempt++)
+        {
+            Core.Equip(id);
+            for (var i = 0; i < 20 && !Bot.ShouldExit; i++)
+            {
+                if (Bot.Inventory.Items.Any(x => x.ID == id && x.Equipped))
+                    return true;
+                Bot.Sleep(250);
+            }
+        }
+        return Bot.Inventory.Items.Any(x => x.ID == id && x.Equipped);
+    }
+
     /// <summary>
     /// Wears the weapon of a weapon test: of the inventory and the bank (<c>iRng</c> read as for <see cref="ChooseWeapons"/>;
     /// bank weapons are checked once, up to <paramref name="bankScan"/>), fixed = the lowest range of 5 or less, medium = the
@@ -1606,33 +1631,37 @@ public class SkuaSimClassSample
             Bot.Log($"[ClassSample] no {tier} weapon ({text}): {tier} weapon test skipped.");
             return false;
         }
-        var (item, range) = ordered[0];
-        if (HasCombatBoost(item.Meta))
-            Bot.Log($"[ClassSample] {tier} weapon test: the only weapon of that range has a combat boost; used anyway.");
-        var weapon = new WeaponChoice(item.ID, item.Name, range);
-        if (!Bot.Inventory.Contains(item.ID))
+        // The best weapon that can be worn; one that cannot (Skua does not report it worn after two tries) is logged and the next is tried.
+        foreach (var (item, range) in ordered)
         {
-            if (!TakeWeaponFromBank(item))
+            if (HasCombatBoost(item.Meta))
+                Bot.Log($"[ClassSample] {tier} weapon test: {item.Name} has a combat boost; used because no unboosted weapon of that range could be worn.");
+            var fromBank = false;
+            if (!Bot.Inventory.Contains(item.ID))
             {
-                Bot.Log($"[ClassSample] {tier} weapon test skipped: could not take {item.Name} out of the bank (needs a free inventory slot).");
-                return false;
+                if (!TakeWeaponFromBank(item))
+                {
+                    Bot.Log($"[ClassSample] {tier} weapon test: could not take {item.Name} out of the bank (needs a free inventory slot); trying the next weapon.");
+                    continue;
+                }
+                fromBank = true;
             }
-            _tierFromBank = true;
+            if (!WearWeapon(item.ID))
+            {
+                Bot.Log($"[ClassSample] {tier} weapon test: could not wear {item.Name} (iRng {range}; member item {item.Upgrade}, player level {Bot.Player.Level}, member {Bot.Player.IsMember}): Skua did not show it worn after 2 tries; trying the next weapon.");
+                if (fromBank)
+                    BankWeapon(item.ID);
+                continue;
+            }
+            _tierFromBank = fromBank;
+            _baseWeapon = Bot.Inventory.Items.First(i => i.ID == item.ID);
+            _tierWeapon = new WeaponChoice(item.ID, item.Name, range);
+            Bot.Log($"[ClassSample] {tier} weapon test: {item.Name} (iRng {range}){(_tierFromBank ? ", taken out of the bank" : "")}.");
+            Bot.Sleep(3000); // the Collector reads the equipped weapon in a 2 s window
+            return true;
         }
-        Core.Equip(item.ID);
-        if (!Bot.Inventory.Items.Any(i => i.ID == item.ID && i.Equipped))
-        {
-            Bot.Log($"[ClassSample] {tier} weapon test skipped: could not wear {item.Name}.");
-            if (_tierFromBank)
-                BankWeapon(item.ID);
-            _tierFromBank = false;
-            return false;
-        }
-        _baseWeapon = Bot.Inventory.Items.First(i => i.ID == item.ID);
-        _tierWeapon = weapon;
-        Bot.Log($"[ClassSample] {tier} weapon test: {item.Name} (iRng {range}){(_tierFromBank ? ", taken out of the bank" : "")}.");
-        Bot.Sleep(3000); // the Collector reads the equipped weapon in a 2 s window
-        return true;
+        Bot.Log($"[ClassSample] no {tier} weapon could be worn: {tier} weapon test skipped.");
+        return false;
     }
 
     /// <summary>Puts the weapon worn before the run back on and the test's weapon back in the bank, if the script took it out.</summary>
@@ -1882,6 +1911,8 @@ public class SkuaSimClassSample
     /// stays: the weapons still out of each account's bank, the weapon ranges and the other clients' records. The file as
     /// it was is kept next to it.
     /// </summary>
+    private static readonly TimeSpan StartOverWindow = TimeSpan.FromMinutes(15);
+
     private void Join(bool reset)
     {
         _account = AccountCode();
@@ -1898,9 +1929,17 @@ public class SkuaSimClassSample
                 return;
             }
             var others = Others().Count();
+            var doneAt = DateTime.TryParse((string?)_progress["startedOverUtc"], CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : (DateTime?)null;
+            if (doneAt != null && DateTime.UtcNow - doneAt.Value < StartOverWindow && DateTime.UtcNow >= doneAt.Value - TimeSpan.FromMinutes(1))
+            {
+                // One reset for the whole group: the first client did it, the others (and a restart) join the new progress.
+                outcome = others > 0 ? "Start over: already done a moment ago by another client; joining." : "Start over: already done less than 15 minutes ago; not repeated.";
+                return;
+            }
             if (others > 0)
             {
-                outcome = $"Start over: not done, {others} other client(s) are sampling with this progress file. This client joins them; to start over, stop them first.";
+                outcome = $"Start over: not done, {others} other client(s) are sampling with this progress file and none of them started over in the last 15 minutes. " +
+                          "Stop all clients, then start them together with Start over on (the first one resets, the others join it).";
                 return;
             }
             if (File.Exists(_progressPath) && Entries.Count > 0)

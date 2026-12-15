@@ -217,6 +217,27 @@ internal static class ClassSampleSharingTests
                Load(busy)["clients"]?[Ghost] != null && Phases(Load(busy), "Mage") == "main:done farm6:done",
             $"Start over never wipes the work of a running client:\n{logsBusy}");
 
+        // 6b. One reset for the whole group: another client started over 2 minutes ago, so this one joins without resetting
+        // (and says so); a reset marker younger than 15 minutes also stops a restart with the option still on from resetting again.
+        var group = At("group.json");
+        File.WriteAllText(group, new JsonObject
+        {
+            ["startedOverUtc"] = "2026-01-01T11:58:00Z", // 2 minutes before the scenario's virtual start (2026-01-01 12:00 UTC)
+            ["entries"] = new JsonObject { ["Mage|10"] = new JsonObject { ["class"] = "Mage", ["rank"] = 10, ["status"] = "done", ["phases"] = new JsonObject { ["main"] = new JsonObject { ["status"] = "done", ["seconds"] = 60 }, ["farm6"] = new JsonObject { ["status"] = "done", ["seconds"] = 60 } } } },
+            ["clients"] = new JsonObject { [Ghost] = Client("someone", live, "Rogue|10", "Rogue|10/main") }
+        }.ToString());
+        var (_, logsGroup) = Done(Make(group, UserA, 1, 60, ("ResetProgress", true)));
+        Assert(logsGroup.Contains("Start over: already done a moment ago by another client; joining.") && !logsGroup.Contains("not done") && Phases(Load(group), "Mage") == "main:done farm6:done",
+            $"A client that finds the group's reset joins it without resetting:\n{logsGroup}");
+        File.WriteAllText(group, new JsonObject
+        {
+            ["startedOverUtc"] = "2026-01-01T11:58:00Z", // 2 minutes before the scenario's virtual start (2026-01-01 12:00 UTC)
+            ["entries"] = new JsonObject { ["Mage|10"] = new JsonObject { ["class"] = "Mage", ["rank"] = 10, ["status"] = "done", ["phases"] = new JsonObject { ["main"] = new JsonObject { ["status"] = "done", ["seconds"] = 60 }, ["farm6"] = new JsonObject { ["status"] = "done", ["seconds"] = 60 } } } }
+        }.ToString());
+        var (_, logsRestart) = Done(Make(group, UserA, 1, 60, ("ResetProgress", true)));
+        Assert(logsRestart.Contains("Start over: already done less than 15 minutes ago; not repeated.") && Phases(Load(group), "Mage") == "main:done farm6:done",
+            $"A restart with Start over still on does not reset again:\n{logsRestart}");
+
         // 7. Version 3 files of 2026-12-12 list weapons without an owner: banked once by an account that holds one, not when
         // worn, and the list is left as it is.
         var ownerless = At("ownerless.json");
