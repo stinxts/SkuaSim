@@ -158,26 +158,34 @@ public sealed class CapturedManaBucket
     /// <see cref="DeltaSum"/> / <see cref="Samples"/> / <see cref="Histogram"/>. A cost paid and refilled in one packet
     /// (CSH Reload, Bard, ShadowScythe General) shows only here.
     /// </summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long CensoredSamples { get; set; }
 
     /// <summary>Σ (max - previous) of the censored intervals (a lower bound, see <see cref="CensoredSamples"/>).</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long CensoredDeltaSum { get; set; }
 
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long CensoredElapsedMs { get; set; }
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long CensoredEvents { get; set; }
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long CensoredAvoided { get; set; }
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long CensoredCrits { get; set; }
 
     /// <summary>Censored deltas (bounded like <see cref="Histogram"/>); null until the first censored interval.</summary>
     [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
     public SortedDictionary<int, long>? CensoredHistogram { get; set; }
 
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long CensoredHistogramOverflow { get; set; }
 
     /// <summary>
     /// v10 (G2): casts whose packet carried no own <c>intMP</c> (the server sends only changed fields: mana unchanged).
     /// Each is also counted in <see cref="Samples"/> / <see cref="Unchanged"/> / histogram 0 with no elapsed time.
     /// </summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long ImplicitUnchanged { get; set; }
 
     /// <summary>How often each delta value was seen (at most <see cref="CapturedManaStats.MaxHistogramValues"/> values).</summary>

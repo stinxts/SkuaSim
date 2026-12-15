@@ -471,7 +471,7 @@ internal static class CombatWorldTests
                pr.WindowDamage["a2"][0][0] == 4395 && pr.WindowDamage["a2"][1][0] == 4395 + 4570 && pr.WindowDamage["a2"][0][3] >= 1,
             $"Window damage tuples: {Show(pr.WindowDamage)}");
         // G6: potions
-        Assert(pr.ConsumableUses.Count == 1 && pr.ConsumableUses["303"] == 1 && c.Take().Consumables["303"].Samples == 1, $"Potion use per consumable: {Show(pr.ConsumableUses)}");
+        Assert(pr.ConsumableUses.Count == 1 && pr.ConsumableUses["303"] == 1 && delta.CombatWorld.Consumables["303"].Samples == 1, $"Potion use per consumable: {Show(pr.ConsumableUses)}");
 
         // Merge: everything adds up, bounded, and survives JSON.
         var path = Path.Combine(Path.GetTempPath(), "pairing_" + Guid.NewGuid().ToString("N") + ".json");

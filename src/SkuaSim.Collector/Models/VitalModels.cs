@@ -291,12 +291,16 @@ public sealed class CapturedHpBucket
     /// v10: intervals of this cause that ended at the HP maximum, so a heal may have been cut by the cap
     /// (<see cref="CensoredDeltaSum"/> is a lower bound). Never in <see cref="Samples"/> or the sums above.
     /// </summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long CensoredSamples { get; set; }
 
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long CensoredDeltaSum { get; set; }
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long CensoredElapsedMs { get; set; }
 
     /// <summary>Heals the results explain (Σ of the packet's explained HP) in the censored intervals.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long CensoredExplained { get; set; }
 
     public void RecordCensored(int delta, long elapsedMs, long explained)
