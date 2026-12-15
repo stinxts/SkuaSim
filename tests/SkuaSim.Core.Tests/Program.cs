@@ -38,6 +38,14 @@ internal static class CoreTests
         {
             var runner = new SimulationRunner(installation);
             FreezeLiveData(runner, tempDir);
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "sampler") // the class sampler tests only (29, 39, 39b, 48)
+            {
+                TestClassSampleScript(runner, tempDir);
+                TestClassSampleWeaponPass(runner, tempDir);
+                TestClassSampleTiers(runner, tempDir);
+                ClassSampleSharingTests.Run(runner, tempDir);
+                return 0;
+            }
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "tiers") // quick loop on the sampler tiers test
             {
                 TestClassSampleTiers(runner, tempDir);
