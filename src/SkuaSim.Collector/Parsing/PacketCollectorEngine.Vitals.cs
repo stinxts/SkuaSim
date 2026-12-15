@@ -303,7 +303,7 @@ public sealed partial class PacketCollectorEngine
         if (!CapturedBenchRoom.BenchMaps.Contains(_currentMapName) || !_mapMonsters.TryGetValue(monMapId, out var mon) ||
             mon.MonsterID <= 0 || string.IsNullOrWhiteSpace(mon.Cell))
             return null;
-        key = $"{mon.Cell}|{mon.MonsterID}";
+        key = CapturedBenchRoom.RoomKey(_currentMapName, mon.Cell, mon.MonsterID, _weaponItemId);
         var room = CapturedBenchRoom.For(cls.BenchRooms ??= new(StringComparer.Ordinal), key);
         if (room != null)
         {

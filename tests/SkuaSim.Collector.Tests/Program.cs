@@ -2886,7 +2886,7 @@ try
                cls.SkillCombat.ByActRef["aa"].ByTargetCount![3] is { Uses: 2, Hits: 4, HitDamageSum: 1016, Crits: 2, CritDamageSum: 1656, FirstHitDamageSum: 424 } &&
                cls.SkillCombatByProfile.Values.SelectMany(p => p.ByActRef.Values).All(s => s.ByTargetCount == null),
             "Uses per number of monsters reached, with hits, crits and avoided results and the first target apart (class aggregate only)");
-        var room = cls.BenchRooms!["r4e|5139"];
+        var room = cls.BenchRooms!["classhall|r4e|5139|w0"];
         Assert(cls.BenchRooms.Count == 1 && room is { MonsterName: "Mob Dummy", MonsterLevel: 30, MonsterMaxHP: 4000, Hits: 8, HitDamageSum: 3612, Crits: 2, CritDamageSum: 1656, Dodges: 2, Misses: 0 } &&
                room.Fights is { Windows: 1, WindowDamageSum: 1298 + 1336, Fights: 1, OwnDamageSum: 1488, DurationMsSum: 12_000 },
             $"The room has its own results, 10-s window and fight; got {Newtonsoft.Json.JsonConvert.SerializeObject(room)}");
@@ -2926,7 +2926,7 @@ try
             Assert(db.Maps.Count == 0 && c.Vitals is { HpObservations: 6, RestRequests: 2 } cv && cv.GroupTimeline.Count + cv.SoloTimeline.Count == 6 &&
                    cv.GroupTimeline.Select(r => r[Col("seg")]).Distinct().Count() == 2 && cv.HpByCause[HpCauses.QuietCombat] is { Samples: 4, GainSum: 160 } qb && qb.Histogram![40] == 4 &&
                    cv.QuietManaByRest["combat|norest"].Samples == 4 && cv.StepGaps["mp+3|combat|other|norest"][10_000] == 2 &&
-                   c.BenchRooms!["r4e|5139"] is { Hits: 16, Fights.Windows: 2 } && c.SkillCombat.ByActRef["a1"].ByTargetCount![3].Uses == 4,
+                   c.BenchRooms!["classhall|r4e|5139|w0"] is { Hits: 16, Fights.Windows: 2 } && c.SkillCombat.ByActRef["a1"].ByTargetCount![3].Uses == 4,
                 $"Two clients' data add up and survive the file, the class-only export and the import; got {Newtonsoft.Json.JsonConvert.SerializeObject(c.Vitals)}");
         }
         var text = File.ReadAllText(storePath);
@@ -2961,9 +2961,45 @@ try
                big.HpByCause.Keys.SequenceEqual(new[] { HpCauses.Mixed }) && big.HpByCause[HpCauses.Mixed].Histogram!.Count == CapturedHpBucket.MaxHistogramValues &&
                big.HpByCause[HpCauses.Mixed].PermilleHistogram.Count <= CapturedHpBucket.MaxHistogramValues,
             "Every list and map is bounded and the timeline keeps the newest rows");
-        var rooms = Enumerable.Range(0, 40).ToDictionary(i => "r" + i + "|1", _ => new CapturedBenchRoom());
-        Assert(CapturedBenchRoom.Merge(null, rooms).Count == CapturedBenchRoom.MaxRooms, "At most 16 rooms per class");
+        var rooms = Enumerable.Range(0, 300).ToDictionary(i => "r" + i + "|1", _ => new CapturedBenchRoom());
+        Assert(CapturedBenchRoom.Merge(null, rooms).Count == CapturedBenchRoom.MaxRooms && CapturedBenchRoom.MaxRooms == 128, "At most 128 rooms per class");
         Console.WriteLine("   OK: HP by cause with the unexplained part, +3 step period from the timeline, rest flag, breaks, targets per use, test rooms, merge/export/import, bounds");
+    }
+
+    Console.WriteLine("23. Testing test-room keys split by weapon (map|cell|MonID|w<weaponId>, legacy cell|MonID keys still load and merge)...");
+    {
+        // Same real moveToArea (classhall, Mob Dummy 5139 in r4e) and real own auto attack (eridanipast) as test 22.
+        string hall2 = "{\"params\":{\"type\":\"json\",\"dataObj\":{\"cmd\":\"moveToArea\",\"strMapName\":\"classhall\",\"areaName\":\"classhall-123456\"," +
+            "\"mondef\":[{\"sRace\":\"Chaos\",\"strMonName\":\"Mob Dummy\",\"intLevel\":30,\"MonID\":5139}]," +
+            "\"monmap\":[" + string.Join(",", Enumerable.Range(7, 6).Select(i => "{\"MonID\":5139,\"strFrame\":\"r4e\",\"MonMapID\":" + i + "}")) + "]," +
+            "\"monBranch\":[" + string.Join(",", Enumerable.Range(7, 6).Select(i => "{\"intHP\":4000,\"intHPMax\":4000,\"iLvl\":30,\"wDPS\":4,\"MonMapID\":" + i + ",\"MonID\":5139}")) + "]}}}";
+        const string aa = """{"sarsa":[{"cInf":"p:4242","actID":0,"iRes":1,"a":[{"hp":212,"type":"hit","tInf":"m:10","actRef":"aa"},{"hp":828,"type":"crit","tInf":"m:12","actRef":"aa"},{"hp":296,"type":"hit","tInf":"m:11","actRef":"aa"}]}],"cmd":"ct","p":{"selfname":{"intState":2}},"m":{"10":{"intHP":5788,"intState":2},"11":{"intHP":6704,"intState":2},"12":{"intHP":5172,"intState":2}}}""";
+        var e23 = new PacketCollectorEngine();
+        e23.SetPlayerCombatContext(selfEntityId: 4242, className: "Weapon Split", level: 50, maxHealth: 4500, selfUsername: "selfname");
+        e23.ProcessExtensionPacketJson(hall2);
+        void Fire() => e23.ProcessExtensionPacketJson("{\"params\":{\"type\":\"json\",\"dataObj\":" + aa + "}}");
+        Fire();                                                    // weapon unknown
+        e23.SetPlayerCombatContext(4242, "Weapon Split", 50, 4500, weaponItemId: 111, weaponType: "Sword");
+        Fire(); Fire();
+        e23.SetPlayerCombatContext(4242, "Weapon Split", 50, 4500, weaponItemId: 222, weaponType: "Sword");
+        Fire();
+        var wr = e23.TakeDeltaSnapshot().Classes["Weapon Split"].BenchRooms!;
+        Assert(wr.Keys.OrderBy(k => k, StringComparer.Ordinal).SequenceEqual(new[] { "classhall|r4e|5139|w0", "classhall|r4e|5139|w111", "classhall|r4e|5139|w222" }) &&
+               wr["classhall|r4e|5139|w0"].Hits == 2 && wr["classhall|r4e|5139|w111"].Hits == 4 && wr["classhall|r4e|5139|w222"].Hits == 2,
+            $"One room per weapon for the same cell and monster; got {string.Join(", ", wr.Select(kv => kv.Key + "=" + kv.Value.Hits))}");
+        Assert(CapturedBenchRoom.RoomKey("ClassHall", "r4e", 5139, 111) == "classhall|r4e|5139|w111" && CapturedBenchRoom.RoomKey("classhall", "r4e", 5139, -5).EndsWith("|w0") &&
+               CapturedBenchRoom.RoomKey("a", "r4e", 1, 1) != CapturedBenchRoom.RoomKey("b", "r4e", 1, 1), "The map and weapon are part of the key (map lower-cased, no negative weapon)");
+
+        // A file written before this change holds "cell|MonID" keys: loads, merges and is never dropped.
+        var legacyPath = Path.Combine(tempDir, "legacy_rooms.json");
+        var legacy = new GameDatabase();
+        legacy.Classes["Weapon Split"] = new CapturedClassProfile { BenchRooms = new() { ["r4e|5139"] = new CapturedBenchRoom { MonsterName = "Mob Dummy", Hits = 7 } } };
+        File.WriteAllText(legacyPath, Newtonsoft.Json.JsonConvert.SerializeObject(legacy));
+        var legacyRoomDb = GameDatabaseStore.ReadSharedFile(legacyPath);
+        Assert(legacyRoomDb.Classes["Weapon Split"].BenchRooms!["r4e|5139"].Hits == 7, "A legacy cell|MonID room loads unchanged");
+        var mergedRooms = CapturedBenchRoom.Merge(legacyRoomDb.Classes["Weapon Split"].BenchRooms, wr);
+        Assert(mergedRooms.Count == 4 && mergedRooms["r4e|5139"].Hits == 7 && mergedRooms["classhall|r4e|5139|w111"].Hits == 4, "Legacy and weapon-split rooms live side by side");
+        Console.WriteLine("   OK: rooms per map, cell, monster and weapon; legacy keys kept; 128-room bound");
     }
 
     QuestEconomyTests.TurnIns(Assert);
