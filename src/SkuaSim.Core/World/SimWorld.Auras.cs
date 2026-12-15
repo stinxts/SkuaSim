@@ -78,10 +78,7 @@ public sealed partial class SimWorld
     {
         if (string.IsNullOrWhiteSpace(name) || _ctx.ClassSpecs is not { } file)
             return null;
-        bool Eq(string? a) => string.Equals(a?.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase);
-        return file.Specs.FirstOrDefault(s => s.Members.Any(m => Eq(m.Name))) ??
-               file.Specs.FirstOrDefault(s => Eq(s.Name)) ??
-               file.Specs.FirstOrDefault(s => s.Aliases.Any(a => Eq(a.Name)));
+        return ClassClones.FindSpec(file, _ctx.ClassCatalog, name);
     }
 
     /// <summary>The active skill spec for a slot: the spec's own slot, else the captured skill name.</summary>

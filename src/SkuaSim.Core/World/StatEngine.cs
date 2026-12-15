@@ -127,6 +127,8 @@ public sealed class ComputedCombatProfile
     public string EnhancementSummary { get; init; } = string.Empty;
     public GearBoostProfile GearBoosts { get; init; } = new();
     public bool UsesCapturedClassData { get; init; }
+    /// <summary>The wiki clone whose captured skill data stands in for this class's own (none captured); null when the class's own is used.</summary>
+    public string? CapturedDataFromClone { get; init; }
     public int CapturedSkillCount { get; init; }
     public long CapturedSamples { get; init; }
     /// <summary>The invented archetype values the profile used (see <see cref="StatEngine.ResolveArchetype(string, CapturedClassProfile?, out string)"/>).</summary>
@@ -162,13 +164,17 @@ public static class StatEngine
         int classRank,
         IEnumerable<InventoryItem> equippedItems,
         GameDataCatalog catalog,
-        ClassCategoryIndex? categoryIndex = null)
+        ClassCategoryIndex? categoryIndex = null,
+        AqwClassCatalog? classCatalog = null)
     {
         var lvl = Math.Clamp(level, 1, 100);
         var rank = Math.Clamp(classRank, 1, 10);
         var normalizedClass = string.IsNullOrWhiteSpace(className) ? "Warrior" : className.Trim();
 
         var capturedClass = catalog.FindClassProfile(normalizedClass);
+        // Skill damage, mana, sustain and skill slots: the class's own capture, else a wiki clone's (ClassClones). Stats,
+        // category, archetype and gear scaling always stay the class's own.
+        var (skillSource, cloneName) = ClassClones.CapturedSkillSource(classCatalog, catalog, normalizedClass, capturedClass);
         var archetype = ResolveArchetype(normalizedClass, capturedClass, out var archetypeBasis);
         // The class category of the client's stat model: the captured sClassCat (Collector 1.9+) first.
         var category = ClassCategoryResolver.Resolve(normalizedClass, capturedClass?.ClassCategory, capturedClass, categoryIndex, archetype, archetypeBasis);
@@ -438,18 +444,18 @@ public static class StatEngine
             combatHealPerSec = combatHealPerSec * 0.6 + obsHealEstimate * 0.4;
         }
 
-        var skills = BuildSkills(normalizedClass, rank, archetype, capturedClass);
+        var skills = BuildSkills(normalizedClass, rank, archetype, skillSource);
 
         // The damage the class's skills really dealt replaces the invented class DPS.
         var magic = category.Category is ClassCategory.C1 or ClassCategory.C2 or ClassCategory.C3;
-        var measured = MeasuredClassDamage.Find(capturedClass, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
+        var measured = MeasuredClassDamage.Find(skillSource, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
             MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, gearBoosts.DamageAllMultiplier), critMult, derived.Haste, category.Category, skills, catalog);
         if (measured != null)
             effectiveDps = ExpectedDps(measured, skills, CoreStatRatings.HasteCooldownCoefficient(measured.Haste ?? haste));
 
         // Damage reduction: the class's own captured one, else (captured damage only) what its passives in the class catalog say,
         // else the invented archetype's. The server adds the cape's and the auras' parts to it and stops at 80 % (SimWorld).
-        var restingTaken = MeasuredClassDamage.RestingDamageTaken(capturedClass, rank);
+        var restingTaken = MeasuredClassDamage.RestingDamageTaken(skillSource, rank);
         var totalDr = (restingTaken is { } taken ? 1 - taken : measured != null ? 0 : archetype.DamageReduction) + forgeDrBonus;
 
         // Captured Health Vamp procs heal one by one instead of as a share of all damage.
@@ -498,14 +504,15 @@ public static class StatEngine
             ObservedDodgeRate = observedDodge,
             DamageKind = archetype.DamageKind,
             MeasuredDamage = measured,
-            MeasuredMana = MeasuredClassMana.Find(capturedClass, lvl, rank, enhSig),
+            MeasuredMana = MeasuredClassMana.Find(skillSource, lvl, rank, enhSig),
             Skills = skills,
             SkillTargetKinds = Enumerable.Range(0, 6)
-                .Select(i => capturedClass?.Skills.FirstOrDefault(s => s.Slot == i)?.TargetType ?? "")
+                .Select(i => skillSource?.Skills.FirstOrDefault(s => s.Slot == i)?.TargetType ?? "")
                 .ToArray(),
             EnhancementSummary = enhSig,
             GearBoosts = gearBoosts,
             UsesCapturedClassData = capturedClass != null,
+            CapturedDataFromClone = cloneName,
             CapturedSkillCount = capturedClass?.Skills.Count ?? 0,
             CapturedSamples = capturedClass?.SamplesObserved ?? 0,
             Archetype = archetype,

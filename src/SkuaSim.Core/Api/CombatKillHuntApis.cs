@@ -353,6 +353,13 @@ public sealed class SkillsApi : ApiBase
         var rotation = string.Equals(className?.Trim(), "generic", StringComparison.OrdinalIgnoreCase)
             ? SkillRotation.Generic("class name \"generic\"")
             : Ctx.AdvancedSkills.Find(className, mode);
+        if (rotation == null && !string.Equals(className?.Trim(), "generic", StringComparison.OrdinalIgnoreCase) &&
+            ClassClones.FindRotation(Ctx.AdvancedSkills, Ctx.ClassCatalog, className, mode) is { } fromClone)
+        {
+            rotation = fromClone.Rotation;
+            Ctx.Trace.Synthesize($"class-clone-rotation:{className!.Trim().ToLowerInvariant()}",
+                $"Class '{className.Trim()}' has no entry in (User)AdvancedSkills.json: its rotation comes from its wiki clone '{fromClone.CloneName}' ({fromClone.Rotation.Source}).");
+        }
         World.SetRotation(rotation, $"class '{className}' mode {mode}");
         var loaded = World.Rotation!;
         if (Enum.TryParse<SkillUseMode>(loaded.UseMode, true, out var useMode))

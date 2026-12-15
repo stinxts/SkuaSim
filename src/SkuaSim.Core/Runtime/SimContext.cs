@@ -58,6 +58,8 @@ public sealed class SimContext
     public SkuaSim.Core.Data.ClassSpecsFile? ClassSpecs { get; set; }
     /// <summary>Class name → category from the AQW Wiki class catalog (data\aqw_classes.json or the snapshot copy); null when none is available.</summary>
     public ClassCategoryIndex? ClassCategories { get; set; }
+    /// <summary>The AQW Wiki class catalog (clone groups, <see cref="World.ClassClones"/>); null when the file is missing: no clone sharing.</summary>
+    public SkuaSim.Core.Data.AqwClassCatalog? ClassCatalog { get; set; }
     public string SkuaFlavor { get; }
     public ProxyHub Proxies { get; }
     public SimWorld World { get; }

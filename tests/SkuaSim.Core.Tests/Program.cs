@@ -95,6 +95,7 @@ internal static class CoreTests
             MeasuredSustainTests.Run(installation, tempDir);
             WorldLockTests.Run();
             ClassClonesTests.Run(tempDir);
+            ClassCloneLookupTests.Run(installation, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;

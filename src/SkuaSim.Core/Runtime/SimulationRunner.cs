@@ -314,7 +314,8 @@ public sealed class SimulationRunner
         // path, else data\aqw_classes.json). Missing: categories come from captured stats or the archetype table.
         var classCatalogPath = snapshot?.ClassCatalogPath ?? options.ClassCatalogPath ??
                                Path.Combine(Path.GetDirectoryName(FindDefaultCalendarPath())!, Data.AqwClassCatalog.DefaultFileName);
-        ctx.ClassCategories = World.ClassCategoryIndex.TryLoad(classCatalogPath);
+        ctx.ClassCatalog = Data.AqwClassCatalog.TryLoad(classCatalogPath);
+        ctx.ClassCategories = ctx.ClassCatalog == null ? null : World.ClassCategoryIndex.FromCatalog(ctx.ClassCatalog);
         ctx.World.ReloadClassMechanics();
 
         // Server list: the scenario's, else the snapshot's copy (never the live file), else data\servers.json.

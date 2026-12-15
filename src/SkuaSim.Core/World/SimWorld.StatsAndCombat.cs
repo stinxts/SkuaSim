@@ -128,10 +128,13 @@ public sealed partial class SimWorld
     {
         var equipped = Inventory.Where(i => i.Equipped).ToList();
         var className = CurrentClass?.Name ?? _ctx.Scenario.Player.Class ?? "Warrior";
-        CombatProfile = StatEngine.ComputeProfile(Level, className, Math.Max(1, ClassRank), equipped, _ctx.Catalog, _ctx.ClassCategories);
+        CombatProfile = StatEngine.ComputeProfile(Level, className, Math.Max(1, ClassRank), equipped, _ctx.Catalog, _ctx.ClassCategories, _ctx.ClassCatalog);
         Skills = CombatProfile.Skills.ToArray();
         RefreshClassPassives();
         ReportInventedArchetype(className, CombatProfile);
+        if (CombatProfile.CapturedDataFromClone is { } cloneName)
+            Trace.Synthesize($"class-clone-data:{className.Trim().ToLowerInvariant()}",
+                $"Class '{className.Trim()}' has no captured skill damage of its own: it uses the captured damage, mana and sustain of its wiki clone '{cloneName}' (same skills per the AQW Wiki), scaled to this character's gear.");
         if (_scenarioInitialized)
             ReportStatModel(className, CombatProfile);
 
