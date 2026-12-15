@@ -41,28 +41,27 @@ Play or run bots normally; the collector saves every 30 seconds, and about once 
 
 ## Class sample script (optional, very helpful)
 
-The zip also has `SkuaSim_ClassSample.cs`. It fights the test dummies in `/classhall` with **every class you own**, so the
-collector records how each class really fights: against one target, against groups, and how it gets HP and mana back.
-Classes that only some players still have (rare, seasonal, removed) are the most valuable.
+The zip also has `SkuaSim_ClassSample.cs`. It fights a few real targets with **every class you own**, three times (with a
+weapon of low, medium and high damage range), so the collector records how each class really fights: against one target,
+against a group, against a hard-hitting boss, and how it gets HP and mana back. Classes that only some players still have
+(rare, seasonal, removed) are the most valuable.
 
 1. Copy `SkuaSim_ClassSample.cs` into `%APPDATA%\VibeSkua\Scripts\SkuaSim\` (create the `SkuaSim` folder; on Skua use
    `%APPDATA%\Skua\Scripts\SkuaSim\`). It needs the normal Skua scripts (`CoreBots.cs`, `CoreFarms.cs`, `CoreAdvanced.cs`) in that `Scripts` folder.
 2. Make sure the collector is installed and active, then load and start the script in the client.
-3. Leave it running. With the default options it takes about **24 minutes per class**. The first lines of its log say how
+3. Leave it running. With the default options it takes about **30 minutes per class**. The first lines of its log say how
    many classes are left and how long they will take. **You do not have to do it all at once**: stop it whenever you want.
    It saves after every part, and the next time you start it, it continues where it stopped.
 
-Each class goes through these parts, 3 minutes each:
+Each class goes through these parts, 3 minutes each, in three weapon tests (fixed-damage weapon, medium weapon, high weapon;
+a test without such a weapon in your inventory or bank is skipped):
 
 | Part | What happens | Default |
 |---|---|---|
-| 1 target | The class's normal skill rotation against the Testing Dummy | On |
-| Ultra Dummy | The same, against a dummy that hits very hard. **Dying here over and over is normal**; if your class keeps dying, this part takes up to 5 minutes | On |
-| 6 targets | The class's farm rotation against 6 weak dummies | On |
-| 3 strong targets | The class's farm rotation against 3 stronger dummies | On |
-| HP and mana return | 5 short steps: auto attack only, in combat without attacking, standing still, resting, and resting with Skua's "Rest packets" option | On |
-| Other weapons (2 times) | The normal rotation again with your weapons of the lowest and the highest damage range | On |
-| Extra: Boss Dummy, 3 weak targets, 3 Elite Dummies | More dummies, if you want to help even more | Off |
+| Solo target | The class's normal rotation against the Testing Dummy in `/classhall` (Chaos Lord Alteon in `/swordhavenfalls` for a class with a bonus against Dragonkin) | On |
+| Farm target | The class's farm rotation against the 15 Frost Spirits of `/icestormunder` | On |
+| Hard boss | ULTRA Alteon in `/alteonbattle` (ULTRA Sepulchure in `/sepulchurebattle` for a class with a bonus against Humans). **Dying here is normal**: the part ends at the first death | On |
+| HP and mana return | Once per class, in the first weapon test: 5 short steps (auto attack only, in combat without attacking, standing still, resting, resting with Skua's "Rest packets" option) | On |
 
 Every part can be turned on or off in the script options, and "Minutes per phase" changes the length of all of them.
 In the "HP and mana return" part the character sometimes stands still or fights a few seconds in another room first, until
@@ -78,9 +77,10 @@ one progress file and split the classes between them:
 - You can close or stop a client at any time. What it was working on is free again at once after a normal stop, and after
   about 5 minutes if the client was closed or crashed.
 - The time in the log is for that client working alone. Together it takes less.
-- "Start over" does nothing while another client is running the script: the new client joins the others instead. Stop them
-  all first, start **one** with "Start over", and turn the option off again before the next run. The old progress is kept in a
-  copy next to the file.
+- "Start over" is done once for the whole group: start all clients together with "Start over" on; the first one resets the
+  progress and the others see that and join it. If you start a client with it on while others are running and nobody has
+  started over in the last 15 minutes, nothing is reset (the log says how to fix it). Within 15 minutes of a reset it never
+  resets again, so a restart with the option still on is safe. The old progress is kept in a copy next to the file.
 - Use the same version of the script in all clients: stop the script in every client, copy the new file, then start again.
 
 If you used an older version of this script, keep its progress file: classes already finished only do the new parts. The
