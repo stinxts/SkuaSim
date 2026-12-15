@@ -41,28 +41,40 @@ Play or run bots normally; the collector saves every 30 seconds, and about once 
 
 ## Class sample script (optional, very helpful)
 
-The zip also has `SkuaSim_ClassSample.cs`. It fights the test dummies in `/classhall` with **every class you own**, so the
-collector records how each class really fights: against one target, against groups, and how it gets HP and mana back.
+The zip also has `SkuaSim_ClassSample.cs` (version 4). It fights a few fixed targets with **every class you own**, three
+times, each time with a different weapon, so the collector records how each class really fights: against one target,
+against a group, against a hard-hitting boss, and how it gets HP and mana back.
 Classes that only some players still have (rare, seasonal, removed) are the most valuable.
 
 1. Copy `SkuaSim_ClassSample.cs` into `%APPDATA%\VibeSkua\Scripts\SkuaSim\` (create the `SkuaSim` folder; on Skua use
    `%APPDATA%\Skua\Scripts\SkuaSim\`). It needs the normal Skua scripts (`CoreBots.cs`, `CoreFarms.cs`, `CoreAdvanced.cs`) in that `Scripts` folder.
 2. Make sure the collector is installed and active, then load and start the script in the client.
-3. Leave it running. With the default options it takes about **24 minutes per class**. The first lines of its log say how
+3. Leave it running. With the default options it takes about **30 minutes per class**. The first lines of its log say how
    many classes are left and how long they will take. **You do not have to do it all at once**: stop it whenever you want.
    It saves after every part, and the next time you start it, it continues where it stopped.
 
-Each class goes through these parts, 3 minutes each:
+Each class goes through three **weapon tests** in a row, 3 minutes per part, each with a different weapon of yours:
+
+- **Fixed:** the weapon with the smallest damage range (iRng 5 or less, for example "All That Glitters...").
+- **Medium:** a weapon with iRng 20 to 60 (the nearest to 35).
+- **High:** your weapon with the highest damage range (iRng 80 or more).
+
+The script prefers weapons without a combat boost. A test is skipped (and the log says so) if you have no weapon in its range.
+Results are stored apart for each test.
+
+Every weapon test has these parts:
 
 | Part | What happens | Default |
 |---|---|---|
-| 1 target | The class's normal skill rotation against the Testing Dummy | On |
-| Ultra Dummy | The same, against a dummy that hits very hard. **Dying here over and over is normal**; if your class keeps dying, this part takes up to 5 minutes | On |
-| 6 targets | The class's farm rotation against 6 weak dummies | On |
-| 3 strong targets | The class's farm rotation against 3 stronger dummies | On |
-| HP and mana return | 5 short steps: auto attack only, in combat without attacking, standing still, resting, and resting with Skua's "Rest packets" option | On |
-| Other weapons (2 times) | The normal rotation again with your weapons of the lowest and the highest damage range | On |
-| Extra: Boss Dummy, 3 weak targets, 3 Elite Dummies | More dummies, if you want to help even more | Off |
+| Solo target | The class's normal rotation against the Testing Dummy in `/classhall` (a class with a bonus against Dragonkin fights Chaos Lord Alteon in `/swordhavenfalls` instead) | On |
+| Farm | The class's farm rotation against the 15 Frost Spirits of `/icestormunder` | On |
+| Hard boss | The normal rotation against ULTRA Alteon in `/alteonbattle` (ULTRA Sepulchure in `/sepulchurebattle` for a class with a bonus against Humans). **Dying here is normal**: the part ends at the first death | On |
+
+Once per class (in the fixed-weapon test only) there is also a **HP and mana return** part with 5 short steps: auto attack
+only, in combat without attacking, standing still, resting, and resting with Skua's "Rest packets" option.
+
+The script reads the class bonus from the class item's description. A target that cannot be reached (a screen that is closed
+to your account) is logged and skipped.
 
 Every part can be turned on or off in the script options, and "Minutes per phase" changes the length of all of them.
 In the "HP and mana return" part the character sometimes stands still or fights a few seconds in another room first, until
@@ -86,14 +98,13 @@ one progress file and split the classes between them:
 If you used an older version of this script, keep its progress file: classes already finished only do the new parts. The
 options start at their new default values.
 
-**Weapons:** the first time, the script takes up to 20 weapons out of your bank, one at a time, to read their damage range,
-and puts each one back (about 2 minutes, only once; it needs 2 free inventory slots). The two it uses go back to the bank at
-the end. If you stop the script while it uses a bank weapon, that weapon stays in your inventory until the next run **on the same
+**Weapons:** the first time, the script takes bank weapons out one at a time to read their damage range and puts each one back
+(about 2 minutes, only once; it needs 2 free inventory slots). The weapon of a weapon test is taken out of the bank for that
+test and goes back to the bank at the end. If you stop the script while it uses a bank weapon, that weapon stays in your inventory until the next run **on the same
 account** finishes. An older version did not note which account a weapon belonged to. If the list still has such a weapon and
 your account has it in the inventory (not worn), the script puts it in the bank once at the end and says so in the log; if you
 want it in the inventory, take it out again and it stays there.
-You can keep the script away from your bank weapons ("Other weapons: use the bank") or write the weapons to use yourself ("Other weapons: names", for
-example `Iron Spear, Battle Baton`).
+You can keep the script away from your bank weapons ("Weapons: use the bank"); then only the weapons in your inventory can be used for the weapon tests.
 
 What it does and does not do:
 
