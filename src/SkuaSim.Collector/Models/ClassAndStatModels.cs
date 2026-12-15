@@ -86,6 +86,13 @@ public sealed class CapturedClassProfile
     /// <summary>Own results per room of the class test map, key "cell|MonID" (additive, schema 7; null when never there).</summary>
     public Dictionary<string, CapturedBenchRoom>? BenchRooms { get; set; }
 
+    /// <summary>
+    /// Schema v10: skill to aura pairing, results by target aura, hits taken by own aura, stun gaps, aura timeline, caster
+    /// kinds, window damage and cooldown changes (<see cref="CapturedPairing"/>). Null in older files and for a class with none.
+    /// </summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public CapturedPairing? Pairing { get; set; }
+
     /// <summary>Distinct own-aura keys kept per class.</summary>
     public const int MaxOwnAuraKeys = 96;
 

@@ -161,11 +161,20 @@ public sealed partial class PacketCollectorEngine
     /// <c>aura=</c> sets stacks, <c>aura-</c> removes (shapes <c>aura{nam}</c> and <c>auras[{nam}]</c>). Real samples:
     /// "ct_aura_player", "ct_aura_monster", "proto_aura-", "skeleton_aura+p".
     /// </summary>
-    private void TrackAuraCommandLocked(JObject act, DateTime now)
+    private void TrackAuraCommandLocked(JObject act, DateTime now, bool settling = false)
     {
         var cmd = act["cmd"]?.ToString() ?? string.Empty;
         if (!cmd.StartsWith("aura", StringComparison.OrdinalIgnoreCase))
             return;
+        // v10 (G5): an own passive set (aura+p) arrives around a class change, 2-6 ms from updateClass but not always after
+        // it (real samples: the passives of one class were filed under the previous one 3 times). Like the combat-world path,
+        // wait until the class is confirmed and file it under the class worn then.
+        if (!settling && cmd == "aura+p" && SplitEntityRefs(act["tInf"]?.ToString()).Any(IsSelfEntityRef))
+        {
+            if (_heldOwnPassives.Count < 4)
+                _heldOwnPassives.Add((act, now));
+            return;
+        }
         var auras = new List<JObject>();
         if (act["auras"] is JArray arr)
             auras.AddRange(arr.OfType<JObject>());
@@ -188,6 +197,7 @@ public sealed partial class PacketCollectorEngine
                     continue;
                 if (cmd == "aura-")
                 {
+                    if (onSelf) NoteOwnAuraEventLocked('-', name, null, now);
                     if (onSelf) RemoveOwnAuraLocked(name, now);
                     else RemoveMonsterAuraLocked(monMapId, name);
                     continue;
@@ -195,6 +205,8 @@ public sealed partial class PacketCollectorEngine
                 int? stk = aura["stk"] is { Type: JTokenType.Integer or JTokenType.Float } s ? (int)Math.Round(s.Value<double>()) : null;
                 if (cmd == "aura=")
                 {
+                    if (onSelf && stk is > 0)
+                        NoteOwnAuraEventLocked('=', name, stk, now);
                     if (onSelf && stk is > 0)
                         foreach (var e in _ownAuras.Where(e => e.Name == name))
                             SetStacksLocked(e, stk.Value);
@@ -205,10 +217,30 @@ public sealed partial class PacketCollectorEngine
                 DateTime? end = dur > 0 && !passive ? now.AddMilliseconds(dur * 1000) : null;
                 var kind = CasterKind(aura, outerCaster);
                 if (onSelf)
+                {
+                    NoteOwnAuraEventLocked('+', name, stk, now);
                     ApplyOwnAuraLocked(name, kind, stk, end, dur, now);
+                }
                 else if (kind == AuraCasterKinds.Self)
                     ApplyMonsterAuraLocked(monMapId, name, end);
             }
+        }
+    }
+
+    private readonly List<(JObject Act, DateTime At)> _heldOwnPassives = new();
+
+    /// <summary>Files the held own passive auras once the class is settled (<see cref="ClassPacketHoldMs"/> after they came).</summary>
+    private void SettleHeldOwnPassivesLocked(DateTime now)
+    {
+        if (_heldOwnPassives.Count == 0 || IsClassSyncPending())
+            return;
+        foreach (var held in _heldOwnPassives.ToList())
+        {
+            if (Math.Abs((now - held.At).TotalMilliseconds) < ClassPacketHoldMs)
+                continue;
+            _heldOwnPassives.Remove(held);
+            if (!string.IsNullOrWhiteSpace(_currentClassName))
+                TrackAuraCommandLocked(held.Act, held.At, settling: true);
         }
     }
 

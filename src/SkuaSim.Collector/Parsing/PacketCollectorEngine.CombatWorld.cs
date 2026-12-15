@@ -42,6 +42,7 @@ public sealed partial class PacketCollectorEngine
         if (cmd == "updateClass" && IsOwnUidLocked(dataObj))
             DropStaleHeldClassPacketsLocked(now); // before they are settled under the new class name
         SettleHeldClassPacketsLocked(now);
+        SettleHeldOwnPassivesLocked(now);
         SettleStatChangesLocked(now);
 
         switch (cmd)
@@ -72,8 +73,11 @@ public sealed partial class PacketCollectorEngine
                 break;
             case "seia":
                 if (dataObj["o"] is JObject item && ParseInt(item["id"]) > 0)
+                {
                     RecordSkillDefinition(_delta.CombatWorld.Consumables, CapturedCombatWorld.MaxConsumables,
                         Text(ParseInt(item["id"])), item, "seia", new[] { "o" }, rank: 0);
+                    NoteConsumableLocked(ParseInt(item["id"]));
+                }
                 break;
             case "updateClass":
                 HandleClassTextsLocked(dataObj);
@@ -182,6 +186,8 @@ public sealed partial class PacketCollectorEngine
         _ownDeathUtc = _lastMoveUtc = _lastOwnActionUtc = null;
         _activeBoosts.Clear();
         _heldClassPackets.Clear();
+        _heldOwnPassives.Clear();
+        _currentConsumableId = 0;
         _ownAuraChanges.Clear();
         _ownStatChanges.Clear();
         _staBefore.Clear();

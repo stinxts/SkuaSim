@@ -468,6 +468,8 @@ public sealed partial class PacketCollectorEngine
 
                 if (skills.Count > 0)
                 {
+                    if (_lastSActSkills.TryGetValue(cls.Name, out var previousSkills))
+                        NoteCooldownChangesLocked(cls, previousSkills, skills);
                     cls.Skills = skills;
                     if (_lastSActSkills.Count < 512 || _lastSActSkills.ContainsKey(cls.Name))
                         _lastSActSkills[cls.Name] = skills.ToList();
@@ -685,6 +687,7 @@ public sealed partial class PacketCollectorEngine
             }
 
             RecordSkillCombat(dataObj, cls);
+            RecordPairingFromCombatTick(dataObj, cls);
             RecordManaFromCombatTick(dataObj, cls);
             RecordVitalsFromCombatTick(dataObj, cls);
 

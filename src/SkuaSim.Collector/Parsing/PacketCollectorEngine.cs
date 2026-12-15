@@ -284,6 +284,18 @@ public sealed partial class PacketCollectorEngine
                     CloseEndedFightsLocked();
                     SampleCombatPacketSchema(dataObj);
                     break;
+                case "sar":
+                    // v10 (G4): a single action result (real shape {"actionResult":{typ,hp,tInf,cInf},"iRes":1}: DoT/HoT
+                    // ticks) is one "ct.sara" entry. Same per-result code, so own ticks count as damage and a monster's
+                    // tick on self enters the HP explanation.
+                    if (dataObj["actionResult"] is JObject)
+                    {
+                        var asTick = new JObject { ["cmd"] = "ct", ["sara"] = new JArray(new JObject { ["actionResult"] = dataObj["actionResult"]!.DeepClone(), ["iRes"] = dataObj["iRes"] ?? 1 }) };
+                        var sarProcs = new HashSet<int>();
+                        HandleCombatTick(asTick, sarProcs);
+                        HandlePlayerCombatTick(asTick, sarProcs);
+                    }
+                    break;
                 case "aura+":
                 case "aura++":
                 case "aura+p":
