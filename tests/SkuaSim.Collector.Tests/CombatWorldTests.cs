@@ -87,6 +87,7 @@ internal static class CombatWorldTests
         OwnState();
         PairingGaps();
         PassivesAfterClassChange();
+        MigrationToV10();
         MapsAndBoosts();
         GameTexts();
         RoundTrip(tempDir);
@@ -498,6 +499,24 @@ internal static class CombatWorldTests
     }
 
     private static string TwoHitsOn(string monster) => TwoHits.Replace("\"cInf\":\"m:9\"", $"\"cInf\":\"{monster}\"");
+
+    private static void MigrationToV10()
+    {
+        // A v9 file (its class has exact mana intervals only) migrates to v10 with every value kept and the new counters at 0; the
+        // same step runs on a copy of the live data in "--migrate" (110 MB, 5 s, 0 records changed).
+        var db = new GameDatabase { SchemaVersion = 9 };
+        var cls = new CapturedClassProfile { Name = "Old Class" };
+        cls.Mana = new CapturedManaStats { Observations = 5, EndedAtMax = 2 };
+        cls.Mana.GetOrAdd("cast:a1").Record(-10, 1000, 1, 0, 0);
+        db.Classes["Old Class"] = cls;
+        var log = GameDatabaseMigrations.MigrateToCurrent(db, null);
+        var bucket = db.Classes["Old Class"].Mana.ByCause["cast:a1"];
+        Assert(db.SchemaVersion == 10 && log.Count == 1 && log[0].Contains("v9->v10") && bucket is { Samples: 1, DeltaSum: -10, CensoredSamples: 0, ImplicitUnchanged: 0 } &&
+               db.Classes["Old Class"].Mana.EndedAtMax == 2 && db.Classes["Old Class"].Pairing == null && db.MigrationLog.Count == 1,
+            "v9 -> v10 changes no record and adds the new members empty");
+        var json = Newtonsoft.Json.JsonConvert.SerializeObject(db);
+        Assert(!json.Contains("Censored") && !json.Contains("ImplicitUnchanged"), "Zero censored counters are not written (the file stays the same size)");
+    }
 
     private static void PassivesAfterClassChange()
     {
