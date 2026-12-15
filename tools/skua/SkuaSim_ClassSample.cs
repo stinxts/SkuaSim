@@ -1,6 +1,6 @@
 /*
 name: SkuaSim Class Sample
-description: Fights the test dummies in /classhall with every class you own (inventory and bank), alone in a private room, so the SkuaSim Collector can record how each class really fights. 3 minutes per phase, about 24 minutes per class with the default options: one target, a very strong target, groups of 6 and 3 targets with the class's farm rotation, how HP and mana come back, and 2 other weapons. It uses your CoreBots setup (Skua's skill rotation for the class), no gear set and no consumables. It enhances the gear you wear and the sampled weapons for each class with CoreAdvanced's SmartEnhance, which SPENDS GOLD (option "Enhance for each class"), and stops with a message when less than 300,000 gold is left. Progress is saved after every phase, so you can stop at any time and continue another day. Several clients can run it at once: they split the classes between them. Your character name is never written.
+description: Fights real monsters with every class you own (inventory and bank), alone in a private room, so the SkuaSim Collector can record how each class really fights. Version 4 runs the same phases three times, once with your fixed-damage weapon, once with a medium one and once with a high-damage-range one (chosen by damage range from the inventory and bank): a farm pack (/bloodtuskwar), the Eternal Dragon (/deadlines) and three hard-hitting level 80+ bosses (ArchFiend DragonLord in /underlair, Legion Lich Lord in /frozenlair, Warlord Icewing in /icewing), plus once per class how HP and mana come back. 3 minutes per phase: about 18 phases, roughly 1 hour per class. A boss screen your account cannot enter is logged and skipped. It uses your CoreBots setup (Skua's skill rotation for the class), no gear set and no consumables. It enhances the gear you wear and the sampled weapons for each class with CoreAdvanced's SmartEnhance, which SPENDS GOLD (option "Enhance for each class"), and stops with a message when less than 300,000 gold is left. Progress is saved after every phase, so you can stop at any time and continue another day. Several clients can run it at once: they split the classes between them. Your character name is never written.
 tags: skuasim, collector, class, sample, tool
 */
 //cs_include Scripts/CoreBots.cs
@@ -18,18 +18,29 @@ using Skua.Core.Models.Items;
 using Skua.Core.Options;
 
 /// <summary>
-/// SkuaSim class sampler, version 3. For each class item in the inventory and bank (sorted by name) it equips the class
-/// with CoreBots' real path (SoloClass/FarmClass + EquipClass) and runs these phases alone in a private /classhall room,
-/// each with its own on/off option and all with the same length (<c>MinutesPerPhase</c>). The Collector plugin records the
-/// fights; this script only sets up the conditions.
+/// SkuaSim class sampler, version 4. For each class item in the inventory and bank (sorted by name) it equips the class
+/// with CoreBots' real path (SoloClass/FarmClass + EquipClass) and runs the phases below alone in a private room of the
+/// phase's map, all with the same length (<c>MinutesPerPhase</c>). The Collector plugin records the fights (its rooms are
+/// keyed by map, cell, monster and weapon); this script only sets up the conditions. No boost of any kind is considered:
+/// targets are chosen by fight type only.
+/// <para>
+/// The phases run three times in sequence, the weapon tests (<see cref="Tiers"/>): with the account's fixed-damage weapon
+/// (iRng 5 or less), a medium one (iRng 20-60, nearest 35) and a high one (iRng 80 or more, the highest). A tier without such a
+/// weapon is logged and skipped. Per tier:
+/// </para>
 /// <list type="bullet">
-/// <item>solo rotation: r4 (Testing Dummy, 1 target), r4h (Ultra Dummy, it hits hard), optional r4c (Boss Dummy);</item>
-/// <item>farm rotation: r4e (6 Mob Dummies), r4g (3 Mini Boss Dummies), optional r4d (3 Mob) and r4f (3 Elite). A class
-/// without a Farm mode in Skua's skill file gets the mode Skua itself falls back to; the progress file records it;</item>
-/// <item>regeneration (see <see cref="RegenPhase"/>), one phase split over five steps: auto attack only, in combat without
-/// attacking, idle, manual rest requests and Skua's "Rest packets" option;</item>
-/// <item>weapons: the class fought again with the owned weapons of the lowest and the highest damage range (<c>iRng</c>).</item>
+/// <item>farm rotation: /bloodtuskwar r3 (three level 35 monsters, MonMapIDs 4, 5 and 6);</item>
+/// <item>solo rotation: the Eternal Dragon (/deadlines r10), then the hard-hitting ArchFiend DragonLord (/underlair r7),
+/// Legion Lich Lord (/frozenlair r3) and Warlord Icewing (/icewing Enter). Whether a free account can enter these screens
+/// is not verified: after the jump the script checks the cell and the monster, and logs and skips a target that is not
+/// there (no retry); the second skip counts as done;</item>
+/// <item>fixed-weapon tier only, once per class: regeneration (see <see cref="RegenPhase"/>), one phase split over five
+/// steps: auto attack only, in combat without attacking, idle, manual rest requests and Skua's "Rest packets" option.</item>
 /// </list>
+/// <para>
+/// The /classhall dummy phases of version 3 and its "other weapons" pass are only used when the option "Weapon tests" is off.
+/// A class without a Farm mode in Skua's skill file gets the mode Skua itself falls back to; the progress file records it.
+/// </para>
 /// Before a class fights, and again for each weapon of the weapon pass, CoreAdvanced's SmartEnhance gives the worn gear the
 /// class's enhancement (see <see cref="Enhance"/>; option <c>AutoEnhance</c>, and CBO's DisableAutoEnhance is respected).
 /// The run ends with a message when the gold does not pay for it.
