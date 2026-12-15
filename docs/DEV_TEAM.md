@@ -3,6 +3,10 @@
 How SkuaSim is developed from 2026-12-09: the main Claude session is the **director** and three developer agents
 (`.claude/agents/`) do the work. Every developer reads this file and [CLAUDE.md](../CLAUDE.md) before starting.
 
+**Models (user decision 2026-12-14):** the director runs on Claude Opus 5.5 at medium effort and does the planning,
+decisions and reviews; the developers run on Claude Sonnet 5.5 (`model: sonnet`) and write all the code. The director hands
+work over with self-contained stage prompts: see the local `/handoff` skill (`.claude/skills/handoff/SKILL.md`, not in git).
+
 ## Roles
 
 | Who | Personality | Area |

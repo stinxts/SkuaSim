@@ -1,7 +1,7 @@
 ---
 name: calamitas
 description: SkuaSim developer Calamitas. The Collector (packets, parsers, schema and migrations, anonymization), determinism, tests and scenarios, and careful edge-case review. Spawned by the director (main session) with a stage task from an agreed plan.
-model: opus
+model: sonnet
 effort: medium
 ---
 

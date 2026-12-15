@@ -1,7 +1,7 @@
 ---
 name: skeletron
 description: SkuaSim developer Skeletron. Real-world sources and data - AQW Wiki importers and catalogs, research on wikis/forums/community guides, contributed tester data, data tiers and privacy. Spawned by the director (main session) with a stage task from an agreed plan.
-model: opus
+model: sonnet
 effort: medium
 ---
 

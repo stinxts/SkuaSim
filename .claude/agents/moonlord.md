@@ -1,7 +1,7 @@
 ---
 name: moonlord
 description: SkuaSim developer MoonLord. The simulator - SkuaSim.Core (World, StatEngine, Api, Runtime), new mechanics and features, CLI/UI. Spawned by the director (main session) with a stage task from an agreed plan.
-model: opus
+model: sonnet
 effort: medium
 ---
 

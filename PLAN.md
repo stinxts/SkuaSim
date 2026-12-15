@@ -213,6 +213,19 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
 13. **Leaving combat (MoonLord; approved by the user 2026-12-12). Merged 2026-12-12: in combat while a living monster has aggro
    ([docs/research/2026-12-12_combat_exit.md](docs/research/2026-12-12_combat_exit.md)); the delay after a move is still unmeasured.** The simulator keeps the player in combat for a fixed 2 s after
    every hit (no source); in the collected data half of the out-of-combat gains came sooner. Find the real rule and replace it.
+14. **Whole AQW class catalog + clone classes (Skeletron; asked by the user 2026-12-14). Merged 2026-12-14 (376 pages, 103 clone groups; 22 wiki "same skills" pages with different numbers stay out of the data until a packet settles them, user decision). Next: MoonLord wires the clone lookups into rotation and captured-data fallbacks.** The catalog holds 279 classes (the
+   ones with a rotation or captured). Download, with `skuasim classes-update` (robots.txt, 3 s spacing, ≤ 50 requests per run,
+   several runs), the wiki pages of every other AQW class, parse and analyze them (`class-specs census`), and record clone
+   classes (same skills under another name or item) in the class metadata, with the wiki as the source, so a clone works
+   exactly like its original: same specs, rotation fallback and captured data. Never invented: a clone needs the wiki's word or
+   identical parsed skills, and is reported.
+   Then (user, 2026-12-14) a mechanics review of every class, owned or not: a taxonomy of all mechanic kinds (ammo auras,
+   stacks, stances, mana refills, HP costs, conditional triggers, potions…) with, per kind, what the Collector must capture
+   and whether it does today (`docs/research/2026-12-14_class_mechanics_requirements.md`).
+15. **Collector capture gaps audit (Calamitas, read-only; asked by the user 2026-12-14). Done 2026-12-14: [docs/research/2026-12-14_collector_gaps.md](docs/research/2026-12-14_collector_gaps.md). User decisions: schema v10 for censored mana intervals; one Collector batch (G1, G2, G4, G5, G6 + item 14's requirement list) with two new sampler categories (group heals, Reload with 4 Temporal Rifts) and one install.** Casts with no mana record (CSH
+   Reload, zero-cost and self-target skills, potions `i1`), classes with no mana data, HP gains with an unknown cause
+   (ArchPaladin counts more unexplained than total), 35 passives filed under another class. Cause, packet evidence and fix
+   size per gap; with item 14's requirement list, one batched Collector update and one install.
 
 ### 3.3 Open questions of this stage
 - Mana: HPREL formula; the +2 step (party aura?); whether a missed cast costs mana (waits for a `ct_self_cast_avoided` sample). Needs the solo session.
