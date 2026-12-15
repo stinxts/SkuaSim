@@ -85,6 +85,9 @@ internal static class CombatWorldTests
         ClassDefinitions();
         ClassChangeDuringLiveRead();
         OwnState();
+        PairingGaps();
+        PassivesAfterClassChange();
+        MigrationToV10();
         MapsAndBoosts();
         GameTexts();
         RoundTrip(tempDir);
@@ -393,6 +396,146 @@ internal static class CombatWorldTests
         c.Send("""{"cmd":"stu","wDPS":56,"tempSta":{"Weapon":{"END":4,"$thi":0.1,"$cai":-0.25}},"sta":{"$tcr":0.296,"$cai":1,"$shb":0,"$END":54,"$INT":22,"$smb":0,"$cdi":1,"_STR":36,"_INT":9,"$WIS":31,"$cmi":0.9423,"_WIS":18,"$chi":1,"$dsh":50,"$cmo":1,"$cho":1,"$cmc":1,"$sp":44,"_END":40,"$tha":0.1181,"$thi":0.1606,"_DEX":60,"$cdo":1,"$DEX":73,"$tdo":0.3325,"$cpo":1,"$STR":49,"$LCK":85,"$cpi":1,"_LCK":18,"$ap":157,"$scm":2.615,"$cao":1}}""");
         var snapshots = c.Engine.TakeDeltaSnapshot().Classes["Rogue"].StatsByProfile.Values;
         Assert(snapshots.Any(s => s.ItemStats?["Weapon"] is { } w && w["$thi"] == 0.1 && w["$cai"] == -0.25 && w["END"] == 4), "Item stats are not rounded");
+    }
+
+    // ---- schema v10: censored intervals, implicit zero-mana casts, sar ticks, pairings (requirements 1, 3-9), potions ----
+
+    // Real ct samples (packet_schemas.json, manacradle / sandsea, 2026-12-14), "<SELF>" = this test's player. Void Highlord Shackle (a1,
+    // cost 0: the own entry has intHP and dLeaf but no intMP), Void Highlord Insolent Fools (a2, intMP 100 = the pool maximum).
+    private const string Shackle = """{"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"tInf":"m:9","actRef":"a1","type":"crit","hp":4395}],"actID":1}],"cmd":"ct","anims":[{"fx":"w","animStr":"Cast1","cInf":"p:<SELF>","strFrame":"r6","strl":"sp_voidha1","tInf":"m:9"}],"p":{"<SELF>":{"intHP":3384,"dLeaf":100}},"m":{"9":{"intHP":6055}},"a":[{"tInf":"p:<SELF>","auras":[{"nam":"Shackled","ts":1795060600108,"passive":false,"t":"s","dur":15,"icon":"i,i,i,i,i,Voidha1","casterId":"<SELF_ID>","isNew":true,"casterType":"p"}],"cInf":"p:<SELF>","cmd":"aura+"},{"tInf":"p:<SELF>","auras":[{"nam":"Soul Void","ts":1795060600108,"passive":false,"t":"s","dur":12,"icon":"i,i,i,i,i,Voidha1","casterId":"<SELF_ID>","isNew":true,"casterType":"p"}],"cInf":"p:<SELF>","cmd":"aura+"}]}""";
+    private const string InsolentFools = """{"sarsa":[{"iRes":1,"cInf":"p:<SELF>","a":[{"actRef":"a2","tInf":"m:10","type":"crit","hp":4570}],"actID":14}],"cmd":"ct","anims":[{"fx":"w","animStr":"Cast1","cInf":"p:<SELF>","strFrame":"r6","strl":"sp_voidha2","tInf":"m:10"}],"p":{"<SELF>":{"intHP":4969,"intMP":100,"intState":2,"dLeaf":100}},"m":{"10":{"intHP":9430,"intState":2}},"a":[{"tInf":"m:10","auras":[{"nam":"Congealed","ts":1795060608302,"passive":false,"t":"s","dur":6,"icon":"i,i,i,i,i,Voidha2","casterId":"<SELF_ID>","isNew":true,"casterType":"p"}],"cInf":"p:<SELF>","cmd":"aura+"},{"tInf":"p:<SELF>","auras":[{"nam":"Insolent Fools!","ts":1795060608302,"passive":false,"t":"s","dur":3,"icon":"i,i,i,i,i,Voidha2","casterId":"<SELF_ID>","isNew":true,"casterType":"p"}],"cInf":"p:<SELF>","cmd":"aura+"}]}""";
+    // Real sandsea monster attack with an own DoT tick; real classhall / arcangrove "sar" packets (own and ally DoT tick on a monster).
+    private const string SandseaHit = """{"anims":[{"cInf":"m:1","fx":"m","tInf":"p:<SELF>","strFrame":"Enter","animStr":"Attack1,Attack2"}],"cmd":"ct","p":{"<SELF>":{"intHP":1387}},"m":{"1":{"intHP":692}},"sara":[{"iRes":1,"actionResult":{"hp":61,"cInf":"m:1","type":"hit","tInf":"p:<SELF>"}},{"iRes":1,"actionResult":{"cInf":"p:<SELF>","hp":51,"typ":"d","tInf":"m:1"}}],"a":[{"aura":{"nam":"Detonate"},"tInf":"m:1","cmd":"aura-"}]}""";
+    private const string SarOwnTick = """{"cmd":"sar","actionResult":{"typ":"d","tInf":"m:1","hp":16,"cInf":"p:<SELF>"},"iRes":1}""";
+    private const string SarAllyTick = """{"actionResult":{"hp":56,"tInf":"m:8","typ":"d","cInf":"p:<ALLY_1>"},"iRes":1,"cmd":"sar"}""";
+    private const string Quiet80 = """{"p":{"<SELF>":{"intHP":4000,"intMP":80,"intState":2}},"cmd":"ct"}""";
+    // Real seia sample (proto_seia, item action 303); the i1 result has the shape of the real own self-cast results (type none, hp 0).
+    private const string SeiaPotion = """{"iRes":1,"o":{"mp":0,"range":301,"cd":1000,"anim":"Cheer","tgt":"s","strl":"sp_eh1","fx":"w","typ":"m","id":303},"cmd":"seia"}""";
+    private const string PotionUse = """{"sarsa":[{"cInf":"p:<SELF>","actID":5,"iRes":1,"a":[{"hp":0,"type":"none","tInf":"p:<SELF>","actRef":"i1"}]}],"cmd":"ct"}""";
+
+    private static void PairingGaps()
+    {
+        var clock = Start;
+        var c = new Client(() => clock);
+        c.Engine.SetSelfMaxMana(100);
+        void At(double seconds, string packet) { clock = clock.AddMilliseconds(Math.Round(seconds * 1000)); c.Send(packet); }
+        At(0, Quiet80);
+        At(1, SeiaPotion);
+        At(0, PotionUse);                         // potion: no intMP, only cast: an implicit zero in cast:i1
+        At(1, Shackle);                           // a1 with no intMP: implicit zero in cast:a1
+        At(1, InsolentFools);                     // intMP 100: censored in cast:a2 (80 -> 100, lower bound 20)
+        At(0.5, InsolentFools);                   // 100 -> 100: censored 0, and Congealed is on m:10 now
+        At(1, SandseaHit);                        // monster hit with Insolent Fools! on self
+        At(0.1, SarOwnTick);
+        At(0.1, SarAllyTick);
+        At(1, TwoHitsOn("m:9"));
+        At(0.2, InsolentFools.Replace("m:10", "m:9"));
+        At(3, TwoHitsOn("m:9"));                  // 3 s after the first swing, Congealed on m:9
+        var delta = c.Engine.TakeDeltaSnapshot();
+        var cls = delta.Classes["World Sample"];
+        var mana = cls.Mana;
+
+        // G1 + G2
+        var a2 = mana.ByCause["cast:a2"];
+        Assert(a2.Samples == 0 && a2.CensoredSamples == 3 && a2.CensoredDeltaSum == 20 && mana.EndedAtMax == 3 && a2.CensoredHistogram!.Keys.SequenceEqual(new[] { 0, 20 }),
+            $"Intervals that end at the maximum are censored in their cause (lower bound 20, then 0, 0); got {a2.CensoredSamples}/{a2.CensoredDeltaSum}/{mana.EndedAtMax}");
+        var a1 = mana.ByCause["cast:a1"];
+        Assert(a1 is { Samples: 1, ImplicitUnchanged: 1, Unchanged: 1, ElapsedMs: 0, Events: 1, Crits: 1 } && mana.ByCause["cast:i1"] is { ImplicitUnchanged: 1, Samples: 1, Events: 1 },
+            "A cast whose packet has no own intMP files a zero delta (a1 Shackle, potion i1) with no elapsed time");
+        Assert(mana.Observations == 4 && mana.ByCause["cast:a1"].ByOwnAuras!.ContainsKey("-"), "Implicit zeros are no observations; the own auras are kept");
+
+        // G4: the own tick of a "sar" packet counts, an ally's does not.
+        Assert(cls.SkillCombat.DotTicks is { Ticks: 2 } && cls.Combat.TotalDamageDealt >= 16,
+            $"The real sar tick counts like a ct.sara one (sandsea 51 + classhall 16); got {cls.SkillCombat.DotTicks.Ticks}");
+
+        // Requirement 1: skill -> own aura
+        var pr = cls.Pairing!;
+        Assert(pr.SkillAuras["a1>Shackled@self"].Applied == 1 && pr.SkillAuras["a1>Soul Void@self"].NewApplications == 1 &&
+               pr.SkillAuras["a2>Congealed@monster"].Applied == 3 && pr.SkillAuras["a2>Insolent Fools!@self"].Applied == 3,
+            $"Skill to aura pairs: {Show(pr.SkillAuras)}");
+        // Requirement 3: results by target auras
+        Assert(pr.ResultsByTargetAuras["a2|-"] is { Crits: 2, CritDamageSum: 9140 } && pr.ResultsByTargetAuras["a2|Congealed"] is { Crits: 1, CritDamageSum: 4570 },
+            $"a2 results by the own auras on the target: {Show(pr.ResultsByTargetAuras)}");
+        // Requirement 4: hit taken while Insolent Fools! was on self
+        Assert(pr.TakenByOwnAuras["Insolent Fools!@self + Shackled@self + Soul Void@self"] is { Hits: 5, DamageSum: 61 + 2 * (50 + 47) },
+            $"Hits taken by own aura signature: {Show(pr.TakenByOwnAuras)}");
+        // Requirement 5: gap of 3 s between two swings, by the own auras on the monster
+        Assert(pr.StunGaps["Congealed"].Keys.SequenceEqual(new[] { 3000 }) && pr.StunGaps["-"].Keys.SequenceEqual(new[] { 3000 }),
+            $"Swing gaps by the own auras on the monster: {Show(pr.StunGaps)}");
+        // Requirement 6: ordered own aura events
+        Assert(pr.AuraTimeline.Count == 1 && pr.AuraTimeline[0].Contains("+Shackled;") && pr.AuraTimeline[0].IndexOf("+Shackled", StringComparison.Ordinal) < pr.AuraTimeline[0].IndexOf("+Soul Void", StringComparison.Ordinal) &&
+               pr.AuraTimeline[0].Contains("+Insolent Fools!"), $"Aura timeline: {Show(pr.AuraTimeline)}");
+        // Requirement 7: only "p" and "m" in every real sample, so no other kind
+        Assert(pr.OtherCasterKinds.Count == 0, "No caster kind besides p: and m: in the real samples");
+        // Requirement 8: damage of the previous 10 s next to each a1..a4 hit
+        Assert(pr.WindowDamage["a1"].Count == 1 && pr.WindowDamage["a1"][0][0] == 0 && pr.WindowDamage["a1"][0][1] == 4395 &&
+               pr.WindowDamage["a2"][0][0] == 4395 && pr.WindowDamage["a2"][1][0] == 4395 + 4570 && pr.WindowDamage["a2"][0][3] >= 1,
+            $"Window damage tuples: {Show(pr.WindowDamage)}");
+        // G6: potions
+        Assert(pr.ConsumableUses.Count == 1 && pr.ConsumableUses["303"] == 1 && delta.CombatWorld.Consumables["303"].Samples == 1, $"Potion use per consumable: {Show(pr.ConsumableUses)}");
+
+        // Merge: everything adds up, bounded, and survives JSON.
+        var path = Path.Combine(Path.GetTempPath(), "pairing_" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var store = new GameDatabaseStore(path) { MutexName = TestMutex.Name };
+            store.FlushDelta(delta);
+            var second = new Client(() => clock);
+            second.Engine.SetSelfMaxMana(100);
+            clock = clock.AddSeconds(30);
+            second.Send(Quiet80);
+            clock = clock.AddSeconds(1);
+            second.Send(InsolentFools);
+            store.FlushDelta(second.Engine.TakeDeltaSnapshot());
+            var saved = GameDatabaseStore.ReadSharedFile(path).Classes["World Sample"];
+            Assert(saved.Mana.ByCause["cast:a2"].CensoredSamples >= 3 && saved.Pairing!.SkillAuras["a2>Congealed@monster"].Applied == 4 && saved.Pairing.AuraTimeline.Count == 2 &&
+                   saved.Pairing.WindowDamage["a1"].Count == 1 && saved.Pairing.ConsumableUses["303"] == 1,
+                "The censored counters and the pairings merge by addition and load again");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static string TwoHitsOn(string monster) => TwoHits.Replace("\"cInf\":\"m:9\"", $"\"cInf\":\"{monster}\"");
+
+    private static void MigrationToV10()
+    {
+        // A v9 file (its class has exact mana intervals only) migrates to v10 with every value kept and the new counters at 0; the
+        // same step runs on a copy of the live data in "--migrate" (110 MB, 5 s, 0 records changed).
+        var db = new GameDatabase { SchemaVersion = 9 };
+        var cls = new CapturedClassProfile { Name = "Old Class" };
+        cls.Mana = new CapturedManaStats { Observations = 5, EndedAtMax = 2 };
+        cls.Mana.GetOrAdd("cast:a1").Record(-10, 1000, 1, 0, 0);
+        db.Classes["Old Class"] = cls;
+        var log = GameDatabaseMigrations.MigrateToCurrent(db, null);
+        var bucket = db.Classes["Old Class"].Mana.ByCause["cast:a1"];
+        Assert(db.SchemaVersion == 10 && log.Count == 1 && log[0].Contains("v9->v10") && bucket is { Samples: 1, DeltaSum: -10, CensoredSamples: 0, ImplicitUnchanged: 0 } &&
+               db.Classes["Old Class"].Mana.EndedAtMax == 2 && db.Classes["Old Class"].Pairing == null && db.MigrationLog.Count == 1,
+            "v9 -> v10 changes no record and adds the new members empty");
+        var json = Newtonsoft.Json.JsonConvert.SerializeObject(db);
+        Assert(!json.Contains("Censored") && !json.Contains("ImplicitUnchanged"), "Zero censored counters are not written (the file stays the same size)");
+    }
+
+    private static void PassivesAfterClassChange()
+    {
+        // G5: the own passive set (real proto_aura+p keys) arrives, then the class change; the passives belong to the class worn
+        // after it, never to the one before. The real updateClass keys: uid, sClassCat, sClassName.
+        var clock = Start;
+        var c = new Client(() => clock, className: "Old Class");
+        const string passives = """{"cmd":"aura+p","tInf":"p:<SELF>","auras":[{"casterId":"<REDACTED_ID>","passive":true,"e":[{"sta":"cai","typ":"+","val":-0.2,"id":217}],"casterType":null,"nam":"Restitution"},{"casterId":"<REDACTED_ID>","passive":true,"e":[{"sta":"END","typ":"*","val":2,"id":647}],"casterType":null,"nam":"Overwhelming Light"}]}""";
+        c.Send("""{"cmd":"ct","p":{"<SELF>":{"intHP":3665,"intState":1}}}""");
+        clock = clock.AddSeconds(1);
+        c.Send(passives);
+        clock = clock.AddMilliseconds(4);
+        c.Send("""{"uid":"<SELF_ID>","sClassCat":"M3","cmd":"updateClass","sClassName":"New Class"}""");
+        clock = clock.AddSeconds(3);
+        c.Send("""{"cmd":"ct","p":{"<SELF>":{"intHP":3665,"intState":1}}}""");
+        var classes = c.Engine.TakeDeltaSnapshot().Classes;
+        Assert(classes.GetValueOrDefault("Old Class")?.OwnAuras.Keys.Any(k => k.StartsWith("Restitution")) != true &&
+               classes["New Class"].OwnAuras.Keys.Any(k => k.StartsWith("Restitution@")) && classes["New Class"].OwnAuras.Keys.Any(k => k.StartsWith("Overwhelming Light@")),
+            $"Passives before the class change are filed under the new class; got Old [{string.Join(",", classes.GetValueOrDefault("Old Class")?.OwnAuras.Keys ?? Enumerable.Empty<string>())}] New [{string.Join(",", classes["New Class"].OwnAuras.Keys)}]");
     }
 
     private static void OwnState()

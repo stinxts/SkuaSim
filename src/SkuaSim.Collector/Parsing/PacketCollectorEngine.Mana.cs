@@ -54,10 +54,10 @@ public sealed partial class PacketCollectorEngine
     /// <summary>Own mana from a <c>ct</c> packet. Called under <c>_sync</c> with the current class.</summary>
     private void RecordManaFromCombatTick(JObject dataObj, CapturedClassProfile cls)
     {
-        var self = FindSelfPlayerState(dataObj);
-        if (self == null)
-            return;
-        RecordOwnManaValue(self, cls, () => ClassifyCombatTickForMana(dataObj));
+        // v10 (G2): the server sends only the changed fields, so an own cast that changed nothing has no own entry, or one
+        // without intMP; RecordOwnManaValue then files a zero delta for a lone own cast.
+        var self = FindSelfPlayerState(dataObj) ?? new JObject();
+        RecordOwnManaValue(self, cls, () => ClassifyCombatTickForMana(dataObj), implicitUnchanged: true);
     }
 
     /// <summary>
@@ -86,7 +86,7 @@ public sealed partial class PacketCollectorEngine
         }
     }
 
-    private void RecordOwnManaValue(JObject self, CapturedClassProfile cls, Func<ManaClassification> classify)
+    private void RecordOwnManaValue(JObject self, CapturedClassProfile cls, Func<ManaClassification> classify, bool implicitUnchanged = false)
     {
         int? state = self["intState"] != null ? ParseInt(self["intState"], -1) : null;
         if (state.HasValue)
@@ -102,7 +102,11 @@ public sealed partial class PacketCollectorEngine
             return;
         }
         if (self["intMP"] == null)
+        {
+            if (implicitUnchanged)
+                RecordImplicitUnchangedMana(self, cls, classify);
             return;
+        }
         var mp = ParseInt(self["intMP"], -1);
         if (mp < 0)
             return;
@@ -135,16 +139,21 @@ public sealed partial class PacketCollectorEngine
                 profile.Unpaired++;
             return;
         }
-        if (_selfMaxMana > 0 && mp >= _selfMaxMana)
-        {
-            aggregate.EndedAtMax++;
-            if (profile != null)
-                profile.EndedAtMax++;
-            return;
-        }
-
         var c = classify();
         var delta = mp - previous;
+        if (_selfMaxMana > 0 && mp >= _selfMaxMana)
+        {
+            // v10 (G1): the pool is full, so the gain may have been cut by the cap. Kept in the cause bucket as censored
+            // (delta = a lower bound), apart from the exact intervals; the class total stays.
+            aggregate.EndedAtMax++;
+            aggregate.GetOrAdd(c.Cause).RecordCensored(delta, elapsedMs, c.Events, c.Avoided, c.Crits);
+            if (profile != null)
+            {
+                profile.EndedAtMax++;
+                profile.GetOrAdd(c.Cause).RecordCensored(delta, elapsedMs, c.Events, c.Avoided, c.Crits);
+            }
+            return;
+        }
         var bucket = aggregate.GetOrAdd(c.Cause);
         bucket.Record(delta, elapsedMs, c.Events, c.Avoided, c.Crits);
         profile?.GetOrAdd(c.Cause).Record(delta, elapsedMs, c.Events, c.Avoided, c.Crits);
@@ -165,6 +174,30 @@ public sealed partial class PacketCollectorEngine
                 (int)Math.Min(c.Damage, int.MaxValue), Math.Max(0, hpMax), c.Crits > 0 ? 1 : 0, delta, cmc, (int)Math.Max(0, c.TargetHpMax)
             });
         }
+        SessionManaIntervals++;
+    }
+
+    /// <summary>
+    /// v10 (G2): a packet with no own <c>intMP</c> whose only cause is one own cast: mana did not change (the client only
+    /// shows server values). Filed as a zero delta without moving the series' time, so the next real value still closes
+    /// the whole interval. Only inside a paired series; anything mixed or not a cast stays unfiled as before.
+    /// </summary>
+    private void RecordImplicitUnchangedMana(JObject self, CapturedClassProfile cls, Func<ManaClassification> classify)
+    {
+        if (_lastSelfMp < 0 || !string.Equals(_lastSelfMpClass, cls.Name, StringComparison.OrdinalIgnoreCase))
+            return;
+        var now = CombatClockUtc();
+        var elapsedMs = (long)(now - _lastSelfMpUtc).TotalMilliseconds;
+        if (elapsedMs < 0 || elapsedMs > CapturedManaStats.MaxIntervalMs)
+            return;
+        var c = classify();
+        if (!c.Cause.StartsWith(ManaCauses.CastPrefix, StringComparison.Ordinal) || c.Cause == ManaCauses.CastPrefix + "?")
+            return;
+        ManaStatsFor(cls, out var aggregate, out var profile);
+        var bucket = aggregate.GetOrAdd(c.Cause);
+        bucket.RecordImplicitUnchanged(c.Events, c.Avoided, c.Crits);
+        profile?.GetOrAdd(c.Cause).RecordImplicitUnchanged(c.Events, c.Avoided, c.Crits);
+        bucket.RecordOwnAuras(OwnAuraSignatureLocked(now), 0);
         SessionManaIntervals++;
     }
 

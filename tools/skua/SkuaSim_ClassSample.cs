@@ -7,6 +7,7 @@ tags: skuasim, collector, class, sample, tool
 //cs_include Scripts/CoreFarms.cs
 //cs_include Scripts/CoreAdvanced.cs
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
@@ -55,6 +56,7 @@ public class SkuaSimClassSample
     private const string SafePad = "Spawn";
     private const string MainKey = "main";
     private const string RegenKey = "regen";
+    private const string ReloadKey = "reload", ReloadClass = "Chrono ShadowHunter";
     private const string Stopped = "script stopped", CapReached = "time cap reached";
     private const int RegenSteps = 5;
     /// <summary>Equip, cell and rotation changes and room joins per class, for the time estimate only.</summary>
@@ -106,6 +108,8 @@ public class SkuaSimClassSample
         new Option<string>("WeaponPassWeapons", "Other weapons: names", "Optional: weapon names separated by commas (empty = chosen by damage range).", ""),
         new Option<bool>("WeaponPassFromBank", "Other weapons: use the bank", "Also look at bank weapons: each is taken out once to read its damage range and banked again.", true),
         new Option<int>("WeaponPassBankScan", "Other weapons: bank weapons to check", "At most this many bank weapons are checked (only once, about 5 s each; needs 2 free inventory slots).", 20),
+        new Option<bool>("UnboostedGear", "Unboosted gear", "Before a class fights, wears owned weapon, armor, helm and cape without damage, race or class boosts (Meta tags such as dmgAll:1.30 or Undead:1.20; gold, rep, cp and exp boosts are fine), so the samples carry no gear boost. A slot with no such item in the inventory keeps what is worn and the progress file says so. The gear worn before is put back when the script ends (CoreBots puts it back on a stop).", true),
+        new Option<bool>("ReloadPhase", "Chrono ShadowHunter: Reload with 4 Temporal Rifts", "Only for Chrono ShadowHunter. One phase: builds 4 Temporal Rifts with FMJ Rounds, Reloads (the case that costs mana), then fires Silver Bullet, again and again with the skills used by hand.", true),
         new Option<bool>("AutoEnhance", "Enhance for each class (spends gold)", "Enhance the worn gear and the sampled weapons for each class with CoreAdvanced's SmartEnhance. This spends gold and changes the enhancements of your items for good. With less than 300,000 gold left the script stops and tells you. Does nothing when auto enhance is off in your CBO.", true),
         new Option<bool>("BossPhase", "Extra: Boss Dummy", "Off by default. One phase: solo rotation against the Boss Dummy.", false),
         new Option<bool>("MobPhase", "Extra: 3 weak targets", "Off by default. One phase: farm rotation against 3 Mob Dummies.", false),
@@ -189,7 +193,10 @@ public class SkuaSimClassSample
     private List<WeaponChoice> _weapons = new();
     private InventoryItem? _baseWeapon;
     private bool _weaponsNamed;
-    private bool _regen, _weaponPass, _enhance;
+    private bool _regen, _weaponPass, _enhance, _unboosted, _reloadPhase, _gearSwapped;
+    private InventoryItem? _originalBaseWeapon;
+    /// <summary>What the last <see cref="WearUnboosted"/> did per slot; copied into every phase record (item IDs only, no names).</summary>
+    private JObject _unboostedNote = new();
     /// <summary>Set when an enhancement could not be paid: the message for the user; the run ends.</summary>
     private string? _outOfGold;
     private int _phaseSeconds, _weaponMax, _extraSeconds;
@@ -210,6 +217,7 @@ public class SkuaSimClassSample
         }
         Bot.Events.ScriptStopping += RestoreRestPackets;
         _baseWeapon = Bot.Inventory.Items.FirstOrDefault(i => i.Equipped && IsWeapon(i));
+        _originalBaseWeapon = _baseWeapon;
         try
         {
             Run();
@@ -244,6 +252,13 @@ public class SkuaSimClassSample
         // Put the class worn before the run back on, so the last sampled class is no longer worn and can be banked.
         if (!string.IsNullOrEmpty(originalClass) && Bot.Player.CurrentClass?.Name != originalClass)
             Core.Equip(originalClass);
+        if (_gearSwapped)
+        {
+            // The gear CoreBots saw worn in SetOptions (armor, helm, cape, weapon, class), put back by CoreBots' own method.
+            _baseWeapon = _originalBaseWeapon;
+            Core.EquipCached();
+            _gearSwapped = false;
+        }
         EquipBaseWeapon();
         ReturnToBank();
         ReturnWeaponsToBank();
@@ -256,6 +271,8 @@ public class SkuaSimClassSample
         _phaseSeconds = Math.Max(1, config.Get<int>("MinutesPerPhase")) * 60;
         _phases.AddRange(AllPhases.Where(p => config.Get<bool>(p.Option)));
         _regen = config.Get<bool>("RegenPhase");
+        _unboosted = config.Get<bool>("UnboostedGear");
+        _reloadPhase = config.Get<bool>("ReloadPhase");
         _weaponPass = config.Get<bool>("WeaponPass");
         _enhance = config.Get<bool>("AutoEnhance") && !(Core.CBOBool("DisableAutoEnhance", out var off) && off);
         _weaponMax = Math.Max(1, config.Get<int>("WeaponPassMaxWeapons"));
@@ -468,6 +485,8 @@ public class SkuaSimClassSample
                 return false;
             }
         }
+        if (_unboosted)
+            WearUnboosted(name);
         if (!Enhance(name))
             return false;
         Bot.Sleep(3000); // the Collector reads the equipped class and weapon in a 2 s window
@@ -487,6 +506,8 @@ public class SkuaSimClassSample
             }
             if (unit.Fight != null)
                 RunFightPhase(unit, unit.Fight);
+            else if (unit.Step == ReloadKey)
+                ReloadPhase(unit);
             else
                 RegenPhase(unit);
         }
@@ -544,6 +565,7 @@ public class SkuaSimClassSample
         var run = new PhaseRun { Before = SecondsDone(Record(unit)) };
         Bot.Log($"[ClassSample] {name} (rank {rank}): {phase.Label}, {_phaseSeconds - run.Before} s, {used} rotation.");
         var record = new JObject { ["cell"] = phase.Cell, ["modeRequested"] = requested, ["modeUsed"] = used };
+        AddGearNote(record);
         var start = DateTime.UtcNow;
         try
         {
@@ -710,6 +732,7 @@ public class SkuaSimClassSample
         Bot.Log($"[ClassSample] {name} (rank {rank}): HP and mana return, {RegenSteps} steps of {seconds} s.");
         var steps = new JObject();
         var record = new JObject { ["stepSeconds"] = seconds, ["steps"] = steps };
+        AddGearNote(record);
         var run = new PhaseRun();
         var start = DateTime.UtcNow;
         var spend = new SpendState();
@@ -870,6 +893,176 @@ public class SkuaSimClassSample
     // ------------------------------------------------------------------ weapons
 
     /// <summary>The class fought again with one of the chosen weapons, in the single-target room with the solo rotation.</summary>
+    // ------------------------------------------------------------------ unboosted gear
+
+    /// <summary>Meta keys that change no fight: the gold, reputation, class point and experience boosts and "chance".</summary>
+    private static readonly string[] HarmlessBoosts = { "gold", "rep", "cp", "exp", "chance" };
+
+    /// <summary>
+    /// Whether an item's <c>Meta</c> (the real item field, e.g. "dmgAll:1.30", "Undead:1.20", "Chaos:1.15,gold:1.30") holds a boost
+    /// that can change the damage of a fight: any "key:number" whose key is not one of <see cref="HarmlessBoosts"/>. In the
+    /// collected data the keys are dmgAll and the races Chaos, Human, Elemental, Undead, Dragonkin, Drakath and Orc.
+    /// </summary>
+    private static bool HasCombatBoost(string? meta)
+    {
+        if (string.IsNullOrWhiteSpace(meta))
+            return false;
+        foreach (var part in meta.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var colon = part.IndexOf(':');
+            if (colon <= 0 || !double.TryParse(part[(colon + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                continue;
+            if (!HarmlessBoosts.Contains(part[..colon].Trim(), StringComparer.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Wears, for each of weapon, armor, helm and cape, an owned item of the inventory without a combat boost when the worn one
+    /// has one. Among the candidates it takes the one closest to the worn item for the class's enhancement (same enhancement
+    /// pattern, then the higher level, then the lower ID), so SmartEnhance goes on working on whatever is worn. A slot with no
+    /// such item keeps what is worn; <see cref="_unboostedNote"/> records "ok", "swapped" (item IDs), "none", "empty" or "failed"
+    /// per slot. Bank items are not used. The gear is put back by <see cref="Cleanup"/> (CoreBots' EquipCached) or, on a stop, by
+    /// CoreBots itself.
+    /// </summary>
+    private void WearUnboosted(string className)
+    {
+        var slots = new (string Name, Func<InventoryItem, bool> Is)[]
+        {
+            ("weapon", IsWeapon),
+            ("armor", i => i.Category == ItemCategory.Armor),
+            ("helm", i => i.Category == ItemCategory.Helm),
+            ("cape", i => i.Category == ItemCategory.Cape),
+        };
+        var note = new JObject();
+        foreach (var (slot, isSlot) in slots)
+        {
+            var worn = Bot.Inventory.Items.FirstOrDefault(i => i.Equipped && isSlot(i));
+            if (worn == null)
+            {
+                note[slot] = new JObject { ["state"] = "empty" };
+                continue;
+            }
+            if (!HasCombatBoost(worn.Meta))
+            {
+                note[slot] = new JObject { ["state"] = "ok", ["id"] = worn.ID };
+                continue;
+            }
+            var candidate = Bot.Inventory.Items
+                .Where(i => isSlot(i) && !i.Equipped && !i.Temp && !i.House && (!i.Upgrade || Bot.Player.IsMember) && !HasCombatBoost(i.Meta))
+                .OrderBy(i => i.EnhancementPatternID == worn.EnhancementPatternID ? 0 : 1)
+                .ThenByDescending(i => i.Level)
+                .ThenBy(i => i.ID)
+                .FirstOrDefault();
+            if (candidate == null)
+            {
+                note[slot] = new JObject { ["state"] = "none", ["id"] = worn.ID };
+                continue;
+            }
+            Core.Equip(candidate.ID);
+            if (Bot.Inventory.Items.Any(i => i.ID == candidate.ID && i.Equipped))
+            {
+                _gearSwapped = true;
+                if (slot == "weapon")
+                    _baseWeapon = Bot.Inventory.Items.First(i => i.ID == candidate.ID);
+                note[slot] = new JObject { ["state"] = "swapped", ["from"] = worn.ID, ["to"] = candidate.ID };
+            }
+            else
+            {
+                note[slot] = new JObject { ["state"] = "failed", ["id"] = worn.ID };
+            }
+        }
+        _unboostedNote = note;
+        var unboosted = note.Properties().Where(p => (string?)p.Value["state"] is "ok" or "swapped" or "empty").Select(p => p.Name).ToList();
+        var boosted = note.Properties().Where(p => (string?)p.Value["state"] is "none" or "failed").Select(p => p.Name).ToList();
+        Bot.Log($"[ClassSample] {className}: unboosted gear: {(unboosted.Count == 0 ? "no slot" : string.Join(", ", unboosted))}" +
+                $"{(boosted.Count == 0 ? "." : $"; still boosted (no unboosted item): {string.Join(", ", boosted)}.")}");
+    }
+
+    private void AddGearNote(JObject record)
+    {
+        if (_unboosted)
+            record["unboostedGear"] = _unboostedNote.DeepClone();
+    }
+
+    // ------------------------------------------------------------------ Chrono ShadowHunter: Reload with 4 Temporal Rifts
+
+    /// <summary>
+    /// Chrono ShadowHunter's skills by slot, from the Collector's captured skill list (aa Fire!, 1 Reload, 2 Tracer Rounds,
+    /// 3 FMJ Rounds, 4 Silver Bullet). Each cycle builds Temporal Rifts with FMJ Rounds (Tracer Rounds when FMJ is on its
+    /// cooldown) up to the 4 that make Reload enter Gunslinger Stance, waits so that the rifts do not run out (10 s) before
+    /// Reload is ready (6 s), uses Reload with Skua's own UseSkill, and 2.5 s later Silver Bullet. Fire! is not used: the
+    /// rotation is stopped (as in the regeneration phase) so the skills happen in this order.
+    /// </summary>
+    private void ReloadPhase(Unit unit)
+    {
+        var (name, rank) = (unit.Name, unit.Rank);
+        var start = DateTime.UtcNow;
+        var before = SecondsDone(Record(unit));
+        var record = new JObject { ["cell"] = MainRoom.Cell, ["skills"] = "FMJ Rounds x4, Reload, Silver Bullet" };
+        AddGearNote(record);
+        StartRotation(name, ClassType.Solo);
+        Bot.Skills.Stop();
+        Bot.Log($"[ClassSample] {name} (rank {rank}): Reload with 4 Temporal Rifts, {_phaseSeconds - before} s.");
+        var run = new PhaseRun { Before = before };
+        var sinceReload = Stopwatch.StartNew();
+        int reloads = 0, withFour = 0;
+        var silverDone = true;
+        try
+        {
+            var active = TimeSpan.FromSeconds(_phaseSeconds - before);
+            var cap = TimeSpan.FromSeconds(_phaseSeconds - before + _extraSeconds);
+            while (!Bot.ShouldExit && run.Clock.Elapsed < active && run.Wall.Elapsed < cap)
+            {
+                Heartbeat();
+                if (!Ready(run, MainRoom.Cell, MainRoom.Pad))
+                    continue;
+                if (!Bot.Player.HasTarget && !AttackAny())
+                {
+                    run.Clock.Stop();
+                    Bot.Sleep(250);
+                    continue;
+                }
+                run.Clock.Start();
+                var rifts = Bot.Self.GetAuraStacks("Temporal Rift");
+                if (rifts >= 4 && Bot.Skills.CanUseSkill(1))
+                {
+                    if (Bot.Skills.UseSkill(1))
+                    {
+                        reloads++;
+                        withFour++;
+                        sinceReload.Restart();
+                        silverDone = false;
+                        Bot.Sleep(2500); // Gunslinger Stance lasts 2 s
+                        continue;
+                    }
+                }
+                else if (!silverDone && sinceReload.ElapsedMilliseconds >= 2500)
+                {
+                    if (Bot.Skills.CanUseSkill(4))
+                        Bot.Skills.UseSkill(4);
+                    silverDone = true;
+                }
+                else if (rifts < 4 && silverDone && sinceReload.ElapsedMilliseconds >= 2000)
+                {
+                    if (Bot.Skills.CanUseSkill(3))
+                        Bot.Skills.UseSkill(3);
+                    else if (Bot.Skills.CanUseSkill(2))
+                        Bot.Skills.UseSkill(2);
+                }
+                Bot.Sleep(250);
+            }
+        }
+        finally
+        {
+            run.Clock.Stop();
+            record["reloadsWithFourRifts"] = withFour;
+            record["reloads"] = reloads;
+            SavePhase(unit, "Reload with 4 Temporal Rifts", record, run, start, FightResult(run));
+        }
+    }
+
     private void WeaponPhase(Unit unit)
     {
         var (name, rank, weapon) = (unit.Name, unit.Rank, unit.Weapon!);
@@ -881,6 +1074,7 @@ public class SkuaSimClassSample
             ["weaponId"] = weapon.Id, ["weaponName"] = weapon.Name, ["weaponRange"] = weapon.Range, ["cell"] = MainRoom.Cell,
             ["modeRequested"] = requested, ["modeUsed"] = used
         };
+        AddGearNote(record);
         LeaveCombat();
         if (!Bot.Inventory.Contains(weapon.Id))
         {
@@ -1208,6 +1402,8 @@ public class SkuaSimClassSample
         var units = _phases.Select(p => new Unit(name, rank, p.Key, p)).ToList();
         if (_regen)
             units.Add(new Unit(name, rank, RegenKey));
+        if (_reloadPhase && string.Equals(name, ReloadClass, StringComparison.OrdinalIgnoreCase))
+            units.Add(new Unit(name, rank, ReloadKey));
         units.RemoveAll(u => IsDone(Record(u)) || (free && !_repeat && Others().Any(c => (string?)c["phase"] == u.Key)));
         units.AddRange(WeaponsLeft(name, rank, free).Select(w => WeaponUnit(name, rank, w)));
         if (free)

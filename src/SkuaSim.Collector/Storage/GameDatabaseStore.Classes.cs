@@ -37,6 +37,7 @@ public sealed partial class GameDatabaseStore
             foreach (var mana in cls.ManaByProfile.Values)
                 mana.Normalize();
             cls.Vitals = cls.Vitals?.Normalized();
+            cls.Pairing = cls.Pairing?.Normalized();
             if (cls.BenchRooms != null)
                 cls.BenchRooms = CapturedBenchRoom.Merge(null, cls.BenchRooms);
             cls.ClassCategory ??= string.Empty;
@@ -240,6 +241,8 @@ public sealed partial class GameDatabaseStore
                     (dstCls.Vitals ??= new CapturedVitals()).Add(srcCls.Vitals);
                 if (srcCls.BenchRooms != null)
                     dstCls.BenchRooms = CapturedBenchRoom.Merge(dstCls.BenchRooms, srcCls.BenchRooms);
+                if (srcCls.Pairing != null)
+                    (dstCls.Pairing ??= new CapturedPairing()).Add(srcCls.Pairing);
 
                 // v7: newest category wins; guard counters add up; own-aura timeline adds up (bounded).
                 if (ClassCategories.IsKnown(srcCls.ClassCategory))

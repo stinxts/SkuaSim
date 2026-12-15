@@ -25,8 +25,28 @@ public sealed class CapturedVitals
     /// change ends the stretch anyway.</summary>
     public const long MaxIntervalMs = 60_000;
 
-    /// <summary>Intervals that ended at the HP maximum (a gain may have been cut): counted here, in no bucket.</summary>
+    /// <summary>Intervals that ended at the HP maximum (a gain may have been cut): counted here; since v10 also filed as
+    /// censored in their cause bucket (<see cref="CapturedHpBucket.CensoredSamples"/>).</summary>
     public long HpEndedAtMax { get; set; }
+
+    /// <summary>Most skills kept in <see cref="CastByActRef"/>.</summary>
+    public const int MaxCastRefs = 12;
+
+    /// <summary>
+    /// v10 (G3): the HP intervals whose cause is <see cref="HpCauses.Cast"/> or <see cref="HpCauses.HealOwn"/> with exactly
+    /// one own actRef in the packet, per actRef ("a1", "aa", "p3"): which skill heals (lifesteal) or costs HP. The same
+    /// interval is also in <see cref="HpByCause"/> (unchanged), this only adds the skill.
+    /// </summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public SortedDictionary<string, CapturedHpBucket>? CastByActRef { get; set; }
+
+    public CapturedHpBucket? CastRefBucket(string actRef)
+    {
+        CastByActRef ??= new(StringComparer.Ordinal);
+        if (CastByActRef.TryGetValue(actRef, out var bucket))
+            return bucket;
+        return CastByActRef.Count >= MaxCastRefs ? null : CastByActRef[actRef] = new CapturedHpBucket();
+    }
 
     public int MaxHpSeen { get; set; }
 
@@ -144,6 +164,11 @@ public sealed class CapturedVitals
         HpEndedAtMax += o.HpEndedAtMax;
         MaxHpSeen = Math.Max(MaxHpSeen, o.MaxHpSeen);
         RestRequests += o.RestRequests;
+        foreach (var (actRef, bucket) in o.CastByActRef ?? new())
+        {
+            if (bucket != null)
+                CastRefBucket(actRef)?.Add(bucket);
+        }
         StepGapOverflow += o.StepGapOverflow;
         foreach (var (cause, bucket) in o.HpByCause ?? new())
         {
@@ -262,6 +287,30 @@ public sealed class CapturedHpBucket
 
     public long HistogramOverflow { get; set; }
 
+    /// <summary>
+    /// v10: intervals of this cause that ended at the HP maximum, so a heal may have been cut by the cap
+    /// (<see cref="CensoredDeltaSum"/> is a lower bound). Never in <see cref="Samples"/> or the sums above.
+    /// </summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long CensoredSamples { get; set; }
+
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long CensoredDeltaSum { get; set; }
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long CensoredElapsedMs { get; set; }
+
+    /// <summary>Heals the results explain (Σ of the packet's explained HP) in the censored intervals.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long CensoredExplained { get; set; }
+
+    public void RecordCensored(int delta, long elapsedMs, long explained)
+    {
+        CensoredSamples++;
+        CensoredDeltaSum += delta;
+        CensoredElapsedMs += Math.Max(0, elapsedMs);
+        CensoredExplained += explained;
+    }
+
     /// <summary>The change in ‰ of the max HP, floored to <see cref="PermilleStep"/>, when the max is known.</summary>
     public SortedDictionary<int, long> PermilleHistogram { get; set; } = new();
 
@@ -320,6 +369,10 @@ public sealed class CapturedHpBucket
         Unexplained += o.Unexplained;
         UnexplainedGains += o.UnexplainedGains;
         UnexplainedLosses += o.UnexplainedLosses;
+        CensoredSamples += o.CensoredSamples;
+        CensoredDeltaSum += o.CensoredDeltaSum;
+        CensoredElapsedMs += o.CensoredElapsedMs;
+        CensoredExplained += o.CensoredExplained;
         var overflow = HistogramOverflow + o.HistogramOverflow;
         if (o.Histogram != null)
             BoundedCounts.AddAll(Histogram ??= new(), o.Histogram, MaxHistogramValues, ref overflow);

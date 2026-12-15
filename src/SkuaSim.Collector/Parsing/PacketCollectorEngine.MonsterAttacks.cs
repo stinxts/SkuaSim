@@ -136,6 +136,8 @@ public sealed partial class PacketCollectorEngine
         else if ((now - last).TotalMilliseconds is var gap && gap >= MinSwingGapMs)
         {
             _lastSwingUtc[monMapId] = now;
+            if (swing.Cell == _currentCell)
+                NoteMonsterGapLocked(monMapId, gap, now);
             if (gap <= MaxSwingGapMs)
                 interval = gap;
         }

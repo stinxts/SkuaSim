@@ -152,6 +152,42 @@ public sealed class CapturedManaBucket
     /// <summary>Crits among the results of a cast.</summary>
     public long Crits { get; set; }
 
+    /// <summary>
+    /// v10 (G1): intervals of this cause that ended at the pool maximum. The pool was full, so the gain may have been cut by
+    /// the cap: <see cref="CensoredDeltaSum"/> is a lower bound of the real gain (max - previous), never added to
+    /// <see cref="DeltaSum"/> / <see cref="Samples"/> / <see cref="Histogram"/>. A cost paid and refilled in one packet
+    /// (CSH Reload, Bard, ShadowScythe General) shows only here.
+    /// </summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long CensoredSamples { get; set; }
+
+    /// <summary>Σ (max - previous) of the censored intervals (a lower bound, see <see cref="CensoredSamples"/>).</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long CensoredDeltaSum { get; set; }
+
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long CensoredElapsedMs { get; set; }
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long CensoredEvents { get; set; }
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long CensoredAvoided { get; set; }
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long CensoredCrits { get; set; }
+
+    /// <summary>Censored deltas (bounded like <see cref="Histogram"/>); null until the first censored interval.</summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public SortedDictionary<int, long>? CensoredHistogram { get; set; }
+
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long CensoredHistogramOverflow { get; set; }
+
+    /// <summary>
+    /// v10 (G2): casts whose packet carried no own <c>intMP</c> (the server sends only changed fields: mana unchanged).
+    /// Each is also counted in <see cref="Samples"/> / <see cref="Unchanged"/> / histogram 0 with no elapsed time.
+    /// </summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long ImplicitUnchanged { get; set; }
+
     /// <summary>How often each delta value was seen (at most <see cref="CapturedManaStats.MaxHistogramValues"/> values).</summary>
     public SortedDictionary<int, long> Histogram { get; set; } = new();
 
@@ -219,6 +255,27 @@ public sealed class CapturedManaBucket
         AddToHistogram(delta, 1);
     }
 
+    /// <summary>A censored interval (ended at the pool maximum): see <see cref="CensoredSamples"/>.</summary>
+    public void RecordCensored(int lowerBoundDelta, long elapsedMs, long events, long avoided, long crits)
+    {
+        CensoredSamples++;
+        CensoredDeltaSum += lowerBoundDelta;
+        CensoredElapsedMs += Math.Max(0, elapsedMs);
+        CensoredEvents += events;
+        CensoredAvoided += avoided;
+        CensoredCrits += crits;
+        var overflow = CensoredHistogramOverflow;
+        BoundedCounts.Add(CensoredHistogram ??= new(), lowerBoundDelta, 1, CapturedManaStats.MaxHistogramValues, ref overflow);
+        CensoredHistogramOverflow = overflow;
+    }
+
+    /// <summary>A cast with no own mana value in its packet (mana unchanged, G2).</summary>
+    public void RecordImplicitUnchanged(long events, long avoided, long crits)
+    {
+        ImplicitUnchanged++;
+        Record(0, 0, events, avoided, crits);
+    }
+
     private void AddToHistogram(int delta, long count)
     {
         if (Histogram.TryGetValue(delta, out var n))
@@ -241,6 +298,17 @@ public sealed class CapturedManaBucket
         Avoided += o.Avoided;
         Crits += o.Crits;
         HistogramOverflow += o.HistogramOverflow;
+        CensoredSamples += o.CensoredSamples;
+        CensoredDeltaSum += o.CensoredDeltaSum;
+        CensoredElapsedMs += o.CensoredElapsedMs;
+        CensoredEvents += o.CensoredEvents;
+        CensoredAvoided += o.CensoredAvoided;
+        CensoredCrits += o.CensoredCrits;
+        ImplicitUnchanged += o.ImplicitUnchanged;
+        var censoredOverflow = CensoredHistogramOverflow + o.CensoredHistogramOverflow;
+        if (o.CensoredHistogram != null)
+            BoundedCounts.AddAll(CensoredHistogram ??= new(), o.CensoredHistogram, CapturedManaStats.MaxHistogramValues, ref censoredOverflow);
+        CensoredHistogramOverflow = censoredOverflow;
         if (o.Histogram != null)
         {
             foreach (var (delta, count) in o.Histogram)
