@@ -1,6 +1,6 @@
 /*
 name: SkuaSim Class Sample
-description: Fights real monsters with every class you own (inventory and bank), alone in a private room, so the SkuaSim Collector can record how each class really fights. Version 4 runs the same phases three times, once with your fixed-damage weapon, once with a medium one and once with a high-damage-range one (chosen by damage range from the inventory and bank): a farm pack (/bloodtuskwar), the Eternal Dragon (/deadlines) and three hard-hitting level 80+ bosses (ArchFiend DragonLord in /underlair, Legion Lich Lord in /frozenlair, Warlord Icewing in /icewing), plus once per class how HP and mana come back. 3 minutes per phase: about 18 phases, roughly 1 hour per class. A boss screen your account cannot enter is logged and skipped. It uses your CoreBots setup (Skua's skill rotation for the class), no gear set and no consumables. It enhances the gear you wear and the sampled weapons for each class with CoreAdvanced's SmartEnhance, which SPENDS GOLD (option "Enhance for each class"), and stops with a message when less than 300,000 gold is left. Progress is saved after every phase, so you can stop at any time and continue another day. Several clients can run it at once: they split the classes between them. Your character name is never written.
+description: Fights real monsters with every class you own (inventory and bank), alone in a private room, so the SkuaSim Collector can record how each class really fights. Version 4 runs the same phases three times, once with your fixed-damage weapon, once with a medium one and once with a high-damage-range one (chosen by iRng from the inventory and bank). In each test every class fights one farm pack and one boss, taken from a list of targets ordered from the softest: a class that dies in a phase gets the next target of that list in its next phase, and a screen your account cannot enter is logged and skipped. Once per class (with the fixed weapon) it also records how HP and mana come back. 3 minutes per phase: 7 phases per class, about 25 minutes. It uses your CoreBots setup (Skua's skill rotation for the class), no gear set and no consumables. It enhances the gear you wear for each class with CoreAdvanced's SmartEnhance, which SPENDS GOLD (option "Enhance for each class"), and stops with a message when less than 300,000 gold is left. Progress is saved after every phase, so you can stop at any time and continue another day. Several clients can run it at once: they split the classes between them. Your character name is never written.
 tags: skuasim, collector, class, sample, tool
 */
 //cs_include Scripts/CoreBots.cs
@@ -29,11 +29,11 @@ using Skua.Core.Options;
 /// weapon is logged and skipped. Per tier:
 /// </para>
 /// <list type="bullet">
-/// <item>farm rotation: /bloodtuskwar r3 (three level 35 monsters, MonMapIDs 4, 5 and 6);</item>
-/// <item>solo rotation: the Eternal Dragon (/deadlines r10), then the hard-hitting ArchFiend DragonLord (/underlair r7),
-/// Legion Lich Lord (/frozenlair r3) and Warlord Icewing (/icewing Enter). Whether a free account can enter these screens
-/// is not verified: after the jump the script checks the cell and the monster, and logs and skips a target that is not
-/// there (no retry); the second skip counts as done;</item>
+/// <item>one pack phase (farm rotation) and one boss phase (solo rotation), each against a target chosen by
+/// <see cref="ChooseTarget"/> from the table <see cref="Targets"/> (one place: map, cell, pad, MonMapIDs, ordered from the
+/// softest). The class starts at the first target of the list; when it dies in a phase, its next phase of that kind uses the
+/// next target. A target that cannot be entered (cell or monster not there after the jump) is logged and skipped for this
+/// run; the phase record says which target was used and why;</item>
 /// <item>fixed-weapon tier only, once per class: regeneration (see <see cref="RegenPhase"/>), one phase split over five
 /// steps: auto attack only, in combat without attacking, idle, manual rest requests and Skua's "Rest packets" option.</item>
 /// </list>
@@ -61,13 +61,17 @@ using Skua.Core.Options;
 /// </summary>
 public class SkuaSimClassSample
 {
-    public const string Version = "3";
-    private const string Map = "classhall";
+    public const string Version = "4";
+    private const string LegacyMap = "classhall";
     private const string SafeCell = "Enter";
     private const string SafePad = "Spawn";
     private const string MainKey = "main";
     private const string RegenKey = "regen";
     private const string ReloadKey = "reload", ReloadClass = "Chrono ShadowHunter";
+    /// <summary>Reason of a target phase that could not start; the second one counts as done (like a time cap).</summary>
+    private const string TargetUnreachable = "target unreachable: ";
+    /// <summary>The weapon tests in running order (see <see cref="PrepareTier"/>).</summary>
+    private static readonly string[] Tiers = { "fixed", "medium", "high" };
     private const string Stopped = "script stopped", CapReached = "time cap reached";
     private const int RegenSteps = 5;
     /// <summary>Equip, cell and rotation changes and room joins per class, for the time estimate only.</summary>
@@ -103,22 +107,25 @@ public class SkuaSimClassSample
     private static CoreBots Core => CoreBots.Instance;
     private static CoreAdvanced Adv => CoreAdvanced.Instance;
 
-    // Not version 2's storage name: Skua keeps saved option values by name, and the old ones would hide the new defaults.
-    public string OptionsStorage = "SkuaSimClassSample3";
+    // Not version 3's storage name: Skua keeps saved option values by name, and the old ones would hide the new defaults.
+    public string OptionsStorage = "SkuaSimClassSample4";
     public bool DontPreconfigure = true;
     public List<IOption> Options = new()
     {
-        new Option<int>("MinutesPerPhase", "Minutes per phase", "Length of every phase below. With 3 minutes and the default phases a class takes about 24 minutes. You can stop at any time: the next run continues where this one stopped.", 3),
-        new Option<bool>("MainPhase", "1 target", "One phase: solo rotation against the Testing Dummy.", true),
-        new Option<bool>("UltraPhase", "Ultra Dummy", "One phase: solo rotation against the Ultra Dummy, which hits very hard (dying there is normal).", true),
-        new Option<bool>("FarmPhase", "6 targets", "One phase: farm rotation against 6 Mob Dummies.", true),
-        new Option<bool>("MiniBossPhase", "3 strong targets", "One phase: farm rotation against 3 Mini Boss Dummies.", true),
-        new Option<bool>("RegenPhase", "HP and mana return", "One phase split in 5 steps: auto attack only, in combat without attacking, idle, resting by request, resting with Skua's Rest packets option.", true),
-        new Option<bool>("WeaponPass", "Other weapons", "One phase per weapon: solo rotation with your weapons of the lowest and highest damage range.", true),
-        new Option<int>("WeaponPassMaxWeapons", "Other weapons: per class", "At most this many weapons per class.", 2),
-        new Option<string>("WeaponPassWeapons", "Other weapons: names", "Optional: weapon names separated by commas (empty = chosen by damage range).", ""),
-        new Option<bool>("WeaponPassFromBank", "Other weapons: use the bank", "Also look at bank weapons: each is taken out once to read its damage range and banked again.", true),
-        new Option<int>("WeaponPassBankScan", "Other weapons: bank weapons to check", "At most this many bank weapons are checked (only once, about 5 s each; needs 2 free inventory slots).", 20),
+        new Option<int>("MinutesPerPhase", "Minutes per phase", "Length of every phase below. With 3 minutes and the default phases a class takes about 25 minutes (7 phases). You can stop at any time: the next run continues where this one stopped.", 3),
+        new Option<bool>("WeaponTests", "Weapon tests (fixed, medium, high)", "On: every class fights the target phases below three times, with your fixed-damage weapon (iRng 5 or less), a medium one (iRng 20 to 60) and a high one (iRng 80 or more), taken from the inventory or the bank. A test without such a weapon is skipped. Off: the older /classhall dummy phases further down are used instead.", true),
+        new Option<bool>("TargetPack", "Farm pack", "One phase per weapon test: farm rotation against the first reachable pack of the target list (see the Targets table in the script).", true),
+        new Option<bool>("TargetBoss", "Boss", "One phase per weapon test: solo rotation against the first reachable boss of the target list.", true),
+        new Option<bool>("RegenPhase", "HP and mana return", "One phase per class (with the fixed-damage weapon only), split in 5 steps: auto attack only, in combat without attacking, idle, resting by request, resting with Skua's Rest packets option.", true),
+        new Option<bool>("MainPhase", "Old /classhall: 1 target", "Only with Weapon tests off. One phase: solo rotation against the Testing Dummy.", true),
+        new Option<bool>("UltraPhase", "Old /classhall: Ultra Dummy", "Only with Weapon tests off. One phase: solo rotation against the Ultra Dummy, which hits very hard (dying there is normal).", true),
+        new Option<bool>("FarmPhase", "Old /classhall: 6 targets", "Only with Weapon tests off. One phase: farm rotation against 6 Mob Dummies.", true),
+        new Option<bool>("MiniBossPhase", "Old /classhall: 3 strong targets", "Only with Weapon tests off. One phase: farm rotation against 3 Mini Boss Dummies.", true),
+        new Option<bool>("WeaponPass", "Old /classhall: other weapons", "Only with Weapon tests off. Off by default. One phase per weapon: solo rotation with your weapons of the lowest and highest damage range.", false),
+        new Option<int>("WeaponPassMaxWeapons", "Other weapons: per class", "Only with Weapon tests off. At most this many weapons per class.", 2),
+        new Option<string>("WeaponPassWeapons", "Other weapons: names", "Only with Weapon tests off. Optional: weapon names separated by commas (empty = chosen by damage range).", ""),
+        new Option<bool>("WeaponPassFromBank", "Weapons: use the bank", "Also look at bank weapons: each is taken out once to read its damage range and banked again (the weapon of a weapon test stays out while the test runs).", true),
+        new Option<int>("WeaponPassBankScan", "Weapons: bank weapons to check", "At most this many bank weapons are checked (only once, about 5 s each; needs 2 free inventory slots).", 60),
         new Option<bool>("UnboostedGear", "Unboosted gear", "Before a class fights, wears owned weapon, armor, helm and cape without damage, race or class boosts (Meta tags such as dmgAll:1.30 or Undead:1.20; gold, rep, cp and exp boosts are fine), so the samples carry no gear boost. A slot with no such item in the inventory keeps what is worn and the progress file says so. The gear worn before is put back when the script ends (CoreBots puts it back on a stop).", true),
         new Option<bool>("ReloadPhase", "Chrono ShadowHunter: Reload with 4 Temporal Rifts", "Only for Chrono ShadowHunter. One phase: builds 4 Temporal Rifts with FMJ Rounds, Reloads (the case that costs mana), then fires Silver Bullet, again and again with the skills used by hand.", true),
         new Option<bool>("AutoEnhance", "Enhance for each class (spends gold)", "Enhance the worn gear and the sampled weapons for each class with CoreAdvanced's SmartEnhance. This spends gold and changes the enhancements of your items for good. With less than 300,000 gold left the script stops and tells you. Does nothing when auto enhance is off in your CBO.", true),
@@ -148,12 +155,71 @@ public class SkuaSimClassSample
         new("miniboss3", "MiniBossPhase", "3 strong targets", "r4g", "Right", ClassType.Farm),
     };
 
-    private sealed record FightPhase(string Key, string Option, string Label, string Cell, string Pad, ClassType Type);
+    /// <summary>
+    /// <paramref name="Kind"/> = a slot of the target table ("pack" or "boss"): the target is chosen when the phase runs.
+    /// <paramref name="Ids"/> are the MonMapIDs to attack (null = any monster of the cell); <paramref name="Verify"/> = the
+    /// screen may be closed to the account, so the phase checks the cell and the monster after the jump and skips when they
+    /// are not there (<see cref="PrepareTarget"/>).
+    /// </summary>
+    private sealed record FightPhase(string Key, string Option, string Label, string Cell, string Pad, ClassType Type,
+        string Map = LegacyMap, int[]? Ids = null, bool Verify = false, string? Kind = null);
 
-    /// <summary>The single-target room, also used for the weapons and for the steps that need a dummy with light hits.</summary>
-    private static FightPhase MainRoom => AllPhases[0];
-    /// <summary>Where the spend step loses HP and mana: three dummies that hit back, but not deadly ones.</summary>
-    private static FightPhase SpendRoom => AllPhases[^1];
+    /// <summary>One entry of the target table.</summary>
+    private sealed record Target(string Key, string Map, string Cell, string Pad, int[] Ids, ClassType Type);
+
+    /// <summary>
+    /// THE target table, the only place to change targets. Per kind, ordered from the softest (first = tried first; the
+    /// entry after it is what a class that died gets next). Cells, pads and MonMapIDs come from docs/research/SAMPLER_*.md and
+    /// the Collector's data. PLACEHOLDER entries until docs/research/SAMPLER_TARGETS_SOFT.md is settled. Every Map here must
+    /// be in the Collector's CapturedBenchRoom.BenchMaps (Core test 29 checks it by reading this file).
+    /// </summary>
+    private static readonly Dictionary<string, Target[]> Targets = new()
+    {
+        ["pack"] = new Target[]
+        {
+            new("icestormunder-r2", "icestormunder", "r2", "Top", Enumerable.Range(1, 15).ToArray(), ClassType.Farm),
+            new("ruinedcrown-r6", "ruinedcrown", "r6", "Left", new[] { 9, 10, 11 }, ClassType.Farm),
+        },
+        ["boss"] = new Target[]
+        {
+            new("legionarena-boss", "legionarena", "Boss", "Left", new[] { 10 }, ClassType.Solo),
+            new("ultraalteon-r10", "ultraalteon", "r10", "Left", new[] { 1 }, ClassType.Solo),
+        },
+    };
+
+    /// <summary>The phases of a weapon test, in running order; each takes its target from <see cref="Targets"/>.</summary>
+    private static readonly FightPhase[] TargetPhases =
+    {
+        new("pack1", "TargetPack", "pack", "", "", ClassType.Farm, Kind: "pack"),
+        new("boss1", "TargetBoss", "boss", "", "", ClassType.Solo, Kind: "boss"),
+    };
+
+    /// <summary>Where the HP and mana step and the Reload phase fight: the first pack target (a soft one).</summary>
+    private static FightPhase RegenRoom
+    {
+        get
+        {
+            var t = Targets["pack"][0];
+            return new("t-regen", "RegenPhase", t.Key, t.Cell, t.Pad, t.Type, t.Map, t.Ids);
+        }
+    }
+
+    /// <summary>The map, and the monsters of it, the fight steps work in now (set by <see cref="SetRoom"/>).</summary>
+    private static string _map = LegacyMap;
+    private static int[]? _ids;
+    /// <summary>The weapon test running now ("fixed", "medium", "high"); null = the older /classhall flow. Part of every progress key.</summary>
+    private static string? _tier;
+
+    private static void SetRoom(FightPhase room)
+    {
+        _map = room.Map;
+        _ids = room.Ids;
+    }
+
+    /// <summary>The single-target room (the Frost Spirit pack in the weapon tests), also used for the steps that need a target with light hits.</summary>
+    private static FightPhase MainRoom => _tier != null ? RegenRoom : AllPhases[0];
+    /// <summary>Where the spend step loses HP and mana: monsters that hit back, but not deadly ones.</summary>
+    private static FightPhase SpendRoom => _tier != null ? RegenRoom : AllPhases[^1];
 
     /// <summary>An owned weapon for the weapon pass; <see cref="Range"/> is the client's <c>iRng</c> (null = not sent).</summary>
     private sealed record WeaponChoice(int Id, string Name, int? Range);
@@ -164,7 +230,7 @@ public class SkuaSimClassSample
     /// </summary>
     private sealed record Unit(string Name, int Rank, string Step, FightPhase? Fight = null, WeaponChoice? Weapon = null)
     {
-        public string Key => $"{Name}|{Rank}/{Step}";
+        public string Key => $"{SkuaSimClassSample.Key(Name, Rank)}/{Step}";
     }
 
     /// <summary>The clocks of one phase or step: time that counts, real time and deaths.</summary>
@@ -174,6 +240,8 @@ public class SkuaSimClassSample
         public readonly Stopwatch Wall = Stopwatch.StartNew();
         public int Deaths;
         public bool WasAlive = true;
+        /// <summary>Phase seconds at the first death, null = none.</summary>
+        public int? FirstDeathAt;
         /// <summary>Seconds already done by earlier, stopped runs of the same phase.</summary>
         public int Before;
         public int Seconds => Before + (int)Clock.Elapsed.TotalSeconds;
@@ -204,7 +272,13 @@ public class SkuaSimClassSample
     private List<WeaponChoice> _weapons = new();
     private InventoryItem? _baseWeapon;
     private bool _weaponsNamed;
-    private bool _regen, _weaponPass, _enhance, _unboosted, _reloadPhase, _gearSwapped;
+    private bool _regen, _weaponPass, _enhance, _unboosted, _reloadPhase, _gearSwapped, _tiers;
+    /// <summary>The weapon of the running weapon test, and whether this script took it out of the bank.</summary>
+    private WeaponChoice? _tierWeapon;
+    private bool _tierFromBank;
+    private Func<string, bool> _optionOn = _ => false;
+    private bool RegenOn => _regen && (_tier == null || _tier == Tiers[0]);
+    private bool ReloadOn => _reloadPhase && (_tier == null || _tier == Tiers[0]);
     private InventoryItem? _originalBaseWeapon;
     /// <summary>What the last <see cref="WearUnboosted"/> did per slot; copied into every phase record (item IDs only, no names).</summary>
     private JObject _unboostedNote = new();
@@ -280,11 +354,12 @@ public class SkuaSimClassSample
     {
         var config = Bot.Config!;
         _phaseSeconds = Math.Max(1, config.Get<int>("MinutesPerPhase")) * 60;
-        _phases.AddRange(AllPhases.Where(p => config.Get<bool>(p.Option)));
+        _optionOn = o => config.Get<bool>(o);
+        _tiers = config.Get<bool>("WeaponTests");
         _regen = config.Get<bool>("RegenPhase");
         _unboosted = config.Get<bool>("UnboostedGear");
         _reloadPhase = config.Get<bool>("ReloadPhase");
-        _weaponPass = config.Get<bool>("WeaponPass");
+        _weaponPass = !_tiers && config.Get<bool>("WeaponPass");
         _enhance = config.Get<bool>("AutoEnhance") && !(Core.CBOBool("DisableAutoEnhance", out var off) && off);
         _weaponMax = Math.Max(1, config.Get<int>("WeaponPassMaxWeapons"));
         _extraSeconds = Math.Max(10, config.Get<int>("PhaseExtraSeconds"));
@@ -305,14 +380,50 @@ public class SkuaSimClassSample
             .Where(i => i.Category == ItemCategory.Class && !i.Temp)
             .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.ID)
             .ToList();
-        bool Playable(InventoryItem i) => !i.Upgrade || Bot.Player.IsMember;
+        var bankScan = config.Get<bool>("WeaponPassFromBank") && _account != null ? Math.Max(0, config.Get<int>("WeaponPassBankScan")) : 0;
+        if (!_tiers)
+        {
+            SetPhases();
+            // The weapons are only chosen (and the bank only looked through) when some class still misses one.
+            if (_weaponPass && classes.Any(c => Playable(c) && WeaponsDone(c.Name, Rank(c)) < _weaponMax))
+                _weapons = ChooseWeapons(config.Get<string>("WeaponPassWeapons") ?? "", bankScan);
+            RunClasses(classes);
+            return;
+        }
+        LogPlan();
+        foreach (var tier in Tiers)
+        {
+            if (Bot.ShouldExit || _outOfGold != null)
+                break;
+            _tier = tier;
+            try
+            {
+                if (!PrepareTier(tier, bankScan))
+                    continue;
+                SetPhases();
+                RunClasses(classes);
+            }
+            finally
+            {
+                EndTier();
+            }
+        }
+        _tier = null;
+    }
 
-        // The weapons are only chosen (and the bank only looked through) when some class still misses one.
-        if (_weaponPass && classes.Any(c => Playable(c) && WeaponsDone(c.Name, Rank(c)) < _weaponMax))
-            _weapons = ChooseWeapons(config.Get<string>("WeaponPassWeapons") ?? "",
-                config.Get<bool>("WeaponPassFromBank") && _account != null ? Math.Max(0, config.Get<int>("WeaponPassBankScan")) : 0);
+    private static bool Playable(InventoryItem i) => !i.Upgrade || Bot.Player.IsMember;
+
+    /// <summary>The fight phases of the current flow that their options switch on.</summary>
+    private void SetPhases()
+    {
+        _phases.Clear();
+        _phases.AddRange((_tier != null ? TargetPhases : AllPhases).Where(p => _optionOn(p.Option)));
+    }
+
+    /// <summary>Samples every class of <paramref name="classes"/> that still misses phases, in the current weapon test (or the older flow).</summary>
+    private void RunClasses(List<InventoryItem> classes)
+    {
         LogEstimate(classes.Where(Playable).ToList(), classes.Count);
-
         var left = classes.ToList();
         foreach (var item in classes.Where(c => !Playable(c) && Units(c.Name, Rank(c)).Count > 0))
         {
@@ -337,8 +448,19 @@ public class SkuaSimClassSample
         var busy = left.Where(c => HeldByOther(Key(c.Name, Rank(c))) || (!_repeat && Others().Any(o => WorksOn(o, Key(c.Name, Rank(c))))))
             .Select(c => c.Name).ToList();
         Bot.Log(busy.Count == 0
-            ? "[ClassSample] All classes sampled."
-            : $"[ClassSample] Nothing left for this client. Other clients are still finishing: {string.Join(", ", busy)}.");
+            ? $"[ClassSample] {TierText}All classes sampled."
+            : $"[ClassSample] {TierText}Nothing left for this client. Other clients are still finishing: {string.Join(", ", busy)}.");
+    }
+
+    private string TierText => _tier == null || _tierWeapon == null ? "" : $"{_tier} weapon test ({_tierWeapon.Name}, iRng {RangeText(_tierWeapon)}): ";
+
+    /// <summary>The phases each weapon test runs per class and the time they need, once at the start.</summary>
+    private void LogPlan()
+    {
+        var targets = TargetPhases.Count(p => _optionOn(p.Option));
+        var perClass = Tiers.Select(t => targets + (t == Tiers[0] && _regen ? 1 : 0)).ToList();
+        Bot.Log($"[ClassSample] Weapon tests: {string.Join(", ", Tiers.Select((t, i) => $"{t} {perClass[i]} phases"))} per class; " +
+                $"{perClass.Sum()} phases, about {perClass.Sum() * _phaseSeconds / 60.0:0} min per class at {_phaseSeconds / 60} min per phase (plus switching).");
     }
 
     /// <summary>
@@ -352,7 +474,7 @@ public class SkuaSimClassSample
             : unit.Fight == null ? _phaseSeconds + SpendEstimateSeconds
             : _phaseSeconds - done + (unit.Fight.Key == "ultra" ? Math.Min(UltraDeadSeconds, _extraSeconds) : 0);
         var full = OverheadSeconds + _phases.Sum(p => Seconds(new Unit("", 0, p.Key, p), 0)) +
-                   (_regen ? Seconds(new Unit("", 0, RegenKey), 0) : 0) + _weapons.Sum(w => Seconds(WeaponUnit("", 0, w), 0));
+                   (RegenOn ? Seconds(new Unit("", 0, RegenKey), 0) : 0) + _weapons.Sum(w => Seconds(WeaponUnit("", 0, w), 0));
         double total = 0;
         int todo = 0, elsewhere = 0;
         foreach (var item in playable)
@@ -368,7 +490,7 @@ public class SkuaSimClassSample
             todo++;
             total += OverheadSeconds + units.Sum(u => Seconds(u, SecondsDone(Record(u))));
         }
-        Bot.Log($"[ClassSample] {found} classes found, {todo} to do; {_phaseSeconds / 60} min per phase, about {Math.Ceiling(full / 60.0):0} min per class, " +
+        Bot.Log($"[ClassSample] {TierText}{found} classes found, {todo} to do; {_phaseSeconds / 60} min per phase, about {Math.Ceiling(full / 60.0):0} min per class, " +
                 $"about {Math.Ceiling(total / 60):0} min ({total / 3600:0.0} h) for this client alone. Stop any time: the next run continues. Progress: {_progressPath}");
         var others = Others().Count();
         if (others > 0 && !_repeat)
@@ -470,6 +592,7 @@ public class SkuaSimClassSample
             _fromBank.Add(item.ID);
         }
 
+        SetRoom(MainRoom);
         EnsureSoloRoom();
         LeaveCombat();
         EquipBaseWeapon();
@@ -571,13 +694,38 @@ public class SkuaSimClassSample
     private void RunFightPhase(Unit unit, FightPhase phase)
     {
         var (name, rank) = (unit.Name, unit.Rank);
+        string? target = null, why = null;
+        var chosenIndex = 0;
+        if (phase.Kind != null)
+        {
+            var pick = ChooseTarget(name, rank, phase.Kind, phase);
+            if (pick.Phase == null)
+            {
+                Bot.Log($"[ClassSample] {name} (rank {rank}): {phase.Kind} phase skipped: {pick.Reason}.");
+                var skipRun = new PhaseRun();
+                skipRun.Clock.Stop();
+                SavePhase(unit, phase.Kind, new JObject { ["kind"] = phase.Kind }, skipRun, DateTime.UtcNow, ("partial", TargetUnreachable + pick.Reason));
+                return;
+            }
+            (phase, chosenIndex, target, why) = (pick.Phase!, pick.Index, pick.Phase.Label, pick.Reason);
+        }
         StartRotation(name, phase.Type);
         var (requested, used) = RotationMode(name, phase.Type);
         var run = new PhaseRun { Before = SecondsDone(Record(unit)) };
-        Bot.Log($"[ClassSample] {name} (rank {rank}): {phase.Label}, {_phaseSeconds - run.Before} s, {used} rotation.");
+        Bot.Log($"[ClassSample] {name} (rank {rank}): {phase.Label}, {_phaseSeconds - run.Before} s, {used} rotation{(why == null ? "" : $" ({why})")}.");
         var record = new JObject { ["cell"] = phase.Cell, ["modeRequested"] = requested, ["modeUsed"] = used };
+        if (phase.Map != LegacyMap)
+            record["map"] = phase.Map;
+        if (target != null)
+        {
+            record["kind"] = phase.Kind;
+            record["target"] = target;
+            record["selectorReason"] = why;
+        }
         AddGearNote(record);
         var start = DateTime.UtcNow;
+        if (Bot.ShouldExit)
+            return;
         try
         {
             Fight(run, phase, _phaseSeconds - run.Before);
@@ -586,8 +734,62 @@ public class SkuaSimClassSample
         {
             // Also runs when a stop cancels the script in the middle (Skua cancels a Sleep): saved as partial.
             run.Clock.Stop();
+            if (run.FirstDeathAt != null)
+                record["firstDeathSeconds"] = run.FirstDeathAt;
             SavePhase(unit, phase.Label, record, run, start, FightResult(run));
+            if (target != null && run.Deaths > 0 && !Bot.ShouldExit)
+                NextTargetAfterDeath(name, rank, phase.Kind!, chosenIndex);
         }
+    }
+
+    private static string TargetStateKey(string name, int rank, string kind) => $"{name}|{rank}|{kind}";
+
+    /// <summary>The list position this account's class starts at for a kind (0 = the first, softest target).</summary>
+    private int TargetStart(string name, int rank, string kind) =>
+        Math.Clamp((int?)Peek("targets")?[TargetStateKey(name, rank, kind)] ?? 0, 0, Targets[kind].Length - 1);
+
+    /// <summary>A death in a phase: the class's next phase of this kind uses the next target of the list (the last one repeats).</summary>
+    private void NextTargetAfterDeath(string name, int rank, string kind, int usedIndex)
+    {
+        var next = Math.Min(usedIndex + 1, Targets[kind].Length - 1);
+        if (next != TargetStart(name, rank, kind))
+            Update(() => Mine("targets")[TargetStateKey(name, rank, kind)] = next);
+    }
+
+    private readonly HashSet<string> _unreachable = new();
+
+    /// <summary>
+    /// The first reachable target of the kind, from the class's list position on (<see cref="TargetStart"/>). Each is entered
+    /// with <see cref="PrepareTarget"/>; one that cannot be entered is logged, remembered for this run and skipped. Phase null =
+    /// none reachable. The reason is recorded in the phase.
+    /// </summary>
+    private (FightPhase? Phase, int Index, string Reason) ChooseTarget(string name, int rank, string kind, FightPhase slot)
+    {
+        var list = Targets[kind];
+        var start = TargetStart(name, rank, kind);
+        var notes = new List<string>();
+        for (var i = start; i < list.Length && !Bot.ShouldExit; i++)
+        {
+            var t = list[i];
+            if (_unreachable.Contains(t.Key))
+            {
+                notes.Add($"{t.Key} not reachable earlier");
+                continue;
+            }
+            var phase = slot with { Label = t.Key, Cell = t.Cell, Pad = t.Pad, Type = t.Type, Map = t.Map, Ids = t.Ids };
+            var problem = PrepareTarget(phase);
+            if (problem == null)
+            {
+                var reason = i == 0 ? "first target of the list"
+                    : start > 0 && notes.Count == 0 ? "the class died in an earlier phase of this kind: next target of the list"
+                    : "earlier targets not reachable: " + string.Join("; ", notes);
+                return (phase, i, reason);
+            }
+            _unreachable.Add(t.Key);
+            Bot.Log($"[ClassSample] {name} (rank {rank}): target {t.Key} skipped: {problem}.");
+            notes.Add($"{t.Key}: {problem}");
+        }
+        return (null, 0, notes.Count == 0 ? "no target" : string.Join("; ", notes));
     }
 
     private (string Status, string? Reason) FightResult(PhaseRun run) =>
@@ -602,6 +804,7 @@ public class SkuaSimClassSample
     /// </summary>
     private void Fight(PhaseRun run, FightPhase room, double seconds, Func<bool>? stopWhen = null)
     {
+        SetRoom(room);
         var active = TimeSpan.FromSeconds(seconds);
         var cap = TimeSpan.FromSeconds(seconds + _extraSeconds);
         while (!Bot.ShouldExit && run.Clock.Elapsed < active && run.Wall.Elapsed < cap && (stopWhen == null || !stopWhen()))
@@ -624,7 +827,7 @@ public class SkuaSimClassSample
     /// <summary>Attacks the first living dummy of the cell; false when there is none.</summary>
     private static bool AttackAny()
     {
-        var target = Bot.Monsters.CurrentAvailableMonsters.OrderBy(m => m.MapID).FirstOrDefault();
+        var target = Bot.Monsters.CurrentAvailableMonsters.Where(m => _ids == null || _ids.Contains(m.MapID)).OrderBy(m => m.MapID).FirstOrDefault();
         if (target == null)
             return false;
         Bot.Combat.Attack(target.MapID);
@@ -641,7 +844,10 @@ public class SkuaSimClassSample
         {
             run.Clock.Stop();
             if (run.WasAlive)
+            {
                 run.Deaths++;
+                run.FirstDeathAt ??= run.Seconds;
+            }
             run.WasAlive = false;
             Bot.Sleep(500);
             return false;
@@ -663,6 +869,35 @@ public class SkuaSimClassSample
             return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// Joins an empty private room of the phase's map, jumps to its cell and pad and checks that the player is in the cell
+    /// and the monster is there. Null = ready; else the reason, and the caller logs it and skips the phase: no retry, no
+    /// crash. Whether a free account may enter the screens of the hard-hitting bosses is not verified, which is why this runs
+    /// for every target phase; the pads are the ones the Collector captured.
+    /// </summary>
+    private string? PrepareTarget(FightPhase phase)
+    {
+        SetRoom(phase);
+        Bot.Skills.Stop();
+        Bot.Combat.CancelTarget();
+        EnsureSoloRoom();
+        if (Bot.ShouldExit)
+            return null;
+        if (!IsAlone())
+            return $"could not join an empty /{phase.Map} room";
+        Bot.Map.Jump(phase.Cell, phase.Pad);
+        for (var i = 0; i < 16 && !Bot.ShouldExit && !string.Equals(Bot.Player.Cell, phase.Cell, StringComparison.OrdinalIgnoreCase); i++)
+            Bot.Sleep(250);
+        if (Bot.ShouldExit)
+            return null;
+        if (!string.Equals(Bot.Player.Cell, phase.Cell, StringComparison.OrdinalIgnoreCase))
+            return $"after the jump to {phase.Cell} (pad {phase.Pad}) the player is in cell {Bot.Player.Cell}";
+        Bot.Sleep(500);
+        if (!Bot.Monsters.CurrentMonsters.Any(m => phase.Ids == null || phase.Ids.Contains(m.MapID)))
+            return $"monster(s) {(phase.Ids == null ? "" : string.Join("/", phase.Ids))} not in cell {phase.Cell}";
+        return null;
     }
 
     /// <summary>
@@ -688,11 +923,11 @@ public class SkuaSimClassSample
     }
 
     private static bool IsAlone() =>
-        string.Equals(Bot.Map.Name, Map, StringComparison.OrdinalIgnoreCase) && Bot.Map.PlayerCount <= 1;
+        string.Equals(Bot.Map.Name, _map, StringComparison.OrdinalIgnoreCase) && Bot.Map.PlayerCount <= 1;
 
     /// <summary>
     /// Keeps the current private room while nobody else is in it, else joins a new one (random number, up to 10 tries).
-    /// Skua's Map.Join does nothing when the map is already loaded, so a room change inside /classhall sends the join
+    /// Skua's Map.Join does nothing when the map is already loaded, so a room change inside the map sends the join
     /// request directly and checks the room number. The skills are left as they are.
     /// </summary>
     private void EnsureSoloRoom()
@@ -704,25 +939,25 @@ public class SkuaSimClassSample
             Heartbeat();
             var room = _rng.Next(100000, 1000000);
             Core.PrivateRoomNumber = room;
-            if (!string.Equals(Bot.Map.Name, Map, StringComparison.OrdinalIgnoreCase))
-                Core.Join($"{Map}-{room}", SafeCell, SafePad, ignoreCheck: true);
+            if (!string.Equals(Bot.Map.Name, _map, StringComparison.OrdinalIgnoreCase))
+                Core.Join($"{_map}-{room}", SafeCell, SafePad, ignoreCheck: true);
             else
             {
                 JumpToSafety();
                 Bot.Wait.ForActionCooldown(GameActions.Transfer);
-                Bot.Map.JoinPacket($"{Map}-{room}", SafeCell, SafePad);
+                Bot.Map.JoinPacket($"{_map}-{room}", SafeCell, SafePad);
                 for (var w = 0; w < 40 && (Bot.Map.RoomNumber != room || !Bot.Map.Loaded) && !Bot.ShouldExit; w++)
                     Bot.Sleep(250);
                 Bot.Sleep(1000);
             }
             if (IsAlone())
             {
-                Bot.Log($"[ClassSample] Joined {Map}-{Bot.Map.RoomNumber}.");
+                Bot.Log($"[ClassSample] Joined {_map}-{Bot.Map.RoomNumber}.");
                 return;
             }
         }
         if (!Bot.ShouldExit)
-            Bot.Log("[ClassSample] Could not find an empty /classhall room after 10 tries.");
+            Bot.Log($"[ClassSample] Could not find an empty /{_map} room after 10 tries.");
     }
 
     // ------------------------------------------------------------------ HP and mana return
@@ -740,6 +975,7 @@ public class SkuaSimClassSample
     {
         var (name, rank) = (unit.Name, unit.Rank);
         var seconds = _phaseSeconds / RegenSteps;
+        SetRoom(MainRoom);
         Bot.Log($"[ClassSample] {name} (rank {rank}): HP and mana return, {RegenSteps} steps of {seconds} s.");
         var steps = new JObject();
         var record = new JObject { ["stepSeconds"] = seconds, ["steps"] = steps };
@@ -955,6 +1191,11 @@ public class SkuaSimClassSample
                 note[slot] = new JObject { ["state"] = "empty" };
                 continue;
             }
+            if (slot == "weapon" && _tier != null)
+            {
+                note[slot] = new JObject { ["state"] = "tier", ["id"] = worn.ID }; // the weapon test chose it by damage range
+                continue;
+            }
             if (!HasCombatBoost(worn.Meta))
             {
                 note[slot] = new JObject { ["state"] = "ok", ["id"] = worn.ID };
@@ -1013,6 +1254,7 @@ public class SkuaSimClassSample
         var before = SecondsDone(Record(unit));
         var record = new JObject { ["cell"] = MainRoom.Cell, ["skills"] = "FMJ Rounds x4, Reload, Silver Bullet" };
         AddGearNote(record);
+        SetRoom(MainRoom);
         StartRotation(name, ClassType.Solo);
         Bot.Skills.Stop();
         Bot.Log($"[ClassSample] {name} (rank {rank}): Reload with 4 Temporal Rifts, {_phaseSeconds - before} s.");
@@ -1086,6 +1328,7 @@ public class SkuaSimClassSample
             ["modeRequested"] = requested, ["modeUsed"] = used
         };
         AddGearNote(record);
+        SetRoom(MainRoom);
         LeaveCombat();
         if (!Bot.Inventory.Contains(weapon.Id))
         {
@@ -1338,6 +1581,88 @@ public class SkuaSimClassSample
             });
     }
 
+    /// <summary>
+    /// Wears the weapon of a weapon test: of the inventory and the bank (<c>iRng</c> read as for <see cref="ChooseWeapons"/>;
+    /// bank weapons are checked once, up to <paramref name="bankScan"/>), fixed = the lowest range of 5 or less, medium = the
+    /// range from 20 to 60 nearest 35, high = the highest range of 80 or more. A weapon without a combat boost (Meta) is
+    /// preferred; a boosted one is used only when it is the only one of the range, and the log says so. It becomes
+    /// <see cref="_baseWeapon"/>. False (and a log line) when there is none: that test is skipped, nothing is farmed.
+    /// </summary>
+    private bool PrepareTier(string tier, int bankScan)
+    {
+        var text = tier switch { "fixed" => "iRng 5 or less", "medium" => "iRng 20 to 60", _ => "iRng 80 or more" };
+        LeaveCombat();
+        var owned = Bot.Inventory.Items.Where(Usable).ToList();
+        var banked = bankScan > 0 ? Bot.Bank.Items.Where(Usable).OrderBy(i => i.ID).ToList() : new List<InventoryItem>();
+        if (owned.Count > 0 && ReadWeaponRanges().Count == 0)
+        {
+            Bot.Log($"[ClassSample] no {tier} weapon ({text}): the client's items carry no weapon range (iRng). {tier} weapon test skipped.");
+            return false;
+        }
+        ScanBank(banked, bankScan);
+        var ranges = ReadWeaponRanges();
+        var candidates = owned.Concat(banked).GroupBy(i => i.ID).Select(g => g.First())
+            .Select(i => (Item: i, Range: ranges.TryGetValue(i.ID, out var r) ? r : KnownRange(i.ID)))
+            .Where(c => c.Range is int r && (tier switch { "fixed" => r <= 5, "medium" => r >= 20 && r <= 60, _ => r >= 80 }))
+            .Select(c => (c.Item, Range: c.Range!.Value))
+            .ToList();
+        var ordered = candidates
+            .OrderBy(c => HasCombatBoost(c.Item.Meta) ? 1 : 0)
+            .ThenBy(c => tier switch { "fixed" => c.Range, "medium" => Math.Abs(c.Range - 35), _ => -c.Range })
+            .ThenBy(c => c.Item.ID)
+            .ToList();
+        if (ordered.Count == 0)
+        {
+            Bot.Log($"[ClassSample] no {tier} weapon ({text}): {tier} weapon test skipped.");
+            return false;
+        }
+        var (item, range) = ordered[0];
+        if (HasCombatBoost(item.Meta))
+            Bot.Log($"[ClassSample] {tier} weapon test: the only weapon of that range has a combat boost; used anyway.");
+        var weapon = new WeaponChoice(item.ID, item.Name, range);
+        if (!Bot.Inventory.Contains(item.ID))
+        {
+            if (!TakeWeaponFromBank(item))
+            {
+                Bot.Log($"[ClassSample] {tier} weapon test skipped: could not take {item.Name} out of the bank (needs a free inventory slot).");
+                return false;
+            }
+            _tierFromBank = true;
+        }
+        Core.Equip(item.ID);
+        if (!Bot.Inventory.Items.Any(i => i.ID == item.ID && i.Equipped))
+        {
+            Bot.Log($"[ClassSample] {tier} weapon test skipped: could not wear {item.Name}.");
+            if (_tierFromBank)
+                BankWeapon(item.ID);
+            _tierFromBank = false;
+            return false;
+        }
+        _baseWeapon = Bot.Inventory.Items.First(i => i.ID == item.ID);
+        _tierWeapon = weapon;
+        Bot.Log($"[ClassSample] {tier} weapon test: {item.Name} (iRng {range}){(_tierFromBank ? ", taken out of the bank" : "")}.");
+        Bot.Sleep(3000); // the Collector reads the equipped weapon in a 2 s window
+        return true;
+    }
+
+    /// <summary>Puts the weapon worn before the run back on and the test's weapon back in the bank, if the script took it out.</summary>
+    private void EndTier()
+    {
+        var weapon = _tierWeapon;
+        var fromBank = _tierFromBank;
+        _tierWeapon = null;
+        _tierFromBank = false;
+        if (weapon == null)
+            return;
+        _baseWeapon = _originalBaseWeapon;
+        if (Bot.ShouldExit)
+            return;
+        LeaveCombat();
+        EquipBaseWeapon();
+        if (fromBank)
+            BankWeapon(weapon.Id);
+    }
+
     /// <summary>Whether the weapon worn at the start is on (or there is none to put back on).</summary>
     private bool BaseWeaponWorn =>
         _baseWeapon == null || !Bot.Inventory.Contains(_baseWeapon.ID) || Bot.Inventory.Items.Any(i => i.ID == _baseWeapon.ID && i.Equipped);
@@ -1387,7 +1712,11 @@ public class SkuaSimClassSample
     /// <summary>The same section, read only: null when missing.</summary>
     private JObject? Peek(string section) => _account == null ? null : _progress["accounts"]?[_account]?[section] as JObject;
 
-    private static string Key(string name, int rank) => $"{name}|{rank}";
+    /// <summary>
+    /// The progress key of a class at a rank. In a weapon test it carries the tier ("Mage|10|tfixed"), so the three tests are
+    /// apart from each other and from the unsuffixed entries of version 3, which keep their keys.
+    /// </summary>
+    private static string Key(string name, int rank) => _tier == null ? $"{name}|{rank}" : $"{name}|{rank}|t{_tier}";
 
     /// <summary>
     /// What is known of a phase. With "Repeat classes other accounts already did" off: what any account did. The Collector
@@ -1411,9 +1740,9 @@ public class SkuaSimClassSample
     private List<Unit> Units(string name, int rank, bool free = false)
     {
         var units = _phases.Select(p => new Unit(name, rank, p.Key, p)).ToList();
-        if (_regen)
+        if (RegenOn)
             units.Add(new Unit(name, rank, RegenKey));
-        if (_reloadPhase && string.Equals(name, ReloadClass, StringComparison.OrdinalIgnoreCase))
+        if (ReloadOn && string.Equals(name, ReloadClass, StringComparison.OrdinalIgnoreCase))
             units.Add(new Unit(name, rank, ReloadKey));
         units.RemoveAll(u => IsDone(Record(u)) || (free && !_repeat && Others().Any(c => (string?)c["phase"] == u.Key)));
         units.AddRange(WeaponsLeft(name, rank, free).Select(w => WeaponUnit(name, rank, w)));
@@ -1457,6 +1786,16 @@ public class SkuaSimClassSample
         Update(() =>
         {
             Fill(record, Record(unit), run, start, result);
+            if (unit.Weapon == null && _tier != null)
+            {
+                record["tier"] = _tier;
+                if (_tierWeapon != null)
+                {
+                    record["weaponId"] = _tierWeapon.Id;
+                    record["weaponName"] = _tierWeapon.Name;
+                    record["weaponRange"] = _tierWeapon.Range;
+                }
+            }
             if (unit.Weapon != null)
             {
                 record["class"] = unit.Name;
@@ -1471,7 +1810,7 @@ public class SkuaSimClassSample
                 var phases = Child(entry, "phases");
                 phases[unit.Step] = Better(phases[unit.Step], record);
                 // The entry is done when its phases are; the weapons have their own entries.
-                if (_phases.All(p => IsDone(phases[p.Key])) && (!_regen || IsDone(phases[RegenKey])))
+                if (_phases.All(p => IsDone(phases[p.Key])) && (!RegenOn || IsDone(phases[RegenKey])))
                     entry["status"] = "done";
             }
             Mine("phases")[unit.Key] = new JObject { ["status"] = record["status"], ["seconds"] = record["seconds"], ["capTries"] = record["capTries"] };
@@ -1491,7 +1830,8 @@ public class SkuaSimClassSample
         record["seconds"] = record["steps"] is JObject steps ? steps.Properties().Sum(p => (int?)p.Value["seconds"] ?? 0) : run.Seconds;
         record["wallSeconds"] = (int)run.Wall.Elapsed.TotalSeconds;
         record["deaths"] = run.Deaths;
-        record["capTries"] = ((int?)(previous as JObject)?["capTries"] ?? 0) + (result.Reason == CapReached ? 1 : 0);
+        record["capTries"] = ((int?)(previous as JObject)?["capTries"] ?? 0) +
+                             (result.Reason == CapReached || result.Reason?.StartsWith(TargetUnreachable, StringComparison.Ordinal) == true ? 1 : 0);
         record["startUtc"] = Utc(start);
         record["endUtc"] = Utc(DateTime.UtcNow);
     }

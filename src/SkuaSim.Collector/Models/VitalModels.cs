@@ -426,13 +426,14 @@ public sealed class CapturedTargetCountCell
 public sealed class CapturedBenchRoom
 {
     /// <summary>
-    /// THE list of maps whose rooms are split per monster and weapon. Edit here only.
-    /// PLACEHOLDER: "classhall" is the only confirmed map; the final class-sampler test maps are added by the director.
+    /// THE list of maps whose rooms are split per monster and weapon. Edit here only. "classhall" is the old test map
+    /// (kept for data already collected); the others are the class sampler v4 targets (tools/skua/SkuaSim_ClassSample.cs).
     /// </summary>
     public static readonly HashSet<string> BenchMaps = new(StringComparer.OrdinalIgnoreCase)
     {
+        // Keep in step with the Targets table of tools\skua\SkuaSim_ClassSample.cs (Core test 29 checks it).
         "classhall",
-        // TODO(director): add the final sampler map names here.
+        "icestormunder", "ruinedcrown", "legionarena", "ultraalteon",
     };
 
     /// <summary>~12 targets x 3 weapons x ~3 modes = 108 rooms per class, plus the legacy keys; one room is ~0.5 KB of JSON.</summary>

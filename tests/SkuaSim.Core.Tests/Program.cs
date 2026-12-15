@@ -38,6 +38,11 @@ internal static class CoreTests
         {
             var runner = new SimulationRunner(installation);
             FreezeLiveData(runner, tempDir);
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "tiers") // quick loop on the sampler tiers test
+            {
+                TestClassSampleTiers(runner, tempDir);
+                return 0;
+            }
 
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
@@ -77,6 +82,7 @@ internal static class CoreTests
             ClassMechanicsParserTests.Run();
             TestClassOnlyContributions(tempDir);
             TestClassSampleWeaponPass(runner, tempDir);
+            TestClassSampleTiers(runner, tempDir);
             TestClientStatModel();
             TestWeaponDamageSpreadAndCrit(runner, tempDir);
             TestHasteCapInCooldownMath(runner, tempDir);
@@ -2269,6 +2275,57 @@ internal static class CoreTests
         Console.WriteLine("   OK: loaded after the file was released");
     }
 
+    private static void TestClassSampleTiers(SimulationRunner runner, string tempDir)
+    {
+        Console.WriteLine("39b. Testing the class sample tool's three weapon tests (fixed, medium, high) and its target lists...");
+        var script = RepoFile("tools", "skua", "SkuaSim_ClassSample.cs");
+        var dir = Path.Combine(tempDir, "class_sample_tiers");
+        Directory.CreateDirectory(dir);
+        using var local = new LocalAppDataScope(Path.Combine(dir, "local"));
+        var data = Path.Combine(dir, "gamedata.json");
+        var ranges = new (int Id, string Name, int Range)[] { (990701, "Zz Fixed Blade", 3), (990702, "Zz Medium Blade", 33), (990703, "Zz High Blade", 90) };
+        File.WriteAllText(data, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            SchemaVersion = SkuaSim.Collector.Models.GameDatabase.CurrentSchemaVersion,
+            Items = ranges.ToDictionary(r => r.Id.ToString(), r => new { ID = r.Id, r.Name, Category = "Sword", ItemGroup = "Weapon", ItemRange = r.Range })
+        }));
+        ItemSetup Weapon((int Id, string Name, int Range) r, bool equipped = false) => new() { Name = r.Name, Id = r.Id, Category = "Sword", Equipped = equipped };
+        Scenario Make(string progress, params (int Id, string Name, int Range)[] owned)
+        {
+            var s = ClassSampleScenario(progress, true, 120, ("WeaponTests", true), ("WeaponPass", false), ("RegenPhase", false));
+            s.Player.Invulnerable = true;
+            foreach (var w in owned) s.Inventory.Add(Weapon(w));
+            MonsterSetup M(string name, string cell, int count) => new() { Name = name, Cell = cell, Count = count, MaxHP = 50_000_000, Level = 60 };
+            s.Maps["icestormunder"] = new MapSetup { Cells = new() { "Enter", "Spawn", "r2" }, Monsters = new() { M("Frost Spirit", "r2", 15) } };
+            s.Maps["ruinedcrown"] = new MapSetup { Cells = new() { "Enter", "Spawn", "r6" }, Monsters = new() { M("Frenzied Mana", "r6", 11) } };
+            s.Maps["legionarena"] = new MapSetup { Cells = new() { "Enter", "Spawn", "Boss" }, Monsters = new() { M("Filler", "Boss", 9), M("Legion Fiend Rider", "Boss", 1) } };
+            s.Maps["ultraalteon"] = new MapSetup { Cells = new() { "Enter", "Spawn", "r10" }, Monsters = new() { M("Ultra Chaos Alteon", "r10", 1) } };
+            return s;
+        }
+        SimulationReport Run(Scenario s) => runner.Run(new SimulationRunOptions { ScriptPath = script, Scenario = s, GameDataPath = data });
+        var progress = Path.Combine(dir, "progress.json");
+        var report = Run(Make(progress, ranges));
+        var text = LogText(report);
+        var file = ClassSampleProgress(progress);
+        var keys = file.GetProperty("entries").EnumerateObject().Select(p => p.Name).ToList();
+        Assert(keys.Any(k => k.EndsWith("|tfixed")) && keys.Any(k => k.EndsWith("|tmedium")) && keys.Any(k => k.EndsWith("|thigh")),
+            "Each weapon test keeps its own entries: " + string.Join(", ", keys.Take(12)));
+        var tiers = file.GetProperty("entries").EnumerateObject().Where(p => p.Value.TryGetProperty("tier", out _))
+            .ToDictionary(p => p.Name, p => (Tier: p.Value.GetProperty("tier").GetString(), Weapon: p.Value.TryGetProperty("weaponId", out var w) ? w.GetInt32() : 0));
+        Assert(tiers.Values.Any(v => v.Tier == "fixed" && v.Weapon == 990701) && tiers.Values.Any(v => v.Tier == "medium" && v.Weapon == 990702)
+            && tiers.Values.Any(v => v.Tier == "high" && v.Weapon == 990703), "Phase records carry the tier and the weapon picked by iRng");
+        Assert(file.GetProperty("entries").EnumerateObject().Any(p => p.Value.TryGetProperty("target", out _) && p.Value.TryGetProperty("selectorReason", out _)),
+            "Fight phases record the chosen target and why");
+        // Without a medium and a high weapon those two tests are skipped and logged, not farmed for.
+        var onlyFixed = Path.Combine(dir, "progress_fixed.json");
+        var r2 = Run(Make(onlyFixed, ranges[0]));
+        var t2 = LogText(r2);
+        Assert(t2.Contains("no medium weapon") && t2.Contains("no high weapon"), "A missing tier is logged and skipped: " + t2[..Math.Min(t2.Length, 300)]);
+        var keys2 = ClassSampleProgress(onlyFixed).GetProperty("entries").EnumerateObject().Select(p => p.Name).ToList();
+        Assert(!keys2.Any(k => k.EndsWith("|tmedium") || k.EndsWith("|thigh")), "No entries for a skipped tier");
+        Console.WriteLine($"   OK: TIERS {keys.Count} entries, weapons by iRng {string.Join(",", tiers.Values.Select(v => v.Tier + ":" + v.Weapon).Distinct())}; missing tiers skipped");
+    }
+
     private static void TestClassSampleWeaponPass(SimulationRunner runner, string tempDir)
     {
         Console.WriteLine("39. Testing the class sample tool's weapon pass and resume of version 1 and 2 progress files...");
@@ -2325,7 +2382,7 @@ internal static class CoreTests
         var low = entries.GetProperty("Mage|10|w990604");
         Assert(low.GetProperty("status").GetString() == "done" && low.GetProperty("seconds").GetInt32() == 60 && low.GetProperty("weaponRange").GetInt32() == 5 &&
                low.GetProperty("weaponId").GetInt32() == 990604 && low.GetProperty("class").GetString() == "Mage" && low.GetProperty("cell").GetString() == "r4" &&
-               low.GetProperty("modeUsed").GetString() == "Base" && low.GetProperty("scriptVersion").GetString() == "3",
+               low.GetProperty("modeUsed").GetString() == "Base" && low.GetProperty("scriptVersion").GetString() == "4",
             $"A weapon entry has its weapon fields and the full phase time: {low}");
         Assert(root.GetProperty("weaponRanges").EnumerateObject().Select(p => $"{p.Name}={p.Value}").SequenceEqual(new[] { "990604=5", "990605=20", "990606=35", "990607=-1" }) &&
                !OutOfBank(root).Any(),
@@ -3079,7 +3136,9 @@ internal static class CoreTests
                 ["MinutesPerPhase"] = System.Text.Json.JsonSerializer.SerializeToElement(1),
                 ["ProgressPath"] = System.Text.Json.JsonSerializer.SerializeToElement(progressPath),
                 ["ResetProgress"] = System.Text.Json.JsonSerializer.SerializeToElement(reset),
-                ["AutoEnhance"] = System.Text.Json.JsonSerializer.SerializeToElement(false) // on by default in the script; test 50 turns it on
+                ["AutoEnhance"] = System.Text.Json.JsonSerializer.SerializeToElement(false), // on by default in the script; test 50 turns it on
+                ["WeaponTests"] = System.Text.Json.JsonSerializer.SerializeToElement(false), // version 4 default: the weapon tests; these tests cover the /classhall flow of version 3
+                ["WeaponPass"] = System.Text.Json.JsonSerializer.SerializeToElement(true) // off by default in version 4
             },
             Limits = new LimitsSetup { MaxVirtualMinutes = maxVirtualMinutes, StallRealSeconds = 30 }
         };
@@ -3107,6 +3166,13 @@ internal static class CoreTests
         var source = File.ReadAllText(RepoFile("tools", "skua", "SkuaSim_ClassSample.cs"));
         const string readsOption = "var restPackets = Bot.Options.RestPackets;", subscribes = "Bot.Events.ScriptStopping += RestoreRestPackets;";
         Assert(source.Contains(readsOption) && source.Contains(subscribes), "The probe's anchor lines must exist in the script");
+        // Every map of the script's target table must be a Collector bench map, or its fights never reach the bench rooms.
+        var tableMaps = System.Text.RegularExpressions.Regex.Matches(source, "new\\(\"[a-z0-9]+-[a-z0-9]+\", \"([a-z0-9]+)\"")
+            .Select(m => m.Groups[1].Value).Distinct().ToList();
+        Assert(tableMaps.Count >= 2, $"The target table must be found in the script (found {tableMaps.Count} maps)");
+        foreach (var m in tableMaps)
+            Assert(SkuaSim.Collector.Models.CapturedBenchRoom.BenchMaps.Contains(m), $"Target map {m} is missing from CapturedBenchRoom.BenchMaps");
+        Console.WriteLine($"   OK: TARGET MAPS {string.Join(",", tableMaps)} all in BenchMaps");
         var script = Path.Combine(dir, "ClassSampleProbe.cs");
         File.WriteAllText(script, source.Replace(readsOption, "Bot.Options.RestPackets = true; " + readsOption)
             .Replace(subscribes, subscribes + " Bot.Events.ScriptStopping += _ => { Bot.Log($\"PROBE rest={Bot.Options.RestPackets}\"); return true; };"));
@@ -3154,7 +3220,7 @@ internal static class CoreTests
         {
             var v = e.Value;
             Assert(v.GetProperty("status").GetString() == "done" && v.GetProperty("reason").ValueKind == System.Text.Json.JsonValueKind.Null &&
-                   v.GetProperty("rank").GetInt32() == 10 && v.GetProperty("class").GetString() == e.Name.Split('|')[0] && v.GetProperty("scriptVersion").GetString() == "3",
+                   v.GetProperty("rank").GetInt32() == 10 && v.GetProperty("class").GetString() == e.Name.Split('|')[0] && v.GetProperty("scriptVersion").GetString() == "4",
                 $"{e.Name}: the entry's fields: {v}");
             Assert(v.GetProperty("rotationSource").GetString() is "UserAdvancedSkills" or "AdvancedSkills" or "none",
                 $"{e.Name}: rotationSource must be one of the three documented values");
