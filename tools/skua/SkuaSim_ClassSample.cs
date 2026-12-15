@@ -1,6 +1,6 @@
 /*
 name: SkuaSim Class Sample
-description: Fights real monsters with every class you own (inventory and bank), alone in a private room, so the SkuaSim Collector can record how each class really fights. Version 4 runs the same phases three times, once with your fixed-damage weapon, once with a medium one and once with a high-damage-range one (chosen by iRng from the inventory and bank). In each test every class fights one farm pack and one boss, taken from a list of targets ordered from the softest: a class that dies in a phase gets the next target of that list in its next phase, and a screen your account cannot enter is logged and skipped. Once per class (with the fixed weapon) it also records how HP and mana come back. 3 minutes per phase: 7 phases per class, about 25 minutes. It uses your CoreBots setup (Skua's skill rotation for the class), no gear set and no consumables. It enhances the gear you wear for each class with CoreAdvanced's SmartEnhance, which SPENDS GOLD (option "Enhance for each class"), and stops with a message when less than 300,000 gold is left. Progress is saved after every phase, so you can stop at any time and continue another day. Several clients can run it at once: they split the classes between them. Your character name is never written.
+description: Fights real monsters with every class you own (inventory and bank), alone in a private room, so the SkuaSim Collector can record how each class really fights. Version 4 runs the same phases three times, once with your fixed-damage weapon, once with a medium one and once with a high-damage-range one (chosen by iRng from the inventory and bank). In each test every class fights a solo target (the /classhall Testing Dummy, or Chaos Lord Alteon for a class with a Dragonkin bonus), the 15 Frost Spirits of /icestormunder (farm) and a hard-hitting boss (ULTRA Alteon, or ULTRA Sepulchure for a class with a Human bonus; dying there is expected and recorded). A screen your account cannot enter is logged and skipped. Once per class (with the fixed weapon) it also records how HP and mana come back. 3 minutes per phase: 10 phases per class, about 30 minutes. It uses your CoreBots setup (Skua's skill rotation for the class), no gear set and no consumables. It enhances the gear you wear for each class with CoreAdvanced's SmartEnhance, which SPENDS GOLD (option "Enhance for each class"), and stops with a message when less than 300,000 gold is left. Progress is saved after every phase, so you can stop at any time and continue another day. Several clients can run it at once: they split the classes between them. Your character name is never written.
 tags: skuasim, collector, class, sample, tool
 */
 //cs_include Scripts/CoreBots.cs
@@ -29,11 +29,10 @@ using Skua.Core.Options;
 /// weapon is logged and skipped. Per tier:
 /// </para>
 /// <list type="bullet">
-/// <item>one pack phase (farm rotation) and one boss phase (solo rotation), each against a target chosen by
-/// <see cref="ChooseTarget"/> from the table <see cref="Targets"/> (one place: map, cell, pad, MonMapIDs, ordered from the
-/// softest). The class starts at the first target of the list; when it dies in a phase, its next phase of that kind uses the
-/// next target. A target that cannot be entered (cell or monster not there after the jump) is logged and skipped for this
-/// run; the phase record says which target was used and why;</item>
+/// <item>a solo, a farm and a hard-boss phase, each against the target <see cref="TargetFor"/> gives from the table above
+/// (the class item's description only decides Dragonkin / Human / Undead bonuses, see <see cref="RaceBonus"/>). A target that cannot
+/// be entered (cell or monster not there after the jump) is logged and skipped for this run; the hard phase ends at the class's
+/// first death; the phase record says which target was used and why;</item>
 /// <item>fixed-weapon tier only, once per class: regeneration (see <see cref="RegenPhase"/>), one phase split over five
 /// steps: auto attack only, in combat without attacking, idle, manual rest requests and Skua's "Rest packets" option.</item>
 /// </list>
@@ -112,11 +111,11 @@ public class SkuaSimClassSample
     public bool DontPreconfigure = true;
     public List<IOption> Options = new()
     {
-        new Option<int>("MinutesPerPhase", "Minutes per phase", "Length of every phase below. With 3 minutes and the default phases a class takes about 39 minutes (13 phases: 5 + 4 + 4; a hard boss phase ends at the first death). You can stop at any time: the next run continues where this one stopped.", 3),
+        new Option<int>("MinutesPerPhase", "Minutes per phase", "Length of every phase below. With 3 minutes and the default phases a class takes about 30 minutes (10 phases: 4 + 3 + 3; the hard boss phase ends at the first death). You can stop at any time: the next run continues where this one stopped.", 3),
         new Option<bool>("WeaponTests", "Weapon tests (fixed, medium, high)", "On: every class fights the target phases below three times, with your fixed-damage weapon (iRng 5 or less), a medium one (iRng 20 to 60) and a high one (iRng 80 or more), taken from the inventory or the bank. A test without such a weapon is skipped. Off: the older /classhall dummy phases further down are used instead.", true),
-        new Option<bool>("TargetPack", "Farm pack", "One phase per weapon test: farm rotation against a pack of the target list (see the Targets table in the script), from a class-specific start on.", true),
-        new Option<bool>("TargetBoss", "Bosses", "Two phases per weapon test: solo rotation against two bosses of the target list, from a class-specific start on.", true),
-        new Option<bool>("TargetHard", "Hard boss", "One phase per weapon test, only for a class that did not die in the phases before: a boss that hits hard; the phase ends at the first death.", true),
+        new Option<bool>("TargetSolo", "Solo target", "One phase per weapon test: solo rotation against the /classhall Testing Dummy (Chaos Lord Alteon in /swordhavenfalls for a class with a Dragonkin bonus).", true),
+        new Option<bool>("TargetFarm", "Farm target", "One phase per weapon test: farm rotation against the 15 Frost Spirits of /icestormunder.", true),
+        new Option<bool>("TargetHard", "Hard boss", "One phase per weapon test: ULTRA Alteon (/alteonbattle), ULTRA Sepulchure (/sepulchurebattle) for a class with a Human bonus. Dying is expected: the phase ends at the first death and it is recorded.", true),
         new Option<bool>("RegenPhase", "HP and mana return", "One phase per class (with the fixed-damage weapon only), split in 5 steps: auto attack only, in combat without attacking, idle, resting by request, resting with Skua's Rest packets option.", true),
         new Option<bool>("MainPhase", "Old /classhall: 1 target", "Only with Weapon tests off. One phase: solo rotation against the Testing Dummy.", true),
         new Option<bool>("UltraPhase", "Old /classhall: Ultra Dummy", "Only with Weapon tests off. One phase: solo rotation against the Ultra Dummy, which hits very hard (dying there is normal).", true),
@@ -157,7 +156,7 @@ public class SkuaSimClassSample
     };
 
     /// <summary>
-    /// <paramref name="Kind"/> = a slot of the target table ("pack" or "boss"): the target is chosen when the phase runs.
+    /// <paramref name="Kind"/> = a slot of the target table ("solo", "farm" or "hard"): the target is chosen when the phase runs.
     /// <paramref name="Ids"/> are the MonMapIDs to attack (null = any monster of the cell); <paramref name="Verify"/> = the
     /// screen may be closed to the account, so the phase checks the cell and the monster after the jump and skips when they
     /// are not there (<see cref="PrepareTarget"/>).
@@ -166,62 +165,60 @@ public class SkuaSimClassSample
         string Map = LegacyMap, int[]? Ids = null, bool Verify = false, string? Kind = null);
 
     /// <summary>One entry of the target table.</summary>
-    private sealed record Target(string Key, string Map, string Cell, string Pad, int[] Ids, ClassType Type);
+    private sealed record Target(string Key, string Map, string Cell, string Pad, int[]? Ids, ClassType Type);
 
     /// <summary>
-    /// THE target table, the only place to change targets. Per kind, ordered from the softest. Cells, pads and MonMapIDs come
-    /// from docs/research/SAMPLER_TARGETS_SOFT.md and the Collector's data. A pad that no player was seen to use is "Spawn"
-    /// (Skua's default pad). Every Map here must be in the Collector's CapturedBenchRoom.BenchMaps (Core test 29 checks it by
-    /// reading this file). Never send the bot to timekeep r9, fireavatar r5/r9.
+    /// THE target table, the only place to change targets (user decision 2026-12-15). Every Map here must be in the Collector's
+    /// CapturedBenchRoom.BenchMaps (Core test 29 checks it by reading this file). Ids are the monsters' real MonMapIDs from the
+    /// Collector's data (not the MonsterIDs).
     /// </summary>
-    private static readonly Dictionary<string, Target[]> Targets = new()
-    {
-        ["pack"] = new Target[]
-        {
-            new("hydrachallenge-h65", "hydrachallenge", "h65", "Spawn", new[] { 23, 24, 25 }, ClassType.Farm),
-            new("hydrachallenge-h75", "hydrachallenge", "h75", "Spawn", new[] { 26, 27, 28 }, ClassType.Farm),
-            new("hydrachallenge-h85", "hydrachallenge", "h85", "Spawn", new[] { 29, 30, 31 }, ClassType.Farm),
-            new("timekeep-r3", "timekeep", "r3", "Left", new[] { 4, 5, 6 }, ClassType.Farm),
-            new("fireavatar-r3", "fireavatar", "r3", "Spawn", new[] { 6, 7, 8 }, ClassType.Farm),
-            new("icestormunder-r2", "icestormunder", "r2", "Top", Enumerable.Range(1, 15).ToArray(), ClassType.Farm),
-            new("ruinedcrown-r6", "ruinedcrown", "r6", "Left", new[] { 9, 10, 11 }, ClassType.Farm),
-        },
-        ["boss"] = new Target[]
-        {
-            new("sloth-r13a", "sloth", "r13a", "Left", new[] { 27 }, ClassType.Solo),
-            new("noxustower-r15", "noxustower", "r15", "Left", new[] { 37 }, ClassType.Solo),
-            new("dreadrock-r8", "dreadrock", "r8", "Spawn", new[] { 13 }, ClassType.Solo),
-            new("lust-r14", "lust", "r14", "Left", new[] { 27 }, ClassType.Solo),
-            new("greed-r16", "greed", "r16", "Left", new[] { 28 }, ClassType.Solo),
-            new("magnumopus-r2", "magnumopus", "r2", "Bottom", new[] { 1 }, ClassType.Solo),
-        },
-        // Only for a class that did not die in any earlier phase of its weapon test; the phase ends at its first death.
-        ["hard"] = new Target[]
-        {
-            new("legionarena-boss", "legionarena", "Boss", "Left", new[] { 10 }, ClassType.Solo),
-            new("underlair-r7", "underlair", "r7", "Left", new[] { 17 }, ClassType.Solo),
-            new("icewing-enter", "icewing", "Enter", "Spawn", new[] { 1 }, ClassType.Solo),
-        },
-    };
+    private static readonly Target SoloDummy = new("classhall-r4", LegacyMap, "r4", "Left", null, ClassType.Solo);
+    private static readonly Target SoloDragonkin = new("swordhavenfalls-r10", "swordhavenfalls", "r10", "Left", new[] { 1 }, ClassType.Solo); // Chaos Lord Alteon
+    private static readonly Target Farm = new("icestormunder-r2", "icestormunder", "r2", "Top", Enumerable.Range(1, 15).ToArray(), ClassType.Farm); // 15 Frost Spirits
+    private static readonly Target HardAlteon = new("alteonbattle-enter", "alteonbattle", "Enter", "Spawn", new[] { 1 }, ClassType.Solo); // ULTRA Alteon (Human)
+    private static readonly Target HardSepulchure = new("sepulchurebattle-enter", "sepulchurebattle", "Enter", "Spawn", new[] { 1 }, ClassType.Solo); // ULTRA Sepulchure (Undead)
 
-    /// <summary>The phases of a weapon test, in running order; each takes its target from <see cref="Targets"/>.</summary>
+    /// <summary>The phases of a weapon test, in running order; each takes its target from <see cref="TargetFor"/>.</summary>
     private static readonly FightPhase[] TargetPhases =
     {
-        new("pack1", "TargetPack", "pack", "", "", ClassType.Farm, Kind: "pack"),
-        new("boss1", "TargetBoss", "boss", "", "", ClassType.Solo, Kind: "boss"),
-        new("boss2", "TargetBoss", "boss", "", "", ClassType.Solo, Kind: "boss"),
+        new("solo1", "TargetSolo", "solo", "", "", ClassType.Solo, Kind: "solo"),
+        new("farm1", "TargetFarm", "farm", "", "", ClassType.Farm, Kind: "farm"),
         new("hard1", "TargetHard", "hard", "", "", ClassType.Solo, Kind: "hard"),
     };
 
-    /// <summary>Where the HP and mana step and the Reload phase fight: the first pack target (a soft one).</summary>
-    private static FightPhase RegenRoom
+    /// <summary>The races a class item's description says it deals bonus damage to ("Deals bonus damage to Undead monsters"), lower case.</summary>
+    internal static HashSet<string> RaceBonus(string? description)
     {
-        get
+        var races = new HashSet<string>();
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(description ?? "",
+                     @"bonus damage (?:to|against|vs\.?)\s+([A-Za-z' ,/&]+?)(?=\s+(?:monsters?|enemies|mobs|creatures)\b|[.;:!]|$)",
+                     System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            foreach (var part in System.Text.RegularExpressions.Regex.Split(m.Groups[1].Value, @"\s*(?:,|/|&|\band\b|\bor\b)\s*", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                if (part.Trim().Length > 0)
+                    races.Add(part.Trim().ToLowerInvariant());
+        return races;
+    }
+
+    /// <summary>The class being sampled now: the races its item description gives a damage bonus against.</summary>
+    private static HashSet<string> _classRaces = new();
+
+    /// <summary>Which target a kind uses for the class: only the race bonus chooses; no other boost logic.</summary>
+    private static (Target Target, string Why) TargetFor(string kind)
+    {
+        bool Has(string race) => _classRaces.Contains(race);
+        switch (kind)
         {
-            var t = Targets["pack"][0];
-            return new("t-regen", "RegenPhase", t.Key, t.Cell, t.Pad, t.Type, t.Map, t.Ids);
+            case "solo":
+                return Has("dragonkin") || Has("dragon") ? (SoloDragonkin, "bonus vs Dragonkin: Chaos Lord Alteon") : (SoloDummy, "Testing Dummy (no Dragonkin bonus)");
+            case "farm":
+                return (Farm, "farm target");
+            default:
+                return Has("human") && !Has("undead") ? (HardSepulchure, "bonus vs Human: Ultra Sepulchure") : (HardAlteon, Has("undead") ? "bonus vs Undead: Ultra Alteon" : "default: Ultra Alteon");
         }
     }
+
+    /// <summary>Where the HP and mana step and the Reload phase fight: the /classhall Testing Dummy.</summary>
+    private static FightPhase RegenRoom => new("t-regen", "RegenPhase", SoloDummy.Key, SoloDummy.Cell, SoloDummy.Pad, SoloDummy.Type, SoloDummy.Map, SoloDummy.Ids);
 
     /// <summary>The map, and the monsters of it, the fight steps work in now (set by <see cref="SetRoom"/>).</summary>
     private static string _map = LegacyMap;
@@ -235,7 +232,7 @@ public class SkuaSimClassSample
         _ids = room.Ids;
     }
 
-    /// <summary>The single-target room (the Frost Spirit pack in the weapon tests), also used for the steps that need a target with light hits.</summary>
+    /// <summary>The single-target room (the /classhall Testing Dummy in the weapon tests), also used for the steps that need a target with light hits.</summary>
     private static FightPhase MainRoom => _tier != null ? RegenRoom : AllPhases[0];
     /// <summary>Where the spend step loses HP and mana: monsters that hit back, but not deadly ones.</summary>
     private static FightPhase SpendRoom => _tier != null ? RegenRoom : AllPhases[^1];
@@ -591,6 +588,7 @@ public class SkuaSimClassSample
     {
         ReturnToBank();
         var name = item.Name;
+        _classRaces = RaceBonus(item.Description);
         var cpRank = Rank(item);
 
         // Take the class out of the bank ourselves, so a full inventory is a reason instead of a CoreBots loop.
@@ -713,7 +711,6 @@ public class SkuaSimClassSample
     {
         var (name, rank) = (unit.Name, unit.Rank);
         string? target = null, why = null;
-        var chosenIndex = 0;
         if (phase.Kind != null)
         {
             var pick = ChooseTarget(name, rank, phase.Kind, phase);
@@ -725,7 +722,7 @@ public class SkuaSimClassSample
                 SavePhase(unit, phase.Kind, new JObject { ["kind"] = phase.Kind }, skipRun, DateTime.UtcNow, ("partial", TargetUnreachable + pick.Reason));
                 return;
             }
-            (phase, chosenIndex, target, why) = (pick.Phase!, pick.Index, pick.Phase.Label, pick.Reason);
+            (phase, target, why) = (pick.Phase!, pick.Phase!.Label, pick.Reason);
         }
         StartRotation(name, phase.Type);
         var (requested, used) = RotationMode(name, phase.Type);
@@ -755,85 +752,27 @@ public class SkuaSimClassSample
             if (run.FirstDeathAt != null)
                 record["firstDeathSeconds"] = run.FirstDeathAt;
             SavePhase(unit, phase.Label, record, run, start, FightResult(run, phase.Kind == "hard"));
-            if (target != null && !Bot.ShouldExit)
-                AfterTargetPhase(name, rank, phase.Kind!, chosenIndex, run.Deaths > 0);
         }
     }
-
-    private string TargetStateKey(string name, int rank, string kind) => $"{name}|{rank}|{_tier}|{kind}";
-
-    /// <summary>FNV-1a of the class name: the same on every PC and run (string.GetHashCode is randomized per process).</summary>
-    private static int StableIndex(string text, int count)
-    {
-        var hash = 2166136261u;
-        foreach (var c in text.ToLowerInvariant())
-            hash = (hash ^ c) * 16777619u;
-        return (int)(hash % (uint)count);
-    }
-
-    /// <summary>
-    /// The list position the class's next phase of this kind starts at: its own start (a stable hash of the class name, so the
-    /// classes spread over the list) the first time, then the position after the last one used, or the softest (0) after a death.
-    /// Hard targets always start at the first.
-    /// </summary>
-    private int TargetStart(string name, int rank, string kind)
-    {
-        var length = Targets[kind].Length;
-        var saved = (int?)Peek("targets")?[TargetStateKey(name, rank, kind)];
-        return kind == "hard" ? 0 : Math.Clamp(saved ?? StableIndex(name, length), 0, length - 1);
-    }
-
-    /// <summary>After a phase: a death sends the next phase of this kind back to the softest target, else on to the next one.</summary>
-    private void AfterTargetPhase(string name, int rank, string kind, int usedIndex, bool died)
-    {
-        var next = died ? 0 : (usedIndex + 1) % Targets[kind].Length;
-        Update(() =>
-        {
-            Mine("targets")[TargetStateKey(name, rank, kind)] = next;
-            if (died)
-                Mine("targets")[$"{name}|{rank}|{_tier}|died"] = true;
-        });
-    }
-
-    private bool DiedInThisTest(string name, int rank) => (bool?)Peek("targets")?[$"{name}|{rank}|{_tier}|died"] == true;
 
     private readonly HashSet<string> _unreachable = new();
 
     /// <summary>
-    /// The first reachable target of the kind, from the class's list position on (<see cref="TargetStart"/>, wrapping round
-    /// the list). Each is entered with <see cref="PrepareTarget"/>; one that cannot be entered is logged, remembered for this
-    /// run and skipped. Phase null = none reachable (or, for the hard kind, the class died earlier). The reason is recorded.
+    /// The target of the kind for the class (<see cref="TargetFor"/>), entered with <see cref="PrepareTarget"/>. One that cannot be
+    /// entered is logged, remembered for this run and skipped (Phase null). The reason is recorded in the phase.
     /// </summary>
     private (FightPhase? Phase, int Index, string Reason) ChooseTarget(string name, int rank, string kind, FightPhase slot)
     {
-        if (kind == "hard" && DiedInThisTest(name, rank))
-            return (null, 0, "the class died in an earlier phase of this weapon test");
-        var list = Targets[kind];
-        var start = TargetStart(name, rank, kind);
-        var notes = new List<string>();
-        for (var n = 0; n < list.Length && !Bot.ShouldExit; n++)
-        {
-            var i = (start + n) % list.Length;
-            var t = list[i];
-            if (_unreachable.Contains(t.Key))
-            {
-                notes.Add($"{t.Key} not reachable earlier");
-                continue;
-            }
-            var phase = slot with { Label = t.Key, Cell = t.Cell, Pad = t.Pad, Type = t.Type, Map = t.Map, Ids = t.Ids };
-            var problem = PrepareTarget(phase);
-            if (problem == null)
-            {
-                var reason = notes.Count > 0 ? "earlier targets not reachable: " + string.Join("; ", notes)
-                    : i == 0 ? "softest target of the list (first run, or after a death)"
-                    : $"list position {i}: the class's start or the one after its last phase";
-                return (phase, i, reason);
-            }
-            _unreachable.Add(t.Key);
-            Bot.Log($"[ClassSample] {name} (rank {rank}): target {t.Key} skipped: {problem}.");
-            notes.Add($"{t.Key}: {problem}");
-        }
-        return (null, 0, notes.Count == 0 ? "no target" : string.Join("; ", notes));
+        var (t, why) = TargetFor(kind);
+        if (_unreachable.Contains(t.Key))
+            return (null, 0, $"{t.Key} not reachable earlier");
+        var phase = slot with { Label = t.Key, Cell = t.Cell, Pad = t.Pad, Type = t.Type, Map = t.Map, Ids = t.Ids };
+        var problem = PrepareTarget(phase);
+        if (problem == null)
+            return (phase, 0, why);
+        _unreachable.Add(t.Key);
+        Bot.Log($"[ClassSample] {name} (rank {rank}): target {t.Key} skipped: {problem}.");
+        return (null, 0, $"{t.Key}: {problem}");
     }
 
     private (string Status, string? Reason) FightResult(PhaseRun run, bool endsAtDeath = false) =>
@@ -950,9 +889,15 @@ public class SkuaSimClassSample
     /// CoreBots' JumpWait remembers its last jump and does nothing when asked for the same cell again, after which its
     /// equip waits about 2 minutes in front of the dummy; leaving first avoids that.
     /// </summary>
-    private static void LeaveCombat()
+    private void LeaveCombat()
     {
         Bot.Skills.Stop();
+        // A target map's boss stands in its entry cell (ULTRA Alteon, ULTRA Sepulchure) and keeps the player in combat: leave the map.
+        if (!string.Equals(_map, LegacyMap, StringComparison.OrdinalIgnoreCase))
+        {
+            SetRoom(RegenRoom);
+            EnsureSoloRoom();
+        }
         for (var i = 0; i < 60 && !Bot.Player.Alive && !Bot.ShouldExit; i++)
             Bot.Sleep(500);
         JumpToSafety();

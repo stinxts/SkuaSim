@@ -456,6 +456,8 @@ public sealed partial class SimWorld
             item.ProcID = Math.Max(0, setup.ProcID.Value);
         if (!string.IsNullOrWhiteSpace(setup.Meta))
             item.Meta = setup.Meta;
+        if (!string.IsNullOrWhiteSpace(setup.Description))
+            item.Description = setup.Description;
         container.Add(item);
         if (setup.Equipped && container == Inventory)
             EquipInternal(item, log: false);

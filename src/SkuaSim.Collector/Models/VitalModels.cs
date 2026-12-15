@@ -432,10 +432,7 @@ public sealed class CapturedBenchRoom
     public static readonly HashSet<string> BenchMaps = new(StringComparer.OrdinalIgnoreCase)
     {
         // Keep in step with the Targets table of tools\skua\SkuaSim_ClassSample.cs (Core test 29 checks it).
-        "classhall",
-        "hydrachallenge", "timekeep", "fireavatar", "icestormunder", "ruinedcrown",
-        "sloth", "noxustower", "dreadrock", "lust", "greed", "magnumopus",
-        "legionarena", "underlair", "icewing",
+        "classhall", "swordhavenfalls", "icestormunder", "alteonbattle", "sepulchurebattle",
     };
 
     /// <summary>~12 targets x 3 weapons x ~3 modes = 108 rooms per class, plus the legacy keys; one room is ~0.5 KB of JSON.</summary>

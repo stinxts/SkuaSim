@@ -232,6 +232,8 @@ public sealed class ItemSetup
     public int? ProcID { get; set; }
     /// <summary>AQW item meta (boost multipliers such as "dmgAll:1.51,gold:1.30"), as the client reports it.</summary>
     public string? Meta { get; set; }
+    /// <summary>The item description the client reports (class items: "Deals bonus damage to Undead monsters").</summary>
+    public string? Description { get; set; }
 }
 
 public sealed class QuestSetup
