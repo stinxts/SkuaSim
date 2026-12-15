@@ -41,93 +41,94 @@ Play or run bots normally; the collector saves every 30 seconds, and about once 
 
 ## Class sample script (optional, very helpful)
 
-The zip also has `SkuaSim_ClassSample.cs` (version 4). It fights a few fixed targets with **every class you own**, three
+The zip also has `SkuaSim_ClassSample.cs` (version 5). It fights a few fixed targets with **every class you own**, three
 times, each time with a different weapon, so the collector records how each class really fights: against one target,
 against a group, against a hard-hitting boss, and how it gets HP and mana back.
 Classes that only some players still have (rare, seasonal, removed) are the most valuable.
 
 1. Copy `SkuaSim_ClassSample.cs` into `%APPDATA%\VibeSkua\Scripts\SkuaSim\` (create the `SkuaSim` folder; on Skua use
    `%APPDATA%\Skua\Scripts\SkuaSim\`). It needs the normal Skua scripts (`CoreBots.cs`, `CoreFarms.cs`, `CoreAdvanced.cs`) in that `Scripts` folder.
-2. Make sure the collector is installed and active, then load and start the script in the client.
+2. Make sure the collector is installed and active, then load and start the script in the client. It does not matter
+   where your character is (even in your house): it first goes to a private `/classhall` room.
 3. Leave it running. With the default options it takes about **30 minutes per class**. The first lines of its log say how
    many classes are left and how long they will take. **You do not have to do it all at once**: stop it whenever you want.
    It saves after every part, and the next time you start it, it continues where it stopped.
 
-Each class goes through three **weapon tests** in a row, 3 minutes per part, each with a different weapon of yours:
+**The three weapon tests.** Each class is tested three times, each time with a different weapon of yours (from your
+inventory, and from your bank unless you turn off "Use bank weapons"):
 
-- **Fixed:** the weapon with the smallest damage range (iRng 5 or less, for example "All That Glitters...").
-- **Medium:** a weapon with iRng 20 to 60 (the nearest to 35).
-- **High:** your weapon with the highest damage range (iRng 80 or more).
+- **Fixed:** the weapon with the smallest damage range (iRng 5 or less).
+- **Medium:** a weapon with iRng 20 to 60, the nearest to 35.
+- **High:** the weapon with the highest damage range (iRng 80 or more).
 
-The script prefers weapons without a combat boost. A test is skipped (and the log says so) if you have no weapon in its range.
-Results are stored apart for each test.
+Weapons without a damage or race boost are preferred. Lore scrolls, temporary and member-only weapons are never used. If you
+have no weapon for a test, that test is skipped (one line in the log) and the others still run. A weapon that cannot be
+worn is noted and not tried again. The results of the three tests are kept apart.
 
-Every weapon test has these parts:
+**The parts of each test, 3 minutes each** ("Minutes per phase" changes them all; each can be turned off):
 
-| Part | What happens | Default |
-|---|---|---|
-| Solo target | The class's normal rotation against the Testing Dummy in `/classhall` (a class with a bonus against Dragonkin fights Chaos Lord Alteon in `/swordhavenfalls` instead) | On |
-| Farm | The class's farm rotation against the 15 Frost Spirits of `/icestormunder` | On |
-| Hard boss | The normal rotation against ULTRA Alteon in `/alteonbattle` (ULTRA Sepulchure in `/sepulchurebattle` for a class with a bonus against Humans). **Dying here is normal**: the part ends at the first death | On |
+| Part | What happens |
+|---|---|
+| Solo | The class's normal (Base) rotation against the Testing Dummy in `/classhall`. A class with a bonus against Dragonkin fights Chaos Lord Alteon in `/swordhavenfalls` instead |
+| Farm | The class's Farm rotation (its normal one if it has no Farm rotation) against the 15 Frost Spirits of `/icestormunder` |
+| Hard boss | The normal rotation against ULTRA Alteon in `/alteonbattle` (ULTRA Sepulchure in `/sepulchurebattle` for a class with a bonus against Humans). **Dying here is normal**: the part ends at the first death and the time is recorded |
 
-Once per class (in the fixed-weapon test only) there is also a **HP and mana return** part with 5 short steps: auto attack
-only, in combat without attacking, standing still, resting, and resting with Skua's "Rest packets" option.
+Once per class, in the fixed-weapon test only, there is also an **HP and mana return** part with 5 short steps: auto attack
+only, in combat without attacking, standing still, resting, and resting with Skua's "Rest packets" option. Before some steps
+the character fights a few seconds to spend mana: that is intended, mana has to be low before it can come back.
 
-The script reads the class bonus from the class item's description. A target that cannot be reached (a screen that is closed
-to your account) is logged and skipped.
+That makes 10 parts per class, about 30 minutes. The class bonus comes from the class item's description. The rotations are
+the ones Skua has for the class (its skill file), started through CoreBots as any script does; the log says which one is
+used. A screen your account cannot enter is logged and skipped. Every part runs alone in a private room; if someone else
+joins, the script moves to another room.
 
-Every part can be turned on or off in the script options, and "Minutes per phase" changes the length of all of them.
-In the "HP and mana return" part the character sometimes stands still or fights a few seconds in another room first, until
-about half its HP is gone: that is intended, HP and mana have to be low before they can come back.
+**No boosts, and your gear comes back.** At the start the script remembers everything you wear (class, weapon, armor, helm,
+cape, pet and the rest). Gear with a damage, race or class boost (for example `dmgAll`, `Undead`, `Chaos`; gold, reputation,
+class point and experience boosts are fine) is swapped for gear you own in the same slot without one, for the time being.
+A slot with no such gear keeps its item and the log says so. Gear, weapons and classes are only changed in a private
+`/classhall` room. When the script ends, when you stop it, or if it crashes, every slot and then your class are put back
+as they were, and items it took out of your bank go back to the bank. If the client is closed or killed before that, the
+next start puts your gear back first. **Classes it takes out of your bank stay in your inventory**: classes cannot be put
+back in the bank at the moment (CoreBots). With many classes in the bank your inventory may fill up; free some space first.
 
 **Several clients at once:** you can run the script in several clients on the same PC, each with its own account. They share
-one progress file and split the classes between them:
+one progress file and split the work:
 
-- A client takes the next class that is not done and that no other client is working on. When no free class is left, it helps
-  with the missing parts of a class another client has, and then it stops. The log says what it takes, skips or leaves.
-- A class that one account finished is skipped by your other accounts if they have it at the same rank. Turn on "Repeat
-  classes other accounts already did" if you want every account to do all its classes.
-- You can close or stop a client at any time. What it was working on is free again at once after a normal stop, and after
-  about 5 minutes if the client was closed or crashed.
+- A client takes one class at a time (one class, rank and weapon test) that is not done and that no other client is working
+  on. Two clients never sample the same class at the same time. When nothing free is left, it stops and the log says which
+  classes others still have.
+- A class that one of your accounts finished is skipped by your other accounts if they have it at the same rank. Turn on
+  "Repeat classes other accounts already did" if you want every account to do all its classes.
+- You can stop a client at any time. What it was working on is free again at once after a normal stop, and after about
+  5 minutes if the client was closed or crashed.
 - The time in the log is for that client working alone. Together it takes less.
-- "Start over" is done once for the whole group: start all clients together with "Start over" on; the first one resets the
-  progress and the others see that and join it. If you start a client with it on while others are running and nobody has
-  started over in the last 15 minutes, nothing is reset (the log says how to fix it). Within 15 minutes of a reset it never
-  resets again, so a restart with the option still on is safe. The old progress is kept in a copy next to the file.
-- Use the same version of the script in all clients: stop the script in every client, copy the new file, then start again.
+- **Start over** is done once for the whole group: start all clients together with "Start over" on; the first one resets the
+  progress and the others join it. Within 15 minutes of a reset it never resets again, so a restart with the option still on
+  is safe. If you start a client with it on while others are running and nobody started over in the last 15 minutes, nothing
+  is reset (the log says what to do). The old progress is kept in a copy next to the file.
+- Use the same version of the script in all clients.
 
-If you used an older version of this script, keep its progress file: classes already finished only do the new parts. The
-options start at their new default values.
+Version 5 uses new options (they start at their default values) and new progress entries: classes sampled with version 4
+are sampled again.
 
-**Weapons:** the first time, the script takes bank weapons out one at a time to read their damage range and puts each one back
-(about 2 minutes, only once; it needs 2 free inventory slots). The weapon of a weapon test is taken out of the bank for that
-test and goes back to the bank at the end. If you stop the script while it uses a bank weapon, that weapon stays in your inventory until the next run **on the same
-account** finishes. An older version did not note which account a weapon belonged to. If the list still has such a weapon and
-your account has it in the inventory (not worn), the script puts it in the bank once at the end and says so in the log; if you
-want it in the inventory, take it out again and it stays there.
-You can keep the script away from your bank weapons ("Weapons: use the bank"); then only the weapons in your inventory can be used for the weapon tests.
+What else to know:
 
-What it does and does not do:
-
-- It equips each class through CoreBots with the skill rotation Skua has for it. A class without a farm rotation uses its
-  normal one. It wears your own gear (other than the weapons above; your own is put back afterwards) and never uses
-  potions or other consumables.
-- **It spends gold:** it enhances the gear you wear and the weapons it uses for each class, with CoreAdvanced's SmartEnhance,
-  and your items keep the new enhancements. With less than 300,000 gold left it stops and tells you; the progress is saved.
-  Turn off "Enhance for each class" in the options if you do not want this (auto enhance off in your CBO also turns it off).
-- It fights alone in a private room. If someone else joins, it moves to another room.
-- Only fighting time counts: time dead, waiting for dummies or changing rooms does not.
+- **It spends gold:** "Enhance for each class" (on by default) enhances the gear you wear and the test weapon for each class
+  with CoreAdvanced's SmartEnhance, and your items keep the new enhancements. Below 300,000 gold it stops and tells you; the
+  progress is saved. Turn the option off if you do not want this (auto enhance off in your CBO also turns it off).
+- **Bank weapons:** the first time, bank weapons whose damage range the client does not show are taken out one at a time to
+  read it and put back (about 3 seconds each, only once; it needs 2 free inventory slots). The weapon of a test is taken out
+  for that test and goes back to the bank afterwards.
+- Only fighting time counts: time dead, waiting for monsters or changing rooms does not. No step stands still for more than
+  about a minute, so client watchdogs do not restart the script.
 - Skua's "Rest packets" option is set back to what you had when the script ends or is stopped.
-- Its progress file (`VibeSkua\SkuaSim\class_sample_progress.json`) holds only class names, ranks, times, HP and mana
-  values, weapon names and IDs, and a code for each account, so that each one gets its own weapons back. The code is made with
-  a random key that stays on your PC (`%LOCALAPPDATA%\SkuaSim\class_sample.key`; never send that file), so nobody can work out
-  your name from it. The file never contains your character name.
+- Member-only classes are skipped on a free account.
+- **Privacy:** the progress file (`VibeSkua\SkuaSim\class_sample_progress.json`) holds only class names, ranks, times, deaths,
+  HP and mana values, item names and IDs, and a code for each account. The code is made with a random key that stays on your
+  PC (`%LOCALAPPDATA%\SkuaSim\class_sample.key`; never send that file), so nobody can work out your name from it. Neither
+  the file nor its copies ever contain your character or account name.
 - If the progress file gets damaged, the script keeps a copy of it (`...unreadable-<date>`) and goes on with its last good
   backup (`...json.bak`).
-- **Classes it takes out of your bank stay in your inventory.** Classes cannot be put back in the bank at the moment. With
-  many classes in the bank your inventory may fill up; the classes after that are skipped and listed as
-  "inventory full". Free some inventory space first if you can.
-- Member-only classes are skipped on a free account.
 
 When it finishes (or whenever you like), send your data as described below.
 
