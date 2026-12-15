@@ -89,6 +89,12 @@ internal static class AqwWikiClassCatalogTests
         var all = AqwWikiClassPage.ListEntries(Page("classes"));
         Check(all.Count == 373 && all.Any(e => e.Title == "Dark BattleMage (Non-Legend)") && all.Any(e => e.Slug == "classic-legion-doomknight-ac"),
             $"/classes: 373 unique entries from every list box (got {all.Count})");
+        // Its pager says "page 1 of 2": letter C holds more than 50 classes, the rest are on /classes/p/2.
+        Check(AqwWikiClassPage.ListPageCount(Page("classes")) == 2 && AqwWikiClassPage.ListPageCount(listHtml) == 1,
+            "/classes has 2 pages; a list without a pager has 1");
+        Check(AqwClassNames.IsListPagePath("classes/p/2") && !AqwClassNames.IsListPagePath("classes/p/1") &&
+              !AqwClassNames.IsListPagePath("classes/p/2/p/3") && !AqwClassNames.IsListPagePath("../p/2") &&
+              AqwClassNames.CacheFileStem("classes/p/2") == "classes_p_2", "only '<slug>/p/<2..99>' list pages are fetchable");
 
         // --- Page variants met in the first full download (2026-12-10).
         // Royal BattleMage: the underline span wraps the bold skill title (other pages: bold around the span).

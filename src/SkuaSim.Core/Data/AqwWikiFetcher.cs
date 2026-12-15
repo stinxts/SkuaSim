@@ -75,14 +75,14 @@ public sealed class AqwWikiFetcher : IDisposable
     public void Dispose() => _http.Dispose();
 
     private string PagesDir => Path.Combine(_cacheDir, "pages");
-    private string HtmlPath(string slug) => Path.Combine(PagesDir, slug + ".html");
-    private string MetaPath(string slug) => Path.Combine(PagesDir, slug + ".meta.json");
+    private string HtmlPath(string slug) => Path.Combine(PagesDir, AqwClassNames.CacheFileStem(slug) + ".html");
+    private string MetaPath(string slug) => Path.Combine(PagesDir, AqwClassNames.CacheFileStem(slug) + ".meta.json");
     private string LastRequestPath => Path.Combine(_cacheDir, "last_request_utc.txt");
 
     /// <summary>The cached copy of a page, if any (no network).</summary>
     public WikiFetchResult? FromCache(string slug)
     {
-        if (!AqwClassNames.IsSafeSlug(slug) || ReadMeta(slug) is not { } meta)
+        if (!AqwClassNames.IsFetchablePath(slug) || ReadMeta(slug) is not { } meta)
             return null;
         if (meta.StatusCode == 404)
             return new WikiFetchResult(slug, WikiFetchOutcome.NotFound, null, meta.FetchedUtc);
@@ -96,7 +96,7 @@ public sealed class AqwWikiFetcher : IDisposable
     /// </summary>
     public async Task<WikiFetchResult> GetPageAsync(string slug, bool refresh = false, CancellationToken token = default)
     {
-        if (!AqwClassNames.IsSafeSlug(slug))
+        if (!AqwClassNames.IsFetchablePath(slug))
             throw new ArgumentException($"Not a plain wiki page name: '{slug}'.", nameof(slug));
         var cached = FromCache(slug);
         if (cached != null && !refresh)

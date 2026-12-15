@@ -226,7 +226,7 @@ public static class ClassMechanicsCensus
         s.ManaCost?.Value?.ToString(CultureInfo.InvariantCulture) ?? "?",
         s.CooldownSeconds?.Value?.ToString(CultureInfo.InvariantCulture) ?? "?");
 
-    private static string DescribeDifference(WikiClassRecord a, WikiClassRecord b)
+    internal static string DescribeDifference(WikiClassRecord a, WikiClassRecord b)
     {
         var (sa, sb) = (OrderedSkills(a), OrderedSkills(b));
         for (var i = 0; i < Math.Max(sa.Count, sb.Count); i++)

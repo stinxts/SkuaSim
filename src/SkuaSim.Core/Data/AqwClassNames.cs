@@ -72,6 +72,28 @@ public static partial class AqwClassNames
         && !slug.StartsWith('-') && !slug.EndsWith('-');
 
     /// <summary>
+    /// A later page of a paginated wiki list, "&lt;slug&gt;/p/&lt;n&gt;" with n from 2 to 99 (e.g. "classes/p/2": the
+    /// /classes list shows at most 50 classes per letter on one page). Allowed by the wiki's robots.txt, which only
+    /// disallows doubled pager paths ("/*/p/*/p/").
+    /// </summary>
+    public static bool IsListPagePath(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return false;
+        var at = path.IndexOf("/p/", StringComparison.Ordinal);
+        if (at <= 0 || !IsSafeSlug(path[..at]))
+            return false;
+        var number = path[(at + 3)..];
+        return number.Length is 1 or 2 && number.All(char.IsAsciiDigit) && int.Parse(number) is >= 2 and <= 99;
+    }
+
+    /// <summary>A plain slug, or a later page of a list (<see cref="IsListPagePath"/>).</summary>
+    public static bool IsFetchablePath(string? path) => IsSafeSlug(path) || IsListPagePath(path);
+
+    /// <summary>The cache file stem of a fetchable path: "classes/p/2" becomes "classes_p_2" ('_' never occurs in a slug).</summary>
+    public static string CacheFileStem(string path) => path.Replace('/', '_');
+
+    /// <summary>
     /// Finds <paramref name="name"/> among <paramref name="candidates"/> by the three tiers. Returns the match and its
     /// tier, or null with <c>ambiguous</c> set when one tier has several candidates.
     /// </summary>

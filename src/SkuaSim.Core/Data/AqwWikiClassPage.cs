@@ -117,6 +117,19 @@ public static partial class AqwWikiClassPage
         return refs;
     }
 
+    /// <summary>
+    /// How many pages a paginated list has, from its pager ("page 1 of 2" on /classes, whose per-letter boxes show at
+    /// most 50 entries each); 1 when the page has no pager.
+    /// </summary>
+    public static int ListPageCount(string html)
+    {
+        var m = PagerRegex().Match(html);
+        return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 1 ? Math.Min(n, 99) : 1;
+    }
+
+    [GeneratedRegex(@"<span class=""pager-no"">page \d+ of (\d+)</span>")]
+    private static partial Regex PagerRegex();
+
     /// <summary>Entries of a list page (inside its list-pages-box, else the whole page content).</summary>
     public static List<WikiPageRef> ListEntries(string html)
     {
@@ -316,6 +329,40 @@ public static partial class AqwWikiClassPage
         return end > start ? (start, end) : null;
     }
 
+    /// <summary>
+    /// A skill label the page wrote without bold, as its own line: "Rank Needed: 4" / "Type: Passive Ability" before the
+    /// first bold label (thief-of-hours-ac, thief-of-hours-0-ac), or "Mana Cost 20 Mana" on the line after a bold
+    /// "Rank Needed: 1" (clawsuit). Only short, well-formed values are taken (a whole rank, "N Mana", "N Seconds", a
+    /// Type of a few words); anything else stays where it was.
+    /// </summary>
+    internal static (List<string> Preamble, List<WikiField> Fields) RecoverPlainLabels(List<string> preamble, List<WikiField> fields)
+    {
+        static WikiField? AsField(string line)
+        {
+            var m = PlainSkillLabelRegex().Match(line.Trim());
+            return m.Success ? new WikiField { Label = m.Groups["label"].Value, Raw = m.Groups["value"].Value.Trim() } : null;
+        }
+        var recovered = new List<WikiField>();
+        var rest = new List<string>();
+        foreach (var line in preamble)
+            if (AsField(line) is { } f) recovered.Add(f); else rest.Add(line);
+        var outFields = new List<WikiField>(recovered);
+        foreach (var f in fields)
+        {
+            var lines = f.Raw.Split('\n');
+            var keep = new List<string> { lines[0] };
+            var extra = new List<WikiField>();
+            for (var i = 1; i < lines.Length; i++)
+                if (extra.Count == i - 1 && AsField(lines[i]) is { } g) extra.Add(g); else keep.Add(lines[i]);
+            outFields.Add(extra.Count > 0 ? new WikiField { Label = f.Label, Raw = string.Join("\n", keep).Trim() } : f);
+            outFields.AddRange(extra);
+        }
+        return (rest, outFields);
+    }
+
+    [GeneratedRegex(@"^(?<label>Rank Needed|Mana Cost|Cooldown|Type):?\s+(?<value>(?<=Rank Needed:?\s+)\d{1,2}|(?<=Mana Cost:?\s+)\d+(?:\.\d+)?\s*Mana|(?<=Cooldown:?\s+)\d+(?:\.\d+)?\s*Seconds?|(?<=Type:?\s+)[A-Za-z]+(?: [A-Za-z]+){0,2})$")]
+    private static partial Regex PlainSkillLabelRegex();
+
     private static void ParseSkills(string skillsHtml, WikiClassRecord record)
     {
         var blocks = new List<string>();
@@ -332,10 +379,19 @@ public static partial class AqwWikiClassPage
             return;
         }
 
+        var index = 0;
         for (var i = 0; i < blocks.Count; i++)
         {
             var block = blocks[i];
-            var skill = new WikiSkill { PageIndex = i };
+            // A collapsible block with no skill title and no bold label is not a skill: glacial-berserker-class-ac opens
+            // its skills div with an "Old" item-description block. Keep its text at the class level.
+            if (!SkillTitleRegex().IsMatch(block) && !LabelRegex().IsMatch(block))
+            {
+                foreach (var line in LinesOf(block).Where(l => l.Trim().Length > 0))
+                    record.Unparsed.Add(new UnparsedText { Where = "skills", Reason = "collapsible block without a skill title or labels", Text = line });
+                continue;
+            }
+            var skill = new WikiSkill { PageIndex = index++ };
             var icon = IconRegex().Match(block);
             if (icon.Success)
                 skill.IconFile = icon.Groups[1].Value;
@@ -347,6 +403,7 @@ public static partial class AqwWikiClassPage
             }
             var where = "skill:" + (skill.Name.Length > 0 ? skill.Name : "#" + i);
             var (preamble, fields) = Fields(LinesOf(block));
+            (preamble, fields) = RecoverPlainLabels(preamble, fields);
             foreach (var line in preamble)
                 skill.Unparsed.Add(new UnparsedText { Where = where, Reason = "text before the first label", Text = line });
             foreach (var f in fields)
@@ -444,6 +501,14 @@ public static partial class AqwWikiClassPage
                     depth--;
                 }
                 else depth++;
+            }
+            // "This class formerly (previously) had the same skills as …" is history, not a current link
+            // (chaos-avenger-member-preview, glacial-berserker-class-ac, enforcer): skip the whole item.
+            var before = html[Math.Max(0, at - 40)..at];
+            if (before.Contains("formerly", StringComparison.OrdinalIgnoreCase) || before.Contains("previously", StringComparison.OrdinalIgnoreCase))
+            {
+                at = Math.Max(end, at + phrase.Length);
+                continue;
             }
             foreach (Match a in AnchorRegex().Matches(html[at..end]))
                 if (ToRef(a.Groups["href"].Value, a.Groups["text"].Value) is { } r && refs.All(x => x.Slug != r.Slug))

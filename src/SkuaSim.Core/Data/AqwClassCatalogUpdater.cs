@@ -81,6 +81,22 @@ public sealed class AqwClassCatalogUpdater
                 continue;
             }
             var entries = AqwWikiClassPage.ListEntries(page.Html);
+            // A paginated list (/classes shows at most 50 classes per letter on one page): read its later pages too.
+            var pageCount = AqwWikiClassPage.ListPageCount(page.Html);
+            var complete = true;
+            for (var n = 2; n <= pageCount; n++)
+            {
+                var more = await Get(fetcher, $"{listSlug}/p/{n}", options).ConfigureAwait(false);
+                if (more.Html == null)
+                {
+                    complete = false;
+                    result.Log.Add($"List /{listSlug}/p/{n}: {more.Outcome} (run again to read the rest of the list).");
+                    break;
+                }
+                foreach (var e in AqwWikiClassPage.ListEntries(more.Html))
+                    if (entries.All(x => x.Slug != e.Slug))
+                        entries.Add(e);
+            }
             catalog.Lists.RemoveAll(l => l.Slug == listSlug);
             catalog.Lists.Add(new WikiClassList
             {
@@ -90,7 +106,8 @@ public sealed class AqwClassCatalogUpdater
             });
             foreach (var e in entries)
                 AddRequest(catalog, e.Title, "list:" + listSlug, e.Slug);
-            result.Log.Add($"List /{listSlug}: {entries.Count} entries queued.");
+            result.Log.Add($"List /{listSlug}: {entries.Count} entries queued" + (pageCount > 1 ? $" from {pageCount} pages" : "") +
+                (complete ? "." : " (incomplete)."));
         }
 
         // 2. Resolve requests in a fixed order: CLI, captured, lists; by name inside each.
@@ -300,6 +317,8 @@ public sealed class AqwClassCatalogUpdater
         }
 
         Link(catalog, captured, rotations);
+        AqwClassClones.Apply(catalog);
+        catalog.ResetLookup();
         catalog.Coverage = BuildCoverage(catalog, captured, rotations);
         catalog.UpdatedUtc = nowUtc;
         catalog.SchemaVersion = AqwClassCatalog.CurrentSchemaVersion;
@@ -368,6 +387,9 @@ public sealed class AqwClassCatalogUpdater
             var row = Row(r.Name);
             row.WikiSlugs.Add(r.Slug);
             row.Wiki = Best(row.Wiki, r.ParseStatus);
+            if (r.CloneOfSlug != null && catalog.Classes.FirstOrDefault(c => c.Slug == r.CloneOfSlug) is { } original &&
+                AqwClassNames.Key(original.BaseName) != AqwClassNames.Key(r.BaseName))
+                row.CloneOf ??= original.BaseName;
         }
         foreach (var rot in rotations)
             Row(rot.Name).RotationName ??= rot.Name;
@@ -487,10 +509,29 @@ public sealed class AqwClassCatalogUpdater
         }
         sb.AppendLine("## Classes");
         sb.AppendLine();
-        sb.AppendLine("| Class | Wiki | Pages | Rotation | Captured | Skills | Combat hits |");
-        sb.AppendLine("|---|---|---|---|---|---|---|");
+        sb.AppendLine("| Class | Wiki | Pages | Rotation | Captured | Skills | Combat hits | Clone of |");
+        sb.AppendLine("|---|---|---|---|---|---|---|---|");
         foreach (var r in rows)
-            sb.AppendLine($"| {r.Name} | {r.Wiki} | {string.Join(", ", r.WikiSlugs)} | {(r.RotationName != null ? "yes" : "-")} | {(r.CapturedName != null ? "yes" : "-")} | {r.CapturedSkills} | {r.CombatHits} |");
+            sb.AppendLine($"| {r.Name} | {r.Wiki} | {string.Join(", ", r.WikiSlugs)} | {(r.RotationName != null ? "yes" : "-")} | {(r.CapturedName != null ? "yes" : "-")} | {r.CapturedSkills} | {r.CombatHits} | {r.CloneOf ?? "-"} |");
+        sb.AppendLine();
+        sb.AppendLine("## Clone groups");
+        sb.AppendLine();
+        sb.AppendLine($"{catalog.CloneGroups.Count} groups, {catalog.CloneGroups.Sum(g => g.Members.Count)} pages " +
+                      $"({catalog.CloneGroups.Sum(g => g.Members.Select(m => AqwClassNames.Key(AqwClassNames.SplitVariant(m.Title).BaseName)).Distinct().Count())} base names). " +
+                      $"Canonical page: {AqwClassClones.CanonicalRule} (a label, not a claim of which item came first).");
+        sb.AppendLine();
+        sb.AppendLine("| Canonical | Pages | Members | Evidence |");
+        sb.AppendLine("|---|---|---|---|");
+        foreach (var g in catalog.CloneGroups)
+            sb.AppendLine($"| {g.CanonicalName} | {g.Members.Count} | {string.Join(", ", g.Members.Select(m => m.Title))} | " +
+                          $"{g.Evidence.Count(e => e.StartsWith("wiki", StringComparison.Ordinal))} wiki, {g.Evidence.Count(e => e.StartsWith("identical", StringComparison.Ordinal))} identical |");
+        sb.AppendLine();
+        sb.AppendLine("## Possible clones (not grouped; for review)");
+        sb.AppendLine();
+        foreach (var p in catalog.PossibleClones)
+            sb.AppendLine($"- [{p.Kind}] {string.Join(", ", p.Slugs)}: {p.Reason.Replace("|", "/")}");
+        if (catalog.PossibleClones.Count == 0)
+            sb.AppendLine("- none");
         return sb.ToString();
     }
 }

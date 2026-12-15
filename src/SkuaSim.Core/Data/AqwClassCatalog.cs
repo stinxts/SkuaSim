@@ -27,8 +27,13 @@ public enum DataSourceKind
 /// </summary>
 public sealed class AqwClassCatalog
 {
-    /// <summary>Version of this file's schema. Bump it (and document the change) when a field changes meaning.</summary>
-    public const int CurrentSchemaVersion = 1;
+    /// <summary>
+    /// Version of this file's schema. Bump it (and document the change) when a field changes meaning.
+    /// 2 (2026-12-14): clone groups (<see cref="CloneGroups"/>, <see cref="PossibleClones"/>,
+    /// <see cref="WikiClassRecord.CloneOf"/>). A version-1 file still loads: the new fields start empty and the next
+    /// <c>classes-update</c> (also <c>--offline</c>) fills them.
+    /// </summary>
+    public const int CurrentSchemaVersion = 2;
     public const string DefaultFileName = "aqw_classes.json";
     public const string DefaultCacheFolderName = "aqw_wiki_cache";
 
@@ -63,6 +68,68 @@ public sealed class AqwClassCatalog
 
     /// <summary>One row per class known by any source: wiki page, rotation, captured class, captured combat.</summary>
     public List<ClassCoverageRow> Coverage { get; set; } = new();
+
+    /// <summary>Pages that are the same class (see <see cref="AqwClassClones"/>), largest group first.</summary>
+    public List<ClassCloneGroup> CloneGroups { get; set; } = new();
+
+    /// <summary>Uncertain matches, for a human only: never used to share data between classes.</summary>
+    public List<PossibleClone> PossibleClones { get; set; } = new();
+
+    // ------------------------------------------------------------------ Clone lookup (no network, no state change)
+
+    private Dictionary<string, List<WikiClassRecord>>? _byKey;
+
+    /// <summary>Forgets the name index (call after <see cref="Classes"/> changes).</summary>
+    internal void ResetLookup() => _byKey = null;
+
+    /// <summary>
+    /// The class pages a name refers to: an exact page title first ("ArchPaladin (AC)"), else every page whose base name
+    /// matches by <see cref="AqwClassNames.Key"/> ("ArchPaladin" = both its AC and 0 AC pages). Empty when unknown.
+    /// </summary>
+    public IReadOnlyList<WikiClassRecord> PagesNamed(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return [];
+        var exact = Classes.Where(c => string.Equals(c.Name, name.Trim(), StringComparison.Ordinal)).ToList();
+        if (exact.Count > 0)
+            return exact;
+        _byKey ??= Classes.GroupBy(c => AqwClassNames.Key(c.BaseName), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.OrderBy(c => c.Slug, StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
+        return _byKey.TryGetValue(AqwClassNames.Key(name), out var list) ? list : [];
+    }
+
+    /// <summary>
+    /// The canonical page of the class a name refers to: the page itself when it is no clone, else its group's
+    /// canonical page. Null when the name is unknown, or when its pages belong to different classes (e.g. "Warrior" =
+    /// "Warrior (Class)" and "Warrior (Rare)" if their skills differ): ambiguous names are never resolved by guessing.
+    /// </summary>
+    public WikiClassRecord? CanonicalPageOf(string? name)
+    {
+        var canonical = PagesNamed(name).Select(p => p.CloneOfSlug ?? p.Slug).Distinct(StringComparer.Ordinal).ToList();
+        return canonical.Count == 1 ? Classes.FirstOrDefault(c => c.Slug == canonical[0]) : null;
+    }
+
+    /// <summary>
+    /// The class name (base name, no variant markers) the simulator should look up for <paramref name="name"/>:
+    /// "Acolyte" gives the base name of its group's canonical page. Null when unknown or ambiguous
+    /// (<see cref="CanonicalPageOf"/>); a class with no clone gives its own base name.
+    /// </summary>
+    public string? OriginalOf(string? name) => CanonicalPageOf(name)?.BaseName;
+
+    /// <summary>
+    /// Every base name of the clone group of <paramref name="name"/>, canonical first, then ordinal: the names to try
+    /// in turn when looking for a rotation or captured data. Empty when unknown or ambiguous.
+    /// </summary>
+    public IReadOnlyList<string> CloneNamesOf(string? name)
+    {
+        var canonical = CanonicalPageOf(name);
+        if (canonical == null)
+            return [];
+        var names = Classes.Where(c => c.Slug == canonical.Slug || c.CloneOfSlug == canonical.Slug)
+            .Select(c => c.BaseName).Where(n => n != canonical.BaseName).Distinct(StringComparer.Ordinal)
+            .OrderBy(n => n, StringComparer.Ordinal).ToList();
+        return [canonical.BaseName, .. names];
+    }
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -234,6 +301,15 @@ public sealed class WikiClassRecord
     /// <summary>Names that asked for this page (captured class names, CLI names, list entries).</summary>
     public List<string> RequestedAs { get; set; } = new();
     public ClassLinks Links { get; set; } = new();
+
+    /// <summary>
+    /// Name of the canonical page of this page's clone group (<see cref="AqwClassCatalog.CloneGroups"/>); null when the
+    /// page is the canonical one or has no clone. Set only from the wiki's words or identical parsed skills.
+    /// </summary>
+    public string? CloneOf { get; set; }
+    public string? CloneOfSlug { get; set; }
+    /// <summary>Why this page is grouped: <c>wiki (&lt;page&gt;): "&lt;quote&gt;"</c> or <c>identical skills: a = b</c>.</summary>
+    public List<string> CloneEvidence { get; set; } = new();
 }
 
 /// <summary>One skill or passive block of a class page.</summary>
@@ -386,4 +462,6 @@ public sealed class ClassCoverageRow
     public string? CapturedName { get; set; }
     public int CapturedSkills { get; set; }
     public long CombatHits { get; set; }
+    /// <summary>Base name of the canonical class when this class is a clone of another base name, else null.</summary>
+    public string? CloneOf { get; set; }
 }
