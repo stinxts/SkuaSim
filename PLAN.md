@@ -251,6 +251,9 @@ Not fixes (graphify artifacts): the 2,191 weakly connected nodes (DTO properties
 communities, and the 243 dangling / 25 self-loop edges from extraction.
 
 ## 4. Data and collection backlog
+- **Next Collector batch:** the update check runs once per 24 h shared by all clients, so a release right after a check
+  is offered up to a day later (1.14.0, 2026-12-14, had to be installed by hand). Check more often (every few hours) or when
+  the Collector menu opens.
 - **Data merger (proposal, to agree with the user):** accept raw `gamedata.json` and class-only files in `import-data`
   (ID-less file → content-hash contributor ID), a `skuasim data merge` report per file, newer exports of a contributor
   replace older ones. Open: the same kill seen by two testers on different PCs counts twice (the kill journal is per PC).
