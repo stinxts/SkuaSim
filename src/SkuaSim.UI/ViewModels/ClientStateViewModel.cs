@@ -60,6 +60,10 @@ public partial class ClientStateViewModel : ViewModelBase
     [ObservableProperty]
     public partial int Kills { get; set; }
 
+    /// <summary>"whole run / while fighting" kills per minute; "-" without kills.</summary>
+    [ObservableProperty]
+    public partial string KpmText { get; set; } = "-";
+
     [ObservableProperty]
     public partial int Deaths { get; set; }
 
@@ -142,6 +146,7 @@ public partial class ClientStateViewModel : ViewModelBase
         MapSource = "-";
         TargetText = "No target";
         Kills = 0;
+        KpmText = "-";
         Deaths = 0;
         DropsPicked = 0;
         EffectiveDpsText = "0 DPS";
@@ -194,6 +199,9 @@ public partial class ClientStateViewModel : ViewModelBase
             : "No target";
 
         Kills = world.Kills;
+        KpmText = world.Kills > 0 && world.VirtualMs > 0 && world.CombatMs > 0
+            ? $"{world.Kills * 60000.0 / world.VirtualMs:N1} / {world.Kills * 60000.0 / world.CombatMs:N1}"
+            : "-";
         Deaths = world.Deaths;
         DropsPicked = world.DropsPicked;
 

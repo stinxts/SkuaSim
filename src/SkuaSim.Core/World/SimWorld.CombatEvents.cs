@@ -145,6 +145,7 @@ public sealed partial class SimWorld
             if (isCrit)
                 PlayerCrits++;
             TotalDamageDealt += damage;
+            _kpm.RecordHit(target, target.HP, damage, Now);
             target.HP = Math.Max(0, target.HP - damage);
             ApplyCombatSustain(damage, perSecondHeal: false);
 
@@ -234,6 +235,7 @@ public sealed partial class SimWorld
                 _lastInvulnerableNote = null;
 
             TotalDamageDealt += damage;
+            _kpm.RecordHit(monster, monster.HP, damage, Now);
             monster.HP = Math.Max(0, monster.HP - damage);
             ApplyCombatSustain(damage, perSecondHeal: false);
         }

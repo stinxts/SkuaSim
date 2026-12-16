@@ -44,6 +44,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "kpm") // kills per minute tests only (67-68)
+            {
+                KpmTests.Run(runner, tempDir);
+                return 0;
+            }
+
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
             TestSessionPauseResumeAndLiveSnapshot(runner, tempDir);
@@ -98,6 +104,7 @@ internal static class CoreTests
             ClassClonesTests.Run(tempDir);
             ClassCloneLookupTests.Run(installation, tempDir);
             ClassSampleTests.Run(installation, runner, tempDir);
+            KpmTests.Run(runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;

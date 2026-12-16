@@ -66,16 +66,21 @@
                         </Grid>
 
                         <Border Classes="SubCard">
-                            <Grid ColumnDefinitions="*,*,*">
+                            <Grid ColumnDefinitions="*,*,*,*">
                                 <StackPanel Grid.Column="0" HorizontalAlignment="Center">
                                     <TextBlock Text="Kills" Classes="MetricLabel" HorizontalAlignment="Center" />
                                     <TextBlock Text="{Binding Kills}" Classes="MetricValue" HorizontalAlignment="Center" />
                                 </StackPanel>
-                                <StackPanel Grid.Column="1" HorizontalAlignment="Center">
+                                <StackPanel Grid.Column="1" HorizontalAlignment="Center"
+                                            ToolTip.Tip="Kills per minute: first value over the whole run (virtual time), second only while the player is in combat. Shown as - until the first kill.">
+                                    <TextBlock Text="KPM" Classes="MetricLabel" HorizontalAlignment="Center" />
+                                    <TextBlock Text="{Binding KpmText}" Classes="MetricValue" HorizontalAlignment="Center" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" HorizontalAlignment="Center">
                                     <TextBlock Text="Deaths" Classes="MetricLabel" HorizontalAlignment="Center" />
                                     <TextBlock Text="{Binding Deaths}" Classes="MetricValue" HorizontalAlignment="Center" />
                                 </StackPanel>
-                                <StackPanel Grid.Column="2" HorizontalAlignment="Center">
+                                <StackPanel Grid.Column="3" HorizontalAlignment="Center">
                                     <TextBlock Text="Drops Picked" Classes="MetricLabel" HorizontalAlignment="Center" />
                                     <TextBlock Text="{Binding DropsPicked}" Classes="MetricValue" HorizontalAlignment="Center" />
                                 </StackPanel>
