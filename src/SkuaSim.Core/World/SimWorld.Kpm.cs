@@ -18,11 +18,11 @@ public sealed partial class SimWorld
             return _kpm.Snapshot(Now);
     }
 
-    private void UpdateCombatClock() => _kpm.SetInCombat(InCombat, Now, Cell);
+    private void UpdateCombatClock() => _kpm.SetInCombat(InCombat, Now, MapName, Cell);
 
     private void RecordKill(SimMonster monster, double respawnSeconds)
     {
         var inCell = Map?.Monsters.Count(m => Eq(m.Cell, monster.Cell) && string.Equals(m.Name, monster.Name, StringComparison.OrdinalIgnoreCase)) ?? 1;
-        _kpm.RecordKill(monster, Now, Math.Max(1, inCell), respawnSeconds);
+        _kpm.RecordKill(monster, MapName, Now, Math.Max(1, inCell), respawnSeconds);
     }
 }

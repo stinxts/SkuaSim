@@ -54,12 +54,12 @@ public sealed class KpmTracker
     /// The combat clock. The time is credited to the cell the combat started in: moving to another cell ends the combat
     /// (SimWorld.Aggro.cs), so one stretch of combat never spans two cells.
     /// </summary>
-    public void SetInCombat(bool inCombat, long nowMs, string cell)
+    public void SetInCombat(bool inCombat, long nowMs, string map, string cell)
     {
         if (inCombat && _combatSinceMs < 0)
         {
             _combatSinceMs = nowMs;
-            _combatCell = cell;
+            _combatCell = Key(map, cell);
         }
         else if (!inCombat && _combatSinceMs >= 0)
         {
@@ -72,10 +72,9 @@ public sealed class KpmTracker
     private long CombatMsInCell(string cell, long nowMs) =>
         _combatMsByCell.GetValueOrDefault(cell) + (_combatSinceMs >= 0 && string.Equals(_combatCell, cell, StringComparison.OrdinalIgnoreCase) ? nowMs - _combatSinceMs : 0);
 
-    /// <summary>A hit or a DoT tick by the player: <paramref name="damage"/> in full, not cut at the HP left (called before the HP is lowered).</summary>
-    public void RecordHit(SimMonster monster, int hpBefore, int damage, long nowMs)
+    /// <summary>A hit or a DoT tick by the player: <paramref name="damage"/> in full, not cut at the HP left.</summary>
+    public void RecordHit(SimMonster monster, int damage, long nowMs)
     {
-        _ = hpBefore;
         var fight = FightOf(monster);
         Add(fight, Math.Max(0, damage), nowMs);
     }
@@ -84,15 +83,16 @@ public sealed class KpmTracker
     public void ResetFight(SimMonster monster) => _fights.Remove(monster);
 
     /// <summary>The monster died.</summary>
-    public void RecordKill(SimMonster monster, long nowMs, int cellMonsters, double respawnSeconds)
+    public void RecordKill(SimMonster monster, string map, long nowMs, int cellMonsters, double respawnSeconds)
     {
         _fights.TryGetValue(monster, out var fight);
         _fights.Remove(monster);
         if (!_byName.TryGetValue(monster.Name, out var stats))
             _byName[monster.Name] = stats = new PerName();
         stats.Kills++;
-        stats.CellKills[monster.Cell] = stats.CellKills.GetValueOrDefault(monster.Cell) + 1;
-        stats.CellInfo[monster.Cell] = (cellMonsters, respawnSeconds);
+        var cellKey = Key(map, monster.Cell);
+        stats.CellKills[cellKey] = stats.CellKills.GetValueOrDefault(cellKey) + 1;
+        stats.CellInfo[cellKey] = (cellMonsters, respawnSeconds);
         if (fight == null || fight.FirstHitMs < 0)
             return; // nobody measured how this one died
         stats.Measured++;
@@ -120,6 +120,9 @@ public sealed class KpmTracker
             TopCellCombatMinutes = CombatMsInCell(top, nowMs) / 60000.0
         };
     }).ToList();
+
+    /// <summary>Cell names repeat across maps ("r2"), so every per-cell figure is keyed by map and cell, shown as "map r2".</summary>
+    private static string Key(string map, string cell) => $"{map.ToLowerInvariant()} {cell}";
 
     private Fight FightOf(SimMonster monster)
     {

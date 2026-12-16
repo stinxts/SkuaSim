@@ -30,6 +30,9 @@ internal static class KpmTests
                 bot.Map.Jump("r2", "Left");
                 bot.Combat.Attack("Zz Boss"); // killed once, in a cell of twenty of its name
                 while (bot.Player.HasTarget) bot.Sleep(10);
+                bot.Map.Join("zzkpm2", "r1", "Left"); // the same cell name in another map: its kill and combat time stay apart
+                bot.Combat.Attack("Zz Target");
+                while (bot.Player.HasTarget) bot.Sleep(10);
                 bot.Sleep(30000); // idle after the kills: counts in the whole-run KPM, not in the fighting KPM
             }
         }
@@ -54,6 +57,11 @@ internal static class KpmTests
                     new() { Name = "Zz Other", Cell = "r1", MaxHP = 4000, Level = 10 }, // a mixed cell: it must not count for Zz Target's ceiling
                     .. Enumerable.Range(0, 20).Select(_ => new MonsterSetup { Name = "Zz Boss", Cell = "r2", MaxHP = 4000, Level = 10 })
                 ]
+            },
+            ["zzkpm2"] = new()
+            {
+                Cells = ["Enter", "r1"],
+                Monsters = [new() { Name = "Zz Target", Cell = "r1", MaxHP = 4000, Level = 10 }]
             }
         },
         Limits = new LimitsSetup { MaxVirtualMinutes = 60, MaxRealSeconds = 60 }
@@ -77,28 +85,28 @@ internal static class KpmTests
             return rep;
         }
         var a = Go();
-        Check(a.Kills == 4, $"The script kills three of the pack and one boss: {a.Kills}");
+        Check(a.Kills == 5, $"The script kills three of the pack, one boss and one Zz Target in the second map: {a.Kills}");
         var minutes = a.VirtualDuration.TotalMinutes;
-        Check(Math.Abs(a.TotalKpm!.Value - 4 / minutes) < 1e-9, $"Total KPM = kills / virtual minutes: {a.TotalKpm}");
+        Check(Math.Abs(a.TotalKpm!.Value - 5 / minutes) < 1e-9, $"Total KPM = kills / virtual minutes: {a.TotalKpm}");
         Check(a.CombatDuration > TimeSpan.Zero && a.CombatDuration < a.VirtualDuration, $"Combat time is part of the run: {a.CombatDuration} of {a.VirtualDuration}");
-        Check(Math.Abs(a.FightingKpm!.Value - 4 / a.CombatDuration.TotalMinutes) < 1e-9, "Fighting KPM = kills / minutes in combat");
+        Check(Math.Abs(a.FightingKpm!.Value - 5 / a.CombatDuration.TotalMinutes) < 1e-9, "Fighting KPM = kills / minutes in combat");
         Check(a.FightingKpm > a.TotalKpm, $"The idle 30 s after the kills lower only the whole-run KPM: {a.FightingKpm} vs {a.TotalKpm}");
         var pack = a.KpmByMonster.Single(x => x.Name == "Zz Target");
         var boss = a.KpmByMonster.Single(x => x.Name == "Zz Boss");
-        Check(a.KpmByMonster.Count == 2 && pack.Kills == 3 && pack.MeasuredKills == 3 && boss.Kills == 1, "Two monster rows: the pack (3 kills) and the boss (1)");
+        Check(a.KpmByMonster.Count == 2 && pack.Kills == 4 && pack.MeasuredKills == 4 && boss.Kills == 1, "Two monster rows: the pack (3 kills) and the boss (1)");
         // The player fights one monster at a time and is in combat from the first hit to the death, so the kill times add up to
         // (almost all of) the combat time; the first hit may come a moment after the combat starts.
-        var killSeconds = pack.AverageKillSeconds * 3 + boss.AverageKillSeconds;
+        var killSeconds = pack.AverageKillSeconds * 4 + boss.AverageKillSeconds;
         Check(killSeconds > 0.8 * a.CombatDuration.TotalSeconds && killSeconds <= a.CombatDuration.TotalSeconds + 1e-6,
             $"Kill times {killSeconds:0.0} s match the combat time {a.CombatDuration.TotalSeconds:0.0} s");
-        var overkill = (pack.Overkill * 3 + boss.Overkill) * 4000 / (4 * 4000.0);
-        Check(Math.Abs(overkill - a.FinalState.TotalDamageDealt / (4 * 4000.0)) < 1e-9 && pack.Overkill >= 1.0 && boss.Overkill >= 1.0,
+        var overkill = (pack.Overkill * 4 + boss.Overkill) * 4000 / (5 * 4000.0);
+        Check(Math.Abs(overkill - a.FinalState.TotalDamageDealt / (5 * 4000.0)) < 1e-9 && pack.Overkill >= 1.0 && boss.Overkill >= 1.0,
             $"Overkill = player damage to the dead monsters / their max HP, full hits: {pack.Overkill}, {boss.Overkill} (dealt {a.FinalState.TotalDamageDealt})");
-        Check(pack.TopCell == "r1" && pack.CellMonsters == 3 && Math.Abs(pack.RespawnSeconds - 100) < 1e-9 && Math.Abs(pack.RespawnCeilingKpm - 1.8) < 1e-9,
+        Check(pack.TopCell == "zzkpm r1" && pack.CellMonsters == 3 && Math.Abs(pack.RespawnSeconds - 100) < 1e-9 && Math.Abs(pack.RespawnCeilingKpm - 1.8) < 1e-9,
             $"Pack ceiling = 3 monsters of its name (not Zz Other) x 60 / 100 s = 1.8: {pack.CellMonsters} {pack.RespawnCeilingKpm}");
-        Check(boss.TopCell == "r2" && boss.CellMonsters == 20 && Math.Abs(boss.RespawnCeilingKpm - 12) < 1e-9, $"Boss ceiling = 20 x 60 / 100 s = 12: {boss.CellMonsters} {boss.RespawnCeilingKpm}");
-        Check(pack.TopCellKills == 3 && boss.TopCellKills == 1 && Math.Abs(pack.TopCellCombatMinutes + boss.TopCellCombatMinutes - a.CombatDuration.TotalMinutes) < 1e-9,
-            "Combat time is split by the cell it happened in and adds up to the total");
+        Check(boss.TopCell == "zzkpm r2" && boss.CellMonsters == 20 && Math.Abs(boss.RespawnCeilingKpm - 12) < 1e-9, $"Boss ceiling = 20 x 60 / 100 s = 12: {boss.CellMonsters} {boss.RespawnCeilingKpm}");
+        Check(pack.TopCellKills == 3 && boss.TopCellKills == 1 && pack.TopCellCombatMinutes + boss.TopCellCombatMinutes < a.CombatDuration.TotalMinutes - 0.05,
+            "Combat time is split by map and cell: the kill in the other map's r1 is not in zzkpm r1 (3 kills, not 4)");
         Check(Math.Abs(pack.FightingKpmInCell!.Value - 3 / pack.TopCellCombatMinutes) < 1e-9, "KPM fighting (cell) = kills in the cell / combat minutes in the cell");
         var share = SimulationReport.RespawnLimitedShare;
         Check(pack.FightingKpmInCell >= share * pack.RespawnCeilingKpm && boss.FightingKpmInCell < share * boss.RespawnCeilingKpm,
@@ -117,10 +125,10 @@ internal static class KpmTests
         // A DoT tick that kills goes through the same hook as a hit (DealEffectDamage): its full damage counts, not the HP it found.
         var tracker = new SkuaSim.Core.World.KpmTracker();
         var mon = new SkuaSim.Core.World.SimMonster { Name = "Zz Dot", Cell = "r1", MaxHP = 1000, HP = 1000 };
-        tracker.RecordHit(mon, 1000, 600, 1000);
-        tracker.RecordHit(mon, 400, 700, 4000); // the killing tick: 700 against 400 HP left
+        tracker.RecordHit(mon, 600, 1000);
+        tracker.RecordHit(mon, 700, 4000); // the killing tick: 700 against 400 HP left
         mon.HP = 0;
-        tracker.RecordKill(mon, 4000, 1, 5);
+        tracker.RecordKill(mon, "zzkpm", 4000, 1, 5);
         var dot = tracker.Snapshot(4000).Single();
         Check(dot.MeasuredKills == 1 && Math.Abs(dot.Overkill - 1.3) < 1e-9 && Math.Abs(dot.AverageKillSeconds - 3) < 1e-9, $"A killing DoT tick counts in full: overkill {dot.Overkill}, kill time {dot.AverageKillSeconds}");
 
