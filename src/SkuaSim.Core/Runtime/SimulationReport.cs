@@ -49,7 +49,7 @@ public sealed class SimulationReport
     /// <summary>Per monster name: kills, average kill time, overkill, respawn ceiling (SimWorld.Kpm.cs).</summary>
     public List<World.MonsterKpmStats> KpmByMonster { get; init; } = new();
 
-    /// <summary>Own display threshold: "limited by respawn" is flagged when the KPM while fighting reaches this share of the cell's respawn ceiling.</summary>
+    /// <summary>Own display threshold: "limited by respawn" is flagged when the monster's KPM while fighting in its cell reaches this share of the cell's respawn ceiling.</summary>
     public const double RespawnLimitedShare = 0.6;
 
     /// <summary>Kills per virtual minute of the whole run; null without kills or time.</summary>
@@ -292,10 +292,10 @@ public sealed class SimulationReport
             return;
         var minutes = VirtualDuration.TotalMinutes;
         sb.AppendLine("## Kills per Minute by Monster");
-        sb.AppendLine("> Kill time runs from the player's first damage to the death; overkill is the player's damage to the monsters that died / their max HP (full hits, as the Collector counts it; a DoT tick that kills counts as the HP it found). The respawn ceiling is the monsters in the cell x 60 / respawn seconds; \"limited by respawn\" means the KPM while fighting is at least " + $"{RespawnLimitedShare:P0}" + " of it.");
+        sb.AppendLine("> Kill time runs from the player's first damage to the death; overkill is the player's damage to the monsters that died / their max HP (full hits and DoT ticks, not cut at the HP left, as the Collector counts it). KPM fighting (cell) is this monster's kills in its top cell / the minutes spent in combat in that cell. The respawn ceiling is the monsters of that name in the cell x 60 / respawn seconds; \"limited by respawn\" means KPM fighting (cell) is at least " + $"{RespawnLimitedShare:P0}" + " of it.");
         sb.AppendLine();
-        sb.AppendLine("| Monster | Kills | KPM (whole run) | Avg kill time | Overkill | Respawn ceiling (cell) |");
-        sb.AppendLine("|---|---|---|---|---|---|");
+        sb.AppendLine("| Monster | Kills | KPM (whole run) | KPM fighting (cell) | Avg kill time | Overkill | Respawn ceiling (cell) |");
+        sb.AppendLine("|---|---|---|---|---|---|---|");
         foreach (var m in KpmByMonster.OrderByDescending(k => k.Kills).ThenBy(k => k.Name, StringComparer.Ordinal))
         {
             var kpm = m.Kills > 0 && minutes > 0 ? m.Kills / minutes : (double?)null;
@@ -303,9 +303,9 @@ public sealed class SimulationReport
             var overkill = m.MeasuredKills > 0 ? $"{m.Overkill:0.00}x" : "-";
             var ceiling = m.RespawnCeilingKpm > 0
                 ? $"{m.RespawnCeilingKpm:N1} (`{m.TopCell}`, {m.CellMonsters} x 60 / {m.RespawnSeconds:0.0} s)" +
-                  (FightingKpm is { } f && f >= RespawnLimitedShare * m.RespawnCeilingKpm ? " **limited by respawn**" : "")
+                  (m.FightingKpmInCell is { } f && f >= RespawnLimitedShare * m.RespawnCeilingKpm ? " **limited by respawn**" : "")
                 : "-";
-            sb.AppendLine($"| `{m.Name}` | {m.Kills:N0} | {KpmText(kpm)} | {time} | {overkill} | {ceiling} |");
+            sb.AppendLine($"| `{m.Name}` | {m.Kills:N0} | {KpmText(kpm)} | {KpmText(m.FightingKpmInCell)} | {time} | {overkill} | {ceiling} |");
         }
         sb.AppendLine();
     }

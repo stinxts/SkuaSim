@@ -15,14 +15,14 @@ public sealed partial class SimWorld
     public List<MonsterKpmStats> KpmByMonster()
     {
         lock (Sync)
-            return _kpm.Snapshot();
+            return _kpm.Snapshot(Now);
     }
 
-    private void UpdateCombatClock() => _kpm.SetInCombat(InCombat, Now);
+    private void UpdateCombatClock() => _kpm.SetInCombat(InCombat, Now, Cell);
 
     private void RecordKill(SimMonster monster, double respawnSeconds)
     {
-        var inCell = Map?.Monsters.Count(m => Eq(m.Cell, monster.Cell)) ?? 1;
+        var inCell = Map?.Monsters.Count(m => Eq(m.Cell, monster.Cell) && string.Equals(m.Name, monster.Name, StringComparison.OrdinalIgnoreCase)) ?? 1;
         _kpm.RecordKill(monster, Now, Math.Max(1, inCell), respawnSeconds);
     }
 }

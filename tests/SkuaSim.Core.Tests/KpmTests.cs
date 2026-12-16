@@ -22,11 +22,14 @@ internal static class KpmTests
             public void ScriptMain(IScriptInterface bot)
             {
                 bot.Map.Join("zzkpm", "r1", "Left");
-                for (int i = 0; i < 6; i++)
+                for (int i = 0; i < 3; i++) // the whole pack of three, one at a time
                 {
                     bot.Combat.Attack("Zz Target");
                     while (bot.Player.HasTarget) bot.Sleep(10);
                 }
+                bot.Map.Jump("r2", "Left");
+                bot.Combat.Attack("Zz Boss"); // killed once, in a cell of twenty of its name
+                while (bot.Player.HasTarget) bot.Sleep(10);
                 bot.Sleep(30000); // idle after the kills: counts in the whole-run KPM, not in the fighting KPM
             }
         }
@@ -37,17 +40,19 @@ internal static class KpmTests
         Name = "KPM",
         Seed = 99,
         Player = new PlayerSetup { Level = 30, Class = "Zz Kpm Tester", ClassRank = 10, MaxHealth = 1_000_000, DamagePerSecond = 400, Invulnerable = true },
-        World = new WorldSetup { MonsterRespawnSeconds = 5 },
+        World = new WorldSetup { MonsterRespawnSeconds = 100 },
         Maps = new Dictionary<string, MapSetup>(StringComparer.OrdinalIgnoreCase)
         {
             ["zzkpm"] = new()
             {
-                Cells = ["Enter", "r1"],
+                Cells = ["Enter", "r1", "r2"],
                 Monsters =
                 [
                     new() { Name = "Zz Target", Cell = "r1", MaxHP = 4000, Level = 10 },
                     new() { Name = "Zz Target", Cell = "r1", MaxHP = 4000, Level = 10 },
-                    new() { Name = "Zz Target", Cell = "r1", MaxHP = 4000, Level = 10 }
+                    new() { Name = "Zz Target", Cell = "r1", MaxHP = 4000, Level = 10 },
+                    new() { Name = "Zz Other", Cell = "r1", MaxHP = 4000, Level = 10 }, // a mixed cell: it must not count for Zz Target's ceiling
+                    .. Enumerable.Range(0, 20).Select(_ => new MonsterSetup { Name = "Zz Boss", Cell = "r2", MaxHP = 4000, Level = 10 })
                 ]
             }
         },
@@ -72,29 +77,52 @@ internal static class KpmTests
             return rep;
         }
         var a = Go();
-        Check(a.Kills == 6, $"The script kills six monsters: {a.Kills}");
+        Check(a.Kills == 4, $"The script kills three of the pack and one boss: {a.Kills}");
         var minutes = a.VirtualDuration.TotalMinutes;
-        Check(Math.Abs(a.TotalKpm!.Value - 6 / minutes) < 1e-9, $"Total KPM = kills / virtual minutes: {a.TotalKpm}");
+        Check(Math.Abs(a.TotalKpm!.Value - 4 / minutes) < 1e-9, $"Total KPM = kills / virtual minutes: {a.TotalKpm}");
         Check(a.CombatDuration > TimeSpan.Zero && a.CombatDuration < a.VirtualDuration, $"Combat time is part of the run: {a.CombatDuration} of {a.VirtualDuration}");
-        Check(Math.Abs(a.FightingKpm!.Value - 6 / a.CombatDuration.TotalMinutes) < 1e-9, "Fighting KPM = kills / minutes in combat");
+        Check(Math.Abs(a.FightingKpm!.Value - 4 / a.CombatDuration.TotalMinutes) < 1e-9, "Fighting KPM = kills / minutes in combat");
         Check(a.FightingKpm > a.TotalKpm, $"The idle 30 s after the kills lower only the whole-run KPM: {a.FightingKpm} vs {a.TotalKpm}");
-        var m = a.KpmByMonster.Single();
-        Check(m.Name == "Zz Target" && m.Kills == 6 && m.MeasuredKills == 6, "One monster row, six measured kills");
-        // The script fights one monster at a time and is in combat from the first hit to the death, so the six kill times add up to
+        var pack = a.KpmByMonster.Single(x => x.Name == "Zz Target");
+        var boss = a.KpmByMonster.Single(x => x.Name == "Zz Boss");
+        Check(a.KpmByMonster.Count == 2 && pack.Kills == 3 && pack.MeasuredKills == 3 && boss.Kills == 1, "Two monster rows: the pack (3 kills) and the boss (1)");
+        // The player fights one monster at a time and is in combat from the first hit to the death, so the kill times add up to
         // (almost all of) the combat time; the first hit may come a moment after the combat starts.
-        Check(m.AverageKillSeconds * 6 > 0.8 * a.CombatDuration.TotalSeconds && m.AverageKillSeconds * 6 <= a.CombatDuration.TotalSeconds + 1e-6,
-            $"Average kill time {m.AverageKillSeconds:0.0} s x 6 matches the combat time {a.CombatDuration.TotalSeconds:0.0} s");
-        Check(Math.Abs(m.Overkill - a.FinalState.TotalDamageDealt / (6 * 4000.0)) < 1e-9 && m.Overkill >= 1.0,
-            $"Overkill = player damage to the dead monsters / their max HP, full hits: {m.Overkill} (dealt {a.FinalState.TotalDamageDealt})");
-        Check(m.TopCell == "r1" && m.CellMonsters == 3 && Math.Abs(m.RespawnSeconds - 5) < 1e-9 && Math.Abs(m.RespawnCeilingKpm - 36) < 1e-9,
-            $"Respawn ceiling = 3 monsters x 60 / 5 s = 36: {m.TopCell} {m.CellMonsters} {m.RespawnSeconds} {m.RespawnCeilingKpm}");
+        var killSeconds = pack.AverageKillSeconds * 3 + boss.AverageKillSeconds;
+        Check(killSeconds > 0.8 * a.CombatDuration.TotalSeconds && killSeconds <= a.CombatDuration.TotalSeconds + 1e-6,
+            $"Kill times {killSeconds:0.0} s match the combat time {a.CombatDuration.TotalSeconds:0.0} s");
+        var overkill = (pack.Overkill * 3 + boss.Overkill) * 4000 / (4 * 4000.0);
+        Check(Math.Abs(overkill - a.FinalState.TotalDamageDealt / (4 * 4000.0)) < 1e-9 && pack.Overkill >= 1.0 && boss.Overkill >= 1.0,
+            $"Overkill = player damage to the dead monsters / their max HP, full hits: {pack.Overkill}, {boss.Overkill} (dealt {a.FinalState.TotalDamageDealt})");
+        Check(pack.TopCell == "r1" && pack.CellMonsters == 3 && Math.Abs(pack.RespawnSeconds - 100) < 1e-9 && Math.Abs(pack.RespawnCeilingKpm - 1.8) < 1e-9,
+            $"Pack ceiling = 3 monsters of its name (not Zz Other) x 60 / 100 s = 1.8: {pack.CellMonsters} {pack.RespawnCeilingKpm}");
+        Check(boss.TopCell == "r2" && boss.CellMonsters == 20 && Math.Abs(boss.RespawnCeilingKpm - 12) < 1e-9, $"Boss ceiling = 20 x 60 / 100 s = 12: {boss.CellMonsters} {boss.RespawnCeilingKpm}");
+        Check(pack.TopCellKills == 3 && boss.TopCellKills == 1 && Math.Abs(pack.TopCellCombatMinutes + boss.TopCellCombatMinutes - a.CombatDuration.TotalMinutes) < 1e-9,
+            "Combat time is split by the cell it happened in and adds up to the total");
+        Check(Math.Abs(pack.FightingKpmInCell!.Value - 3 / pack.TopCellCombatMinutes) < 1e-9, "KPM fighting (cell) = kills in the cell / combat minutes in the cell");
+        var share = SimulationReport.RespawnLimitedShare;
+        Check(pack.FightingKpmInCell >= share * pack.RespawnCeilingKpm && boss.FightingKpmInCell < share * boss.RespawnCeilingKpm,
+            $"Only the pack is limited by respawn: pack {pack.FightingKpmInCell:0.00} of {pack.RespawnCeilingKpm}, boss {boss.FightingKpmInCell:0.00} of {boss.RespawnCeilingKpm}");
         var md = a.ToMarkdown();
-        Check(md.Contains("Kills per minute (whole run / while fighting)") && md.Contains("## Kills per Minute by Monster"), "The markdown report shows both KPM values and the monster table");
+        Check(md.Contains("Kills per minute (whole run / while fighting)") && md.Contains("## Kills per Minute by Monster") && md.Contains("KPM fighting (cell)"), "The markdown report shows both KPM values and the monster table");
+        var packLine = md.Split('\n').First(l => l.StartsWith("| `Zz Target`"));
+        var bossLine = md.Split('\n').First(l => l.StartsWith("| `Zz Boss`"));
+        Check(packLine.Contains("limited by respawn") && !bossLine.Contains("limited by respawn"), "Only the pack row is flagged");
 
         var b = Go();
         Check(a.TotalKpm == b.TotalKpm && a.FightingKpm == b.FightingKpm && a.CombatDuration == b.CombatDuration &&
-              a.KpmByMonster.Single().AverageKillSeconds == b.KpmByMonster.Single().AverageKillSeconds && a.KpmByMonster.Single().Overkill == b.KpmByMonster.Single().Overkill,
+              a.KpmByMonster.Select(x => (x.Name, x.AverageKillSeconds, x.Overkill, x.TopCellCombatMinutes)).SequenceEqual(b.KpmByMonster.Select(x => (x.Name, x.AverageKillSeconds, x.Overkill, x.TopCellCombatMinutes))),
             "The same run must repeat exactly");
+
+        // A DoT tick that kills goes through the same hook as a hit (DealEffectDamage): its full damage counts, not the HP it found.
+        var tracker = new SkuaSim.Core.World.KpmTracker();
+        var mon = new SkuaSim.Core.World.SimMonster { Name = "Zz Dot", Cell = "r1", MaxHP = 1000, HP = 1000 };
+        tracker.RecordHit(mon, 1000, 600, 1000);
+        tracker.RecordHit(mon, 400, 700, 4000); // the killing tick: 700 against 400 HP left
+        mon.HP = 0;
+        tracker.RecordKill(mon, 4000, 1, 5);
+        var dot = tracker.Snapshot(4000).Single();
+        Check(dot.MeasuredKills == 1 && Math.Abs(dot.Overkill - 1.3) < 1e-9 && Math.Abs(dot.AverageKillSeconds - 3) < 1e-9, $"A killing DoT tick counts in full: overkill {dot.Overkill}, kill time {dot.AverageKillSeconds}");
 
         var noKills = new SimulationReport { ScriptPath = "x.cs", VirtualDuration = TimeSpan.FromMinutes(2) };
         Check(noKills.TotalKpm == null && noKills.FightingKpm == null && SimulationReport.KpmText(noKills.TotalKpm) == "-", "No kills: shown as '-', never 0 or NaN");
