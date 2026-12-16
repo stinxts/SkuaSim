@@ -1,6 +1,6 @@
 /*
 name: SkuaSim Class Sample
-description: Fights real monsters with every class you own (inventory and bank), alone in private rooms, so the SkuaSim Collector can record how each class really fights. Every class is tested three times: with your fixed-damage weapon (lowest iRng, 5 or less), a medium one (iRng 20-60, nearest 35) and a high-range one (highest iRng, 80 or more). Each test has a solo phase (Testing Dummy, or Chaos Lord Alteon for a class with a Dragonkin bonus), a farm phase (the 15 Frost Spirits of /icestormunder) and a hard boss phase (ULTRA Alteon, or ULTRA Sepulchure for a class with a Human bonus; dying there is expected). The fixed-weapon test also records how HP and mana come back. 3 minutes per phase: about 30 minutes per class. Gear with a damage or race boost is swapped for unboosted gear you own, and everything you wore is put back at the end (also when you stop the script). It uses Skua's skill rotation for each class. "Enhance for each class" SPENDS GOLD (CoreAdvanced's SmartEnhance) and stops below 300,000 gold. Progress is saved after every phase. Several clients can run it at once: they split the classes. Your character name is never written.
+description: Fights real monsters with every class you own (inventory and bank), alone in private rooms, so the SkuaSim Collector can record how each class really fights. Every class is tested three times, one test after the other, before the next class starts: with your fixed-damage weapon (lowest iRng, 5 or less), a medium one (iRng 20-60, nearest 35) and a high-range one (highest iRng, 80 or more). Each test has a solo phase (Testing Dummy, or Chaos Lord Alteon for a class with a Dragonkin bonus), a farm phase (the 15 Frost Spirits of /icestormunder) and a hard boss phase (ULTRA Alteon, or ULTRA Sepulchure for a class with a Human bonus; dying there is expected). The fixed-weapon test also records how HP and mana come back. 3 minutes per phase: about 30 minutes per class. Gear with a damage or race boost is swapped for unboosted gear you own, and everything you wore is put back at the end (also when you stop the script). It uses Skua's skill rotation for each class. "Enhance for each class" SPENDS GOLD (CoreAdvanced's SmartEnhance) and stops below 300,000 gold. Progress is saved after every phase. Several clients can run it at once: they split the classes. Your character name is never written.
 tags: skuasim, collector, class, sample, tool
 */
 //cs_include Scripts/CoreBots.cs
@@ -10,7 +10,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Skua.Core.Interfaces;
@@ -24,8 +23,8 @@ using Skua.Core.Options;
 /// <list type="number">
 /// <item>Start: an earlier run that never finished is cleaned up (its gear put back, its items banked); what is worn now is
 /// remembered (also in the progress file); gear with a combat boost is swapped for unboosted owned gear.</item>
-/// <item>For each weapon test (fixed, medium, high) a weapon is chosen by iRng and worn; then this client claims one
-/// class at a time (class|rank|test) and runs its phases: solo, farm, hard boss, and (fixed test only) HP and mana return.</item>
+/// <item>A weapon is chosen by iRng for each weapon test (fixed, medium, high); then this client claims one class at a time
+/// (class|rank) and runs all its weapon tests before the next class: solo, farm, hard boss, and (fixed test only) HP and mana return.</item>
 /// <item>End, stop or crash: every slot and the class are put back as they were; items taken out of the bank go back.</item>
 /// </list>
 /// Gear, weapon and class changes happen only in a private /classhall room (never in a house or a boss cell: real clients
@@ -33,7 +32,7 @@ using Skua.Core.Options;
 /// </summary>
 public class SkuaSimClassSample
 {
-    public const string Version = "5";
+    public const string Version = "5.1";
     private const string Hall = "classhall", HallCell = "Enter", HallPad = "Spawn";
     /// <summary>The most time a phase may add to its own length for deaths, respawns and room changes.</summary>
     private const int ExtraSeconds = 120;
@@ -85,27 +84,22 @@ public class SkuaSimClassSample
     private static readonly Target HardAlteon = new("hard", "alteonbattle", "Enter", "Spawn", new[] { 1 }, "ULTRA Alteon");
     private static readonly Target HardSepulchure = new("hard", "sepulchurebattle", "Enter", "Spawn", new[] { 1 }, "ULTRA Sepulchure");
 
-    /// <summary>The target of a phase for a class: only the race bonus of the class item's description chooses.</summary>
-    private static (Target Target, string Why) TargetFor(string kind, HashSet<string> races) => kind switch
-    {
-        "solo" when races.Contains("dragonkin") || races.Contains("dragon") => (SoloDragonkin, "bonus vs Dragonkin"),
-        "solo" => (SoloDummy, "no Dragonkin bonus"),
-        "farm" => (FarmSpirits, "farm target"),
-        _ when races.Contains("human") && !races.Contains("undead") => (HardSepulchure, "bonus vs Human"),
-        _ => (HardAlteon, races.Contains("undead") ? "bonus vs Undead" : "no Human bonus"),
-    };
+    /// <summary>
+    /// Classes with bonus damage against Dragonkin (the Testing Dummy is Dragonkin) or Human (ULTRA Alteon is Human), by name:
+    /// the bonus is in a passive or skill text, never in the class item's description (AQW Wiki and Collector data, 2026-12-16).
+    /// </summary>
+    private static bool BonusVsDragonkin(string cls) =>
+        cls.Contains("Dragonslayer", StringComparison.OrdinalIgnoreCase) || cls.Contains("ShadowFlame DragonLord", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The races a class item's description gives bonus damage against ("Deals bonus damage to Undead monsters"), lower case.</summary>
-    internal static HashSet<string> RaceBonus(string? description)
+    private static bool BonusVsHuman(string cls) => cls.Contains("PaladinSlayer", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The target of a phase for a class: only its race bonus chooses.</summary>
+    private static (Target Target, string Why) TargetFor(string kind, string cls) => kind switch
     {
-        var races = new HashSet<string>();
-        foreach (Match m in Regex.Matches(description ?? "",
-                     @"bonus damage (?:to|against|vs\.?)\s+([A-Za-z' ,/&]+?)(?=\s+(?:monsters?|enemies|mobs|creatures)\b|[.;:!]|$)", RegexOptions.IgnoreCase))
-            foreach (var part in Regex.Split(m.Groups[1].Value, @"\s*(?:,|/|&|\band\b|\bor\b)\s*", RegexOptions.IgnoreCase))
-                if (part.Trim().Length > 0)
-                    races.Add(part.Trim().ToLowerInvariant());
-        return races;
-    }
+        "solo" => BonusVsDragonkin(cls) ? (SoloDragonkin, "bonus vs Dragonkin") : (SoloDummy, "no Dragonkin bonus"),
+        "farm" => (FarmSpirits, "farm target"),
+        _ => BonusVsHuman(cls) ? (HardSepulchure, "bonus vs Human") : (HardAlteon, "no Human bonus"),
+    };
 
     /// <summary>A weapon test: which iRng fits and which fitting weapon is best (lowest key first).</summary>
     private sealed record Tier(string Key, string Text, Func<int, bool> Fits, Func<int, int> Order);
@@ -164,7 +158,9 @@ public class SkuaSimClassSample
     private int _phaseSeconds;
     private bool _solo, _farm, _hard, _regen, _bank, _unboosted, _enhance, _repeat;
     private string? _outOfGold;
-    /// <summary>What this client claims now (class|rank|test) and the phase it runs, for the other clients.</summary>
+    /// <summary>The weapon of each weapon test this account can do; they stay out of the bank until the end.</summary>
+    private readonly Dictionary<string, Weapon> _weapons = new();
+    /// <summary>What this client claims now (class|rank) and the phase it runs, for the other clients.</summary>
     private string? _unit, _phase;
     /// <summary>Worn before the run: slot -> item ID (the class too). Put back by <see cref="Restore"/>.</summary>
     private Dictionary<string, int> _wornBefore = new();
@@ -286,21 +282,21 @@ public class SkuaSimClassSample
             WearUnboosted();
 
         var missing = new List<string>();
-        foreach (var tier in Tiers)
+        foreach (var tier in Tiers.Where(t => classes.Any(c => !UnitDone(Unit(c, t.Key), t.Key))).ToList())
         {
-            if (Bot.ShouldExit || _outOfGold != null)
-                break;
-            if (!classes.Any(c => !UnitDone(Unit(c, tier.Key), tier.Key)))
-                continue;
-            var weapon = PrepareWeapon(tier);
-            if (weapon == null)
-            {
-                if (!Bot.ShouldExit)
-                    missing.Add(tier.Key);
-                continue;
-            }
-            while (!Bot.ShouldExit && _outOfGold == null && Claim(classes, tier) is { } cls)
-                SampleUnit(cls, tier, weapon);
+            if (Bot.ShouldExit)
+                return;
+            if (PrepareWeapon(tier) is { } weapon)
+                _weapons[tier.Key] = weapon;
+            else
+                missing.Add(tier.Key);
+        }
+        // One class at a time, with all its weapon tests before the next class.
+        while (!Bot.ShouldExit && _outOfGold == null && Claim(classes) is { } cls)
+        {
+            SampleClass(cls);
+            if (HasWork(cls))
+                _skipped.Add(cls.Name); // something failed (the log says what): not claimed again in this run
         }
         if (!Bot.ShouldExit && _outOfGold == null)
         {
@@ -322,7 +318,8 @@ public class SkuaSimClassSample
         return rank;
     }
 
-    private static string Unit(InventoryItem cls, string tier) => $"{cls.Name}|{Rank(cls)}|{tier}";
+    private static string ClassKey(InventoryItem cls) => $"{cls.Name}|{Rank(cls)}";
+    private static string Unit(InventoryItem cls, string tier) => $"{ClassKey(cls)}|{tier}";
 
     private List<string> PhaseKeys(string tier)
     {
@@ -336,16 +333,44 @@ public class SkuaSimClassSample
 
     /// <summary>
     /// Whether a phase counts as finished for this client: done (or skipped, an unreachable target) by any account, or with
-    /// "Repeat classes other accounts already did" on, by this account itself.
+    /// "Repeat classes other accounts already did" on, by this account itself. A fight against the wrong target never counts.
     /// </summary>
-    private bool PhaseDone(string unit, string phase) => _repeat
-        ? _view["accounts"]?[_account ?? "-"]?["done"]?[$"{unit}/{phase}"] != null
-        : (string?)_view["entries"]?[unit]?["phases"]?[phase]?["status"] is "done" or "skipped";
+    private bool PhaseDone(string unit, string phase)
+    {
+        var record = _view["entries"]?[unit]?["phases"]?[phase];
+        if (!_repeat)
+            return Finished(record) && !WrongTarget(unit, phase, record);
+        return _view["accounts"]?[_account ?? "-"]?["done"]?[$"{unit}/{phase}"] != null
+               && !((string?)record?["account"] == _account && WrongTarget(unit, phase, record));
+    }
+
+    private static bool Finished(JToken? record) => (string?)record?["status"] is "done" or "skipped";
+
+    /// <summary>
+    /// A record of a fight against another target than the class's own: version 5 sent the classes with a Dragonkin bonus to the
+    /// Testing Dummy, which doubled their damage. Such a phase is done again and its record replaced.
+    /// </summary>
+    private static bool WrongTarget(string unit, string phase, JToken? record) =>
+        phase != "regen" && (string?)record?["target"] is { } target && target != TargetFor(phase, unit.Split('|')[0]).Target.Name;
 
     private bool UnitDone(string unit, string tier) => PhaseKeys(tier).All(p => PhaseDone(unit, p));
 
-    /// <summary>Claims the first class of this weapon test that is not done and that no other running client holds.</summary>
-    private InventoryItem? Claim(List<InventoryItem> classes, Tier tier)
+    /// <summary>Whether a weapon test this client has a weapon for is not done yet.</summary>
+    private bool HasWork(InventoryItem cls) => Tiers.Any(t => _weapons.ContainsKey(t.Key) && !UnitDone(Unit(cls, t.Key), t.Key));
+
+    /// <summary>0 = this account already tested the class (same gear for its other weapons), 1 = nobody did, 2 = only other accounts did.</summary>
+    private int StartedBy(InventoryItem cls, JObject file)
+    {
+        var accounts = Tiers.SelectMany(t => (file["entries"]?[Unit(cls, t.Key)]?["phases"] as JObject)?.Properties() ?? Enumerable.Empty<JProperty>())
+            .Select(p => (string?)p.Value["account"]).ToList();
+        return accounts.Count == 0 ? 1 : _account != null && accounts.Contains(_account) ? 0 : 2;
+    }
+
+    /// <summary>
+    /// Claims a class that is not done and that no other running client holds, for all its weapon tests: first the classes this
+    /// account already started, then the untouched ones, then those other accounts left unfinished.
+    /// </summary>
+    private InventoryItem? Claim(List<InventoryItem> classes)
     {
         InventoryItem? claimed = null;
         var held = new List<string>();
@@ -353,49 +378,60 @@ public class SkuaSimClassSample
         {
             claimed = null;
             held.Clear();
-            foreach (var c in classes)
+            foreach (var c in classes.OrderBy(c => StartedBy(c, f)))
             {
-                var unit = Unit(c, tier.Key);
-                if (_skipped.Contains(c.Name) || UnitDone(unit, tier.Key))
+                var key = ClassKey(c);
+                if (_skipped.Contains(c.Name) || !HasWork(c))
                     continue;
-                if (LiveOthers(f).Any(o => (string?)o["unit"] == unit))
+                // "class|rank"; version 5 clients write "class|rank|test".
+                if (LiveOthers(f).Any(o => (string?)o["unit"] is { } unit && (unit == key || unit.StartsWith(key + "|", StringComparison.Ordinal))))
                 {
-                    held.Add(unit);
+                    held.Add(key);
                     continue;
                 }
                 claimed = c;
-                _unit = unit;
+                _unit = key;
                 _phase = null;
-                Me(f)["unit"] = unit;
+                Me(f)["unit"] = key;
                 return;
             }
             _unit = null;
             Me(f).Remove("unit");
         });
-        foreach (var unit in held.Where(u => _told.Add(u)))
-            Bot.Log($"[ClassSample] {unit.Replace("|", " / ")} is being sampled by another client; left to it.");
+        foreach (var key in held.Where(u => _told.Add(u)))
+            Bot.Log($"[ClassSample] {key.Replace("|", " / ")} is being sampled by another client; left to it.");
         if (claimed != null)
-            Bot.Log($"[ClassSample] {claimed.Name} (rank {Rank(claimed)}), {tier.Key} weapon test: claimed by this client.");
+            Bot.Log($"[ClassSample] {claimed.Name} (rank {Rank(claimed)}): claimed by this client; weapon tests: " +
+                    $"{string.Join(", ", Tiers.Where(t => _weapons.ContainsKey(t.Key) && !UnitDone(Unit(claimed, t.Key), t.Key)).Select(t => t.Key))}.");
         return claimed;
+    }
+
+    /// <summary>All weapon tests of one class that are not done, one after the other.</summary>
+    private void SampleClass(InventoryItem cls)
+    {
+        if (!WearClass(cls))
+            return;
+        foreach (var tier in Tiers)
+        {
+            if (Bot.ShouldExit || _outOfGold != null)
+                return;
+            if (_weapons.TryGetValue(tier.Key, out var weapon) && !UnitDone(Unit(cls, tier.Key), tier.Key))
+                SampleUnit(cls, tier, weapon);
+        }
     }
 
     private void SampleUnit(InventoryItem cls, Tier tier, Weapon weapon)
     {
         var unit = Unit(cls, tier.Key);
-        var races = RaceBonus(cls.Description);
         try
         {
-            if (!WearClass(cls))
-            {
-                _skipped.Add(cls.Name);
+            // The weapon first: SmartEnhance enhances the worn one (and may wear another, so it is checked again after it).
+            var worn = WearItem(weapon.Id);
+            if (worn && !Enhance(cls.Name))
                 return;
-            }
-            if (!Enhance(cls.Name))
-                return;
-            if (!Bot.Inventory.IsEquipped(weapon.Id) && !WearItem(weapon.Id))
+            if (!worn || !WearItem(weapon.Id))
             {
-                Bot.Log($"[ClassSample] {cls.Name}: the {tier.Key} weapon {weapon.Name} is no longer worn and could not be worn again; class left for later.");
-                _skipped.Add(cls.Name);
+                Bot.Log($"[ClassSample] {cls.Name}: the {tier.Key} weapon {weapon.Name} could not be worn; this weapon test is left for later.");
                 return;
             }
             Bot.Sleep(3000); // the Collector reads the worn class and weapon in a 2 s window
@@ -409,7 +445,7 @@ public class SkuaSimClassSample
                 if (phase == "regen")
                     RegenPhase(cls, unit, tier, weapon);
                 else
-                    FightPhase(cls, unit, tier, weapon, phase, races);
+                    FightPhase(cls, unit, tier, weapon, phase);
             }
         }
         finally
@@ -519,9 +555,9 @@ public class SkuaSimClassSample
         public int Seconds => Before + (int)Counted.Elapsed.TotalSeconds;
     }
 
-    private void FightPhase(InventoryItem cls, string unit, Tier tier, Weapon weapon, string kind, HashSet<string> races)
+    private void FightPhase(InventoryItem cls, string unit, Tier tier, Weapon weapon, string kind)
     {
-        var (target, why) = TargetFor(kind, races);
+        var (target, why) = TargetFor(kind, cls.Name);
         var label = $"{cls.Name} (rank {Rank(cls)}), {tier.Key} weapon, {kind}";
         var record = PhaseRecord(tier, weapon, target, why);
         var problem = _unreachable.Contains(target.Map) ? $"/{target.Map} could not be entered earlier in this run" : Enter(target);
@@ -571,7 +607,7 @@ public class SkuaSimClassSample
     private int PartialSeconds(string unit, string phase)
     {
         var rec = _view["entries"]?[unit]?["phases"]?[phase];
-        return (string?)rec?["status"] == "partial" && (string?)rec?["account"] == _account ? Math.Clamp((int?)rec?["seconds"] ?? 0, 0, _phaseSeconds - 1) : 0;
+        return (string?)rec?["status"] == "partial" && (string?)rec?["account"] == _account && !WrongTarget(unit, phase, rec) ? Math.Clamp((int?)rec?["seconds"] ?? 0, 0, _phaseSeconds - 1) : 0;
     }
 
     /// <summary>
@@ -921,7 +957,6 @@ public class SkuaSimClassSample
             if (WearItem(weapon.Id))
             {
                 Bot.Log($"[ClassSample] {tier.Key} weapon test: {weapon.Name} (iRng {weapon.Range}).");
-                BankBack();
                 return weapon;
             }
             Bot.Log($"[ClassSample] {tier.Key} weapon test: could not wear {weapon.Name} (iRng {weapon.Range}) in a private /classhall room; not chosen again.");
@@ -1015,14 +1050,14 @@ public class SkuaSimClassSample
         return false;
     }
 
-    /// <summary>Banks every item this account took out that is in the inventory and not worn (Skua's own call: CoreBots' ToBank refuses non-AC weapons).</summary>
+    /// <summary>Banks every item this account took out that is in the inventory, not worn and no test weapon (Skua's own call: CoreBots' ToBank refuses non-AC weapons).</summary>
     private void BankBack()
     {
         if (_account == null)
             return;
         foreach (var p in (Mine()["outOfBank"] as JObject)?.Properties().ToList() ?? new List<JProperty>())
         {
-            if (!int.TryParse(p.Name, out var id) || Bot.Inventory.IsEquipped(id))
+            if (!int.TryParse(p.Name, out var id) || Bot.Inventory.IsEquipped(id) || _weapons.Values.Any(w => w.Id == id))
                 continue;
             if (Bot.Inventory.Contains(id))
                 Bot.Inventory.EnsureToBank(id);
@@ -1109,6 +1144,7 @@ public class SkuaSimClassSample
         if (_wornBefore.Values.Any(id => !Bot.Inventory.IsEquipped(id)))
             LeaveFight();
         var allBack = PutGearBack();
+        _weapons.Clear(); // the test weapons go back to the bank too
         BankBack();
         if (allBack && _account != null)
             Update(f => Mine(f).Remove("wornBefore"));
@@ -1172,8 +1208,8 @@ public class SkuaSimClassSample
             entry["rank"] = int.Parse(parts[1], CultureInfo.InvariantCulture);
             entry["tier"] = parts[2];
             var phases = Child(entry, "phases");
-            // The first finished record stays; a finished one replaces a partial one.
-            if ((string?)phases[phase]?["status"] is not ("done" or "skipped"))
+            // The first finished record stays; a finished one replaces a partial one or a fight against the wrong target.
+            if (!Finished(phases[phase]) || WrongTarget(unit, phase, phases[phase]))
                 phases[phase] = record;
             if (status is "done" or "skipped")
                 Mine(f, "done")[$"{unit}/{phase}"] = Utc(DateTime.UtcNow);

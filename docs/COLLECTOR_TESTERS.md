@@ -41,7 +41,7 @@ Play or run bots normally; the collector saves every 30 seconds, and about once 
 
 ## Class sample script (optional, very helpful)
 
-The zip also has `SkuaSim_ClassSample.cs` (version 5). It fights a few fixed targets with **every class you own**, three
+The zip also has `SkuaSim_ClassSample.cs` (version 5.1). It fights a few fixed targets with **every class you own**, three
 times, each time with a different weapon, so the collector records how each class really fights: against one target,
 against a group, against a hard-hitting boss, and how it gets HP and mana back.
 Classes that only some players still have (rare, seasonal, removed) are the most valuable.
@@ -55,7 +55,7 @@ Classes that only some players still have (rare, seasonal, removed) are the most
    It saves after every part, and the next time you start it, it continues where it stopped.
 
 **The three weapon tests.** Each class is tested three times, each time with a different weapon of yours (from your
-inventory, and from your bank unless you turn off "Use bank weapons"):
+inventory, and from your bank unless you turn off "Use bank weapons"). A class does all three before the next class starts:
 
 - **Fixed:** the weapon with the smallest damage range (iRng 5 or less).
 - **Medium:** a weapon with iRng 20 to 60, the nearest to 35.
@@ -77,7 +77,8 @@ Once per class, in the fixed-weapon test only, there is also an **HP and mana re
 only, in combat without attacking, standing still, resting, and resting with Skua's "Rest packets" option. Before some steps
 the character fights a few seconds to spend mana: that is intended, mana has to be low before it can come back.
 
-That makes 10 parts per class, about 30 minutes. The class bonus comes from the class item's description. The rotations are
+That makes 10 parts per class, about 30 minutes. The script knows by name which classes have a bonus
+against Dragonkin or Humans (the Dragonslayers, ShadowFlame DragonLord, PaladinSlayer). The rotations are
 the ones Skua has for the class (its skill file), started through CoreBots as any script does; the log says which one is
 used. A screen your account cannot enter is logged and skipped. Every part runs alone in a private room; if someone else
 joins, the script moves to another room.
@@ -94,8 +95,8 @@ back in the bank at the moment (CoreBots). With many classes in the bank your in
 **Several clients at once:** you can run the script in several clients on the same PC, each with its own account. They share
 one progress file and split the work:
 
-- A client takes one class at a time (one class, rank and weapon test) that is not done and that no other client is working
-  on. Two clients never sample the same class at the same time. When nothing free is left, it stops and the log says which
+- A client takes one class at a time, with all its weapon tests, that is not done and that no other client is working on.
+  It starts with the classes its own account already began, so one class is tested with the same gear. Two clients never sample the same class at the same time. When nothing free is left, it stops and the log says which
   classes others still have.
 - A class that one of your accounts finished is skipped by your other accounts if they have it at the same rank. Turn on
   "Repeat classes other accounts already did" if you want every account to do all its classes.

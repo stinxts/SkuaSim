@@ -190,7 +190,7 @@ internal static class ClassSampleTests
         var (report, logs) = Done(s, probe, trace);
         var file = Load(Progress(s));
         var phases = Phases(file);
-        Assert(logs.Contains("Version 5: 3 classes, 3 to do; 10 phases of 1 min per class") && logs.Contains("[ClassSample] All classes sampled."),
+        Assert(logs.Contains("Version 5.1: 3 classes, 3 to do; 10 phases of 1 min per class") && logs.Contains("[ClassSample] All classes sampled."),
             $"Plan and end are logged:\n{logs}");
         var expected = new[] { "Mage", "Rogue", "Warrior" }.SelectMany(c => new[] { ("fixed", Fixed), ("medium", Medium), ("high", High) }
             .SelectMany(t => (t.Item1 == "fixed" ? new[] { "solo", "farm", "hard", "regen" } : new[] { "solo", "farm", "hard" }).Select(p => (Key: $"{c}|10|{t.Item1}/{p}", Tier: t.Item1, Weapon: t.Item2)))).ToList();
@@ -203,6 +203,11 @@ internal static class ClassSampleTests
                    r["target"] != null && r["mode"] != null && (int?)r["seconds"] >= (key.EndsWith("/regen") ? 1 : 60) && r["deaths"] != null && r["startUtc"] != null && r["endUtc"] != null,
                 $"{key}: done, with tier, weapon ID, iRng, target, mode, time and deaths: {r.ToJsonString()}");
         }
+        // Every class does its three weapon tests before the next class starts.
+        var order = phases.Values.OrderBy(r => (string)r["startUtc"]!, StringComparer.Ordinal).Select(r => phases.First(p => p.Value == r).Key.Split('/')[0]).ToList();
+        var units = order.Where((u, i) => i == 0 || order[i - 1] != u).ToList();
+        Assert(units.SequenceEqual(new[] { "Mage", "Rogue", "Warrior" }.SelectMany(c => new[] { $"{c}|10|fixed", $"{c}|10|medium", $"{c}|10|high" })),
+            $"All weapons of a class before the next class: {string.Join(", ", units)}\n{logs}");
         var regen = phases["Mage|10|fixed/regen"]["steps"]!.AsObject();
         Assert(regen.Select(p => p.Key).SequenceEqual(new[] { "autoOnly", "combatNoAttack", "idle", "manualRest", "restPackets" }) &&
                regen.All(p => (string?)p.Value!["end"] is "time" or "full"), $"The HP/mana phase has its 5 steps: {regen.ToJsonString()}");
@@ -236,7 +241,7 @@ internal static class ClassSampleTests
         again.Inventory = report.EndScenario.Inventory;
         again.Bank = report.EndScenario.Bank;
         var (resumed, logs2) = Done(again);
-        Assert(logs2.Contains("3 classes, 0 to do") && logs2.Contains("All classes sampled.") && !logs2.Contains("claimed") && resumed.VirtualDuration < TimeSpan.FromMinutes(2),
+        Assert(logs2.Contains("3 classes, 0 to do") && logs2.Contains("All classes sampled.") && !logs2.Contains("claimed by this client") && resumed.VirtualDuration < TimeSpan.FromMinutes(2),
             $"A second run skips everything done:\n{logs2}");
         Console.WriteLine($"   OK: 30 phases with tier/weapon/iRng/target/mode/time/deaths, gear back, Rest packets back, longest idle {longest.Gap / 1000.0:0.#} s, resume skipped all, maps {string.Join(",", maps)}");
     }
@@ -354,23 +359,38 @@ internal static class ClassSampleTests
     private static void TestRaceTargets()
     {
         Console.WriteLine("63. Testing the class sampler's targets by race bonus, the hard phase ending at a death, and an unreachable target...");
-        string[] Targets(string description, string name, Action<Scenario>? change = null)
+        string[] Targets(string cls, string name, Action<Scenario>? change = null)
         {
             var s = Make(At(name), 240, ("RegenPhase", false));
             s.Inventory.RemoveAll(i => i.Id is 990702 or 990703);
-            s.Inventory[0].Description = description;
+            (s.Inventory[0].Name, s.Player.Class) = (cls, cls);
             change?.Invoke(s);
             Done(s);
             return Phases(Load(Progress(s))).OrderBy(p => p.Key).Select(p => $"{p.Key.Split('/')[1]}:{p.Value["target"]}:{p.Value["status"]}").ToArray();
         }
-        var plain = Targets("", "targets_plain.json");
+        var plain = Targets("Mage", "targets_plain.json");
         Assert(plain.SequenceEqual(new[] { "farm:Frost Spirits:done", "hard:ULTRA Alteon:done", "solo:Testing Dummy:done" }), "No bonus: " + string.Join(", ", plain));
-        var dragon = Targets("Deals bonus damage to Dragonkin and Human monsters.", "targets_dragon.json");
-        Assert(dragon.SequenceEqual(new[] { "farm:Frost Spirits:done", "hard:ULTRA Sepulchure:done", "solo:Chaos Lord Alteon:done" }), "Dragonkin + Human: " + string.Join(", ", dragon));
-        var both = Targets("Deals bonus damage to Human, Undead monsters.", "targets_both.json");
-        Assert(both.Contains("hard:ULTRA Alteon:done"), "Human + Undead: " + string.Join(", ", both));
+        // Real class names: the bonus is in a passive, which the class item does not show.
+        foreach (var name in new[] { "Dragonslayer", "Dragonslayer General" })
+        {
+            var dragon = Targets(name, $"targets_{name.Replace(" ", "")}.json");
+            Assert(dragon.SequenceEqual(new[] { "farm:Frost Spirits:done", "hard:ULTRA Alteon:done", "solo:Chaos Lord Alteon:done" }), $"{name} (Dragonkin): " + string.Join(", ", dragon));
+        }
+        var human = Targets("PaladinSlayer", "targets_human.json");
+        Assert(human.SequenceEqual(new[] { "farm:Frost Spirits:done", "hard:ULTRA Sepulchure:done", "solo:Testing Dummy:done" }), "PaladinSlayer (Human): " + string.Join(", ", human));
+
+        // Version 5 sent Dragonslayer to the Testing Dummy: only that phase is done again, and its record is replaced.
+        var redoPath = At("targets_redo.json");
+        JsonObject Old(string target) => new() { ["status"] = "done", ["seconds"] = 60, ["target"] = target, ["startUtc"] = "old" };
+        File.WriteAllText(redoPath, new JsonObject { ["entries"] = new JsonObject { ["Dragonslayer|10|fixed"] = new JsonObject { ["phases"] = new JsonObject
+            { ["solo"] = Old("Testing Dummy"), ["farm"] = Old("Frost Spirits"), ["hard"] = Old("ULTRA Alteon") } } } }.ToJsonString());
+        Targets("Dragonslayer", "targets_redo.json");
+        var redone = Phases(Load(redoPath));
+        Assert((string?)redone["Dragonslayer|10|fixed/solo"]["target"] == "Chaos Lord Alteon" && (string?)redone["Dragonslayer|10|fixed/solo"]["startUtc"] != "old" &&
+               (string?)redone["Dragonslayer|10|fixed/farm"]["startUtc"] == "old" && (string?)redone["Dragonslayer|10|fixed/hard"]["startUtc"] == "old",
+            "Only the fight against the wrong target is done again: " + string.Join("; ", redone.Select(p => $"{p.Key} {p.Value["target"]} {p.Value["startUtc"]}")));
         // The boss is not where the table says: logged, skipped, the other phases run.
-        var missing = Targets("", "targets_missing.json", s => s.Maps["alteonbattle"].Monsters[0].Cell = "Elsewhere");
+        var missing = Targets("Mage", "targets_missing.json", s => s.Maps["alteonbattle"].Monsters[0].Cell = "Elsewhere");
         Assert(missing.SequenceEqual(new[] { "farm:Frost Spirits:done", "hard:ULTRA Alteon:skipped", "solo:Testing Dummy:done" }), "Unreachable: " + string.Join(", ", missing));
         var reason = (string?)Phases(Load(At("targets_missing.json")))["Mage|10|fixed/hard"]["reason"];
         Assert(reason?.Contains("not in cell Enter") == true, $"The reason is recorded: {reason}");
@@ -386,7 +406,7 @@ internal static class ClassSampleTests
         if (died)
             Assert((int?)hard["deaths"] == 1 && hard["firstDeathSeconds"] != null && (string?)hard["status"] == "done" && ((string?)hard["reason"])!.StartsWith("died after"),
                 $"The hard phase ends at the first death: {hard.ToJsonString()}\n{deathLogs}");
-        Console.WriteLine($"   OK: dummy/spirits/Alteon, Chaos Lord Alteon/Sepulchure, Human+Undead Alteon, unreachable skipped{(died ? $", hard phase ended at a death after {hard["firstDeathSeconds"]} s" : ", (the level 1 player did not die: death check not exercised)")}");
+        Console.WriteLine($"   OK: dummy/spirits/Alteon, Chaos Lord Alteon for the Dragonslayers, Sepulchure for PaladinSlayer, wrong target done again, unreachable skipped{(died ? $", hard phase ended at a death after {hard["firstDeathSeconds"]} s" : ", (the level 1 player did not die: death check not exercised)")}");
     }
 
     // ------------------------------------------------------------------ 64
@@ -446,10 +466,14 @@ internal static class ClassSampleTests
         var held = At("held.json");
         File.WriteAllText(held, new JsonObject { ["clients"] = new JsonObject { [Ghost] = Client("someone", Live, "Mage|10|fixed") } }.ToJsonString());
         var (_, logs1) = Done(Two("held.json"));
-        Assert(logs1.Contains("Mage / 10 / fixed is being sampled by another client; left to it.") && logs1.Contains("Rogue (rank 10), fixed weapon test: claimed by this client.") &&
-               !logs1.Contains("Mage (rank 10), fixed weapon test: claimed") && Status(held, "Rogue|10|fixed") == "done" && Status(held, "Mage|10|fixed") == "-" &&
+        Assert(logs1.Contains("Mage / 10 is being sampled by another client; left to it.") && logs1.Contains("Rogue (rank 10): claimed by this client; weapon tests: fixed.") &&
+               !logs1.Contains("Mage (rank 10): claimed") && Status(held, "Rogue|10|fixed") == "done" && Status(held, "Mage|10|fixed") == "-" &&
                logs1.Contains("Nothing left for this client (no weapon for the medium and high weapon tests: skipped). Not finished yet (held by other clients or skipped): Mage.") && Load(held)["clients"]?[Ghost] != null,
             $"Two clients never hold the same class:\n{logs1}");
+        // The same with a claim of the whole class, as this version writes it.
+        var whole = At("held_class.json");
+        File.WriteAllText(whole, new JsonObject { ["clients"] = new JsonObject { [Ghost] = Client("someone", Live, "Mage|10") } }.ToJsonString());
+        Assert(Done(Two("held_class.json")).Logs.Contains("Mage / 10 is being sampled by another client; left to it.") && Status(whole, "Mage|10|fixed") == "-", "A claimed class is held for all its weapon tests");
         // That client stopped: its claim expires and this one finishes Mage.
         var file = Load(held);
         file["clients"]![Ghost]!["utc"] = Expired;
@@ -458,12 +482,22 @@ internal static class ClassSampleTests
         Assert(logs2.Contains("Mage / 10 / fixed is free again: the client that had it no longer runs.") && Status(held, "Mage|10|fixed") == "done" &&
                logs2.Contains("All classes sampled") && Load(held)["clients"] == null, $"An abandoned claim expires:\n{logs2}");
 
+        // Order: the class this account started, then the untouched one, then the one another account left unfinished.
+        var turns = Two("turns.json");
+        turns.Inventory.AddRange(new[] { Gear(Medium), Class("Warrior") });
+        JsonObject Started(string account) => new() { ["phases"] = new JsonObject { ["solo"] = new JsonObject { ["status"] = "done", ["seconds"] = 60, ["account"] = account } } };
+        var me = file["accounts"]!.AsObject().Select(a => a.Key).Concat(Load(held)["accounts"]!.AsObject().Select(a => a.Key)).First(k => k.Length == 12);
+        File.WriteAllText(At("turns.json"), new JsonObject { ["entries"] = new JsonObject { ["Mage|10|fixed"] = Started("someone"), ["Warrior|10|fixed"] = Started(me) } }.ToJsonString());
+        var (_, logsTurns) = Done(turns);
+        var claims = Regex.Matches(logsTurns, @"(\w+) \(rank 10\): claimed by this client; weapon tests: ([a-z, ]+)\.").Select(m => $"{m.Groups[1].Value}:{m.Groups[2].Value}").ToList();
+        Assert(claims.SequenceEqual(new[] { "Warrior:medium", "Rogue:fixed, medium", "Mage:medium" }), $"Own class first, another account's last: {string.Join("; ", claims)}\n{logsTurns}");
+
         // Another account: what the first did is skipped, unless "Repeat classes other accounts already did" is on (once).
         var (_, logsB) = Done(Two("held.json", UserB));
-        Assert(!logsB.Contains("claimed") && logsB.Contains("All classes sampled"), $"Classes another account finished are skipped:\n{logsB}");
+        Assert(!logsB.Contains("claimed by this client") && logsB.Contains("All classes sampled"), $"Classes another account finished are skipped:\n{logsB}");
         var (_, logsRepeat) = Done(Two("held.json", UserB, ("RepeatOtherAccounts", true)));
-        Assert(logsRepeat.Contains("2 classes, 2 to do") && logsRepeat.Contains("Mage (rank 10), fixed weapon test: claimed"), $"Repeat samples them again:\n{logsRepeat}");
-        Assert(!Done(Two("held.json", UserB, ("RepeatOtherAccounts", true))).Logs.Contains("claimed"), "Repeated only once");
+        Assert(logsRepeat.Contains("2 classes, 2 to do") && logsRepeat.Contains("Mage (rank 10): claimed"), $"Repeat samples them again:\n{logsRepeat}");
+        Assert(!Done(Two("held.json", UserB, ("RepeatOtherAccounts", true))).Logs.Contains("claimed by this client"), "Repeated only once");
         var accounts = Load(held)["accounts"]!.AsObject();
         Assert(accounts.Count == 2 && accounts.All(a => a.Key.Length == 12), $"One code per account: {accounts.ToJsonString()}");
 
@@ -481,10 +515,10 @@ internal static class ClassSampleTests
         Prepare(group, marker: false, other: false);
         var (_, logsFirst) = Done(Two("group.json", User, ("ResetProgress", true)));
         Assert(logsFirst.Contains("Start over: the old progress was kept as") && File.Exists(group + ".before-start-over") && Load(group)["startedOverUtc"] != null &&
-               logsFirst.Contains("Mage (rank 10), fixed weapon test: claimed"), $"The first client starts over:\n{logsFirst}");
+               logsFirst.Contains("Mage (rank 10): claimed"), $"The first client starts over:\n{logsFirst}");
         Prepare(group, marker: true, other: true);
         var (_, logsJoin) = Done(Two("group.json", User, ("ResetProgress", true)));
-        Assert(logsJoin.Contains("Start over: already done a moment ago by another client; joining.") && Status(group, "Mage|10|fixed") == "done" && !logsJoin.Contains("Mage (rank 10), fixed weapon test: claimed"),
+        Assert(logsJoin.Contains("Start over: already done a moment ago by another client; joining.") && Status(group, "Mage|10|fixed") == "done" && !logsJoin.Contains("Mage (rank 10): claimed"),
             $"The others join the group's reset:\n{logsJoin}");
         Prepare(group, marker: true, other: false);
         Assert(Done(Two("group.json", User, ("ResetProgress", true))).Logs.Contains("Start over: already done less than 15 minutes ago; not repeated."), "A restart does not reset again");
