@@ -62,6 +62,8 @@ public sealed class SimContext
     public SkuaSim.Core.Data.AqwClassCatalog? ClassCatalog { get; set; }
     /// <summary>The ping behind the captured attack paces; used only with a simulated ping (world.pingMs).</summary>
     public World.CapturePing CapturePing { get; set; } = new(null);
+    /// <summary>Simulates the ping that the class was captured with instead of <c>world.pingMs</c> (class-accuracy).</summary>
+    public bool PingAtCapture { get; set; }
     public string SkuaFlavor { get; }
     public ProxyHub Proxies { get; }
     public SimWorld World { get; }

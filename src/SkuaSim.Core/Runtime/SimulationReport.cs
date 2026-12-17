@@ -180,7 +180,7 @@ public sealed class SimulationReport
         sb.AppendLine($"| Skill uses (slot 0-5) | {string.Join(" / ", FinalState.SkillUses.Select(u => u.ToString("N0")))}" +
                       (FinalState.SkillsRefusedForMana > 0 ? $"; {FinalState.SkillsRefusedForMana:N0} refused for mana" : "") + " |");
         sb.AppendLine(FinalState.PingMs is { } ping
-            ? $"| Network ping | {ping} ms round trip; {(FinalState.CapturePingMs is { } captured ? $"{captured} ms taken out of the captured attack pace" : "ping of the captured attack pace not known, none taken out")}; " +
+            ? $"| Network ping | {ping} ms round trip; {(FinalState.CapturePingMs is { } captured ? $"{captured} ms taken out of the captured attack pace ({FinalState.CapturePingSource})" : "ping of the captured attack pace not known, none taken out")}; " +
               $"{FinalState.ActionsSent:N0} actions sent, {FinalState.ActionsTooLate:N0} arrived after the monster's death |"
             : "| Network ping | not set (captured classes keep the pace they were captured with) |");
         if (FinalState.AuraTicks > 0)

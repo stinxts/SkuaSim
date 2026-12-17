@@ -49,7 +49,7 @@ public static partial class ClassAccuracy
         }
         """;
 
-    private sealed record Row(string Class, string Key, double Real, double Sim, double[] RealUses, double[] SimUses, string Basis);
+    private sealed record Row(string Class, string Key, double Real, double Sim, double[] RealUses, double[] SimUses, string Basis, CapturedPace? Pace);
 
     /// <summary>
     /// The network ping of the compared fights. <see cref="Ms"/> null and not <see cref="AtCapture"/>: none. At capture: every room runs at the ping
@@ -62,11 +62,19 @@ public static partial class ClassAccuracy
             string.IsNullOrWhiteSpace(text) ? new() : string.Equals(text, "capture", StringComparison.OrdinalIgnoreCase) ? new(AtCapture: true)
             : new(int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture));
 
-        internal int? For(int? captured) => AtCapture ? captured : Ms;
+        internal string Describe(IReadOnlyList<CapturedPace?> paces)
+        {
+            if (!AtCapture && Ms == null)
+                return "Ping: not simulated.";
+            var known = paces.OfType<CapturedPace>().ToList();
+            var sources = known.GroupBy(p => p.Source.Split(':')[0]).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}").ToList();
+            if (known.Count < paces.Count)
+                sources.Add($"{paces.Count - known.Count} not known");
+            var range = known.Count == 0 ? "" : $"{string.Join("-", new[] { known.Min(p => p.PingMs), known.Max(p => p.PingMs) }.Distinct())} ms; ";
+            return (AtCapture ? "Ping: that of each captured room" : $"Ping: {Ms} ms") + $" (captured paces: {range}{string.Join(", ", sources)}).";
+        }
 
-        internal string Describe(CapturePing capture) =>
-            (AtCapture ? "Ping: that of each captured room" : Ms is { } ms ? $"Ping: {ms} ms" : "Ping: not simulated") +
-            (AtCapture || Ms != null ? $" (captured paces: {(capture.For(null) is { } c ? $"{c} ms" : "not known")})." : ".");
+        internal static CapturedPace? Of(WorldSnapshot? state) => state is { CapturePingMs: { } ms, CapturePingSource: { } source } ? new(ms, source) : null;
     }
 
     public static int Run(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath, AccuracyPing? ping = null)
@@ -92,11 +100,11 @@ public static partial class ClassAccuracy
                         continue;
                     if (!MeasuredClassDamage.WindowsCoverBucket(bucket))
                         mixed.Add($"{cls.Name} {key.Replace("|", " ")}");
-                    else if (Fight(database, cls, key, bucket, holdout, dir, script, runner, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, ping, capture.For(cls.Name)) is { } row)
+                    else if (Fight(database, cls, key, bucket, holdout, dir, script, runner, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, ping, capture) is { } row)
                         rows.Add(row);
                 }
             }
-            Print(rows, mixed, holdout, outPath, ping.Describe(capture));
+            Print(rows, mixed, holdout, outPath, ping.Describe([.. rows.Select(r => r.Pace)]));
             return rows.Count > 0 ? 0 : 1;
         }
         finally
@@ -175,7 +183,7 @@ public static partial class ClassAccuracy
     }
 
     private static Row? Fight(GameDatabase database, CapturedClassProfile cls, string key, CapturedSkillCombat bucket, bool holdout,
-        string dir, string script, SimulationRunner runner, string dataFolder, AccuracyPing ping, int? capturePing)
+        string dir, string script, SimulationRunner runner, string dataFolder, AccuracyPing ping, CapturePing capture)
     {
         if (Gear.Of(database, key) is not { } gear)
             return null;
@@ -199,32 +207,34 @@ public static partial class ClassAccuracy
                     Monsters = [new() { Name = "Testing Dummy", Cell = "r4", Id = DummyId, Count = 1, MaxHP = 100_000_000, Level = 75 }]
                 }
             },
-            World = new WorldSetup { PingMs = ping.For(capturePing) },
+            World = new WorldSetup { PingMs = ping.Ms },
             Limits = new LimitsSetup { MaxVirtualMinutes = 10, StallRealSeconds = 30 }
         };
         double damage = 0;
+        CapturedPace? pace = null;
         var uses = new double[5];
         for (var seed = 0; seed < Seeds; seed++)
         {
             var report = runner.Run(new SimulationRunOptions
             {
                 ScriptPath = script, Scenario = scenario, GameDataPath = data, SeedOverride = StableHash.Of(SimulationRunner.DefaultSeed + seed, cls.Name + key),
-                CapturePingMs = capturePing,
+                CapturePing = capture, PingAtCapture = ping.AtCapture,
                 ClassSpecsPath = Path.Combine(dataFolder, "aqw_class_specs.json"), ClassCatalogPath = Path.Combine(dataFolder, "aqw_classes.json")
             });
             if (report.FinalState is not { } state || state.TotalDamageDealt <= 0)
             {
                 Console.WriteLine($"  {cls.Name} {key}: no simulated damage ({report.ExceptionText})");
-                return new Row(cls.Name, key, bucket.Fights!.WindowDamageSum / (bucket.Fights.Windows * 10.0), 0, new double[5], new double[5], "no damage");
+                return new Row(cls.Name, key, bucket.Fights!.WindowDamageSum / (bucket.Fights.Windows * 10.0), 0, new double[5], new double[5], "no damage", null);
             }
             damage += state.TotalDamageDealt / (double)Seeds;
+            pace = AccuracyPing.Of(state);
             for (var i = 0; i < uses.Length; i++)
                 uses[i] += state.SkillUses[i] / (double)Seeds;
         }
         var seconds = bucket.Fights!.Windows * 10.0;
         return new Row(cls.Name, key, bucket.Fights.WindowDamageSum / seconds, damage / FightSeconds,
             [.. Enumerable.Range(0, 5).Select(i => bucket.ByActRef.TryGetValue(i == 0 ? "aa" : "a" + i, out var s) ? s.Uses / seconds * 60 : 0)],
-            [.. uses.Select(u => u * 60.0 / FightSeconds)], "");
+            [.. uses.Select(u => u * 60.0 / FightSeconds)], "", pace);
     }
 
     private static void Print(List<Row> rows, List<string> mixed, bool holdout, string? outPath, string ping)
