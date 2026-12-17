@@ -65,7 +65,7 @@ internal static class SkillRangeScriptTests
         var report = runner.Run(new SimulationRunOptions { ScriptPath = Script, Scenario = scenario });
         var logs = string.Join("\n", report.ScriptLogs.Select(l => l.Text));
         Assert(report.Outcome == SimulationOutcome.Completed, $"The script must compile and complete ({report.Outcome}: {report.StopReason} {report.ExceptionText})\n{logs}");
-        Assert(logs.Contains("[SkillRange] Version 1: 2 classes, 2 to measure"), $"The class list must be built:\n{logs}");
+        Assert(logs.Contains("[SkillRange] Version 2: 2 classes, 2 to measure"), $"The class list must be built:\n{logs}");
         Assert(logs.Contains("STOPPED: world.actions.active cannot be read"), $"An unreadable Flash path must stop the script with a message:\n{logs}");
         Assert(logs.Split("STOPPED:").Length == 2, $"The stop message is logged once:\n{logs}");
         Assert(logs.Contains("[SkillRange] Options back: Infinite range"), $"The options must be put back:\n{logs}");
@@ -169,6 +169,15 @@ internal static class SkillRangeScriptTests
         Assert(Judge(0, Array.Empty<(double, double, bool)>(), self: true) == "self", "Self skill");
         Assert(Judge(505, Array.Empty<(double, double, bool)>(), notTested: "not enough mana after 20 s (60 needed)") == "not tested: not enough mana after 20 s (60 needed)", "Not tested keeps its reason");
         Assert(Judge(505, marks.Select(m => ((double)m, 0.0, false))).StartsWith("not tested: refused at every mark"), "Refused everywhere is not a result");
+
+        // The potion action (ref i1) keeps Skua's 20000 and is not a skill; a real skill at 20000 means Infinite range is still applied.
+        List<string> Infinite(params (int, string, string, int)[] slots) => Call<List<string>>("InfiniteSkills", slots.AsEnumerable());
+        Assert(Call<bool>("IsPotion", "i1") && !Call<bool>("IsPotion", "a1") && !Call<bool>("IsPotion", (string?)null), "The potion is matched by ref");
+        Assert(Infinite((0, "aa", "Attack", 301), (1, "a1", "Skill", 505), (5, "i1", "Potion", 20000)).Count == 0, "A list whose only 20000 is the potion is accepted");
+        var bad = Infinite((0, "aa", "Attack", 301), (3, "a3", "Dash", 20000), (5, "i1", "Potion", 20000));
+        Assert(bad.Count == 1 && bad[0].Contains("slot 3 Dash (a3)") && bad[0].Contains("20000") && !bad[0].Contains("Potion"), "A real skill at 20000 is named, the potion is not");
+        Assert(!Call<bool>("ShouldStop", 1) && Call<bool>("ShouldStop", 2), "Two classes in a row rejected stop the run");
+        Assert(File.ReadAllText(Script).Contains("public const string Version = \"2\""), "Script version 2");
 
         // Marks that were not reached: "at least" uses the farthest mark really tried, never 990 by default.
         var without990 = new[] { 990 };

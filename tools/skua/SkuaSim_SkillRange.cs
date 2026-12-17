@@ -23,7 +23,7 @@ using Skua.Core.Options;
 /// </summary>
 public class SkuaSimSkillRange
 {
-    public const string Version = "1";
+    public const string Version = "2";
     private const string Map = "mqlesson", TestCell = "p1", TestPad = "Left", Hall = "classhall", HallCell = "Enter", HallPad = "Spawn";
     private const int MonMapId = 13;
     /// <summary>Skua's infinite range writes this into every slot's range.</summary>
@@ -46,7 +46,7 @@ public class SkuaSimSkillRange
     private string _path = "", _only = "";
     private bool _skipKnown;
     private bool _infiniteBefore, _collisionsBefore, _readFailed, _restored, _warmup;
-    private int _wornBefore;
+    private int _wornBefore, _rejectedInRow;
     private double _scale;
     private int _monIndex = -1;
     private readonly HashSet<string> _told = new();
@@ -179,12 +179,14 @@ public class SkuaSimSkillRange
             return;
         }
         slots = ReadSlots(); // the same slots, read where they are used
-        if (slots == null || slots.Any(s => s.Range == InfiniteValue))
+        if (slots == null || Infinite(slots).Count > 0)
         {
-            Bot.Log($"[SkillRange] {cls.Name}: the skills could not be read in the test room; not recorded.");
+            Bot.Log($"[SkillRange] {cls.Name}: the skills could not be read in the test room{(slots == null ? "" : " (" + string.Join("; ", Infinite(slots)) + ")")}; not recorded.");
+            Rejected();
             LeaveTestRoom();
             return;
         }
+        _rejectedInRow = 0;
         _warmup = true; // the avatar and the monsters need a moment after the room loads
         var ready = false;
         for (var i = 0; i < 20 && !ready && !Bot.ShouldExit; i++)
@@ -223,8 +225,9 @@ public class SkuaSimSkillRange
         if (!WearClass(cls))
             return null;
         var slots = ReadSlots();
-        if (slots != null && slots.Any(s => s.Range == InfiniteValue))
+        if (slots != null && Infinite(slots).Count > 0)
         {
+            Bot.Log($"[SkillRange] {cls.Name}: {string.Join("; ", Infinite(slots))}; wearing another class and this one again.");
             var other = all.FirstOrDefault(c => c.ID != cls.ID && (!c.Upgrade || Bot.Player.IsMember));
             if (other != null && WearClass(other) && WearClass(cls))
                 slots = ReadSlots();
@@ -234,12 +237,27 @@ public class SkuaSimSkillRange
             Fail("world.actions.active cannot be read");
             return null;
         }
-        if (slots.Any(s => s.Range == InfiniteValue))
+        if (Infinite(slots).Count > 0)
         {
-            Bot.Log($"[SkillRange] {cls.Name}: a skill still reads range {InfiniteValue} (Infinite range is still applied); not recorded.");
+            Bot.Log($"[SkillRange] {cls.Name}: still {string.Join("; ", Infinite(slots))} (Infinite range is still applied); not recorded.");
+            Rejected();
             return null;
         }
         return slots;
+    }
+
+    /// <summary>The real skills that read 20000, as log text. The potion action is not a skill and is never listed.</summary>
+    private static List<string> Infinite(List<Slot> slots) =>
+        SkillRangeLogic.InfiniteSkills(slots.Select(s => (s.Index, s.Ref, s.Name, s.Range)));
+
+    /// <summary>Two classes in a row rejected for the same reason mean the setup is wrong: stop instead of swapping through all classes.</summary>
+    private void Rejected()
+    {
+        if (SkillRangeLogic.ShouldStop(++_rejectedInRow))
+        {
+            Bot.Log($"[SkillRange] STOPPED: {_rejectedInRow} classes in a row still have real skills at range {InfiniteValue}. Infinite range is probably still applied; nothing more is measured.");
+            _readFailed = true;
+        }
     }
 
     /// <summary>Far to near on the monster's row, then (range 301 or less) the vertical marks. Slots already accepted are not tried again.</summary>
@@ -392,7 +410,7 @@ public class SkuaSimSkillRange
             var array = JArray.Parse(Bot.Flash.GetGameObject("world.actions.active") ?? "");
             var slots = new List<Slot>();
             for (var i = 0; i < Math.Min(6, array.Count); i++)
-                if (array[i] is JObject o)
+                if (array[i] is JObject o && !SkillRangeLogic.IsPotion((string?)o["ref"]))
                     slots.Add(new Slot(i, o));
             return slots.Count == 0 ? null : slots;
         }
@@ -737,6 +755,19 @@ public static class SkillRangeLogic
 
     /// <summary>tgt "s" or "f" (self, friend-self) and tgtMin 0 are never range checked.</summary>
     public static bool IsSelf(string? tgt, int tgtMin) => tgtMin == 0 || tgt is "s" or "f";
+
+    /// <summary>The client keeps the potion action (ref "i1") when a class is worn, so it keeps Skua's 20000 for good: it is not a skill.</summary>
+    public const string PotionRef = "i1";
+    public const int InfiniteValue = 20000;
+
+    public static bool IsPotion(string? actionRef) => string.Equals(actionRef, PotionRef, StringComparison.Ordinal);
+
+    /// <summary>Descriptions of the real skills (not the potion) that read 20000.</summary>
+    public static List<string> InfiniteSkills(IEnumerable<(int Index, string Ref, string Name, int Range)> slots) =>
+        slots.Where(s => !IsPotion(s.Ref) && s.Range == InfiniteValue).Select(s => $"slot {s.Index} {s.Name} ({s.Ref}) reads range {s.Range}").ToList();
+
+    /// <summary>Two classes in a row rejected for a 20000 range stop the whole run.</summary>
+    public static bool ShouldStop(int rejectedInRow) => rejectedInRow >= 2;
 
     /// <summary>"self" for tgt s/f; a hostile skill with tgtMin 0 is not range checked either, but it is not a self skill.</summary>
     public static string SelfLabel(string? tgt, int tgtMin) => tgt is "s" or "f" ? "self" : "no range check";
