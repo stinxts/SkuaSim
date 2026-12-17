@@ -169,6 +169,10 @@ public sealed class AdvancedSkillSets
         return null;
     }
 
+    /// <summary>The class is listed with this mode (<c>Farm</c>, <c>Base</c>…).</summary>
+    public bool HasMode(string className, string mode) =>
+        _files.Any(f => f.Classes.TryGetValue(className.Trim(), out var modes) && FindMode(modes, mode) != null);
+
     private static JObject? FindMode(JObject modes, string mode) =>
         modes.Properties().FirstOrDefault(p => string.Equals(p.Name, mode, StringComparison.OrdinalIgnoreCase))?.Value as JObject;
 }

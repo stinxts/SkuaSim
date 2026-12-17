@@ -405,7 +405,9 @@ internal static class CliEntry
             Console.Error.WriteLine("No gamedata.json found (use --gamedata).");
             return 1;
         }
-        return ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"));
+        return args.Contains("--farm")
+            ? ClassAccuracy.RunFarm(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"))
+            : ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"));
     }
 
     private static int RunDbStats(string[] args, SkuaInstallation installation)
@@ -916,7 +918,7 @@ internal static class CliEntry
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");
         Console.WriteLine("                                 data, QuestData.json, AE calendar, server list, AQW Wiki class catalog and specs) in data\\snapshots\\<name> (default name: today's UTC date)");
         Console.WriteLine("  skuasim snapshot list [--gamedata <path>]   List snapshots and check their files");
-        Console.WriteLine("  skuasim class-accuracy [--class \"Name\"] [--holdout] [--out <file.md>] [--gamedata <path>]   Compare each captured class's simulated damage and skill");
+        Console.WriteLine("  skuasim class-accuracy [--farm] [--class \"Name\"] [--holdout] [--out <file.md>] [--gamedata <path>]   Compare each captured class's simulated damage and skill");
         Console.WriteLine("                                 uses with its real fights (--holdout hides the tested weapon's data from the simulator)");
         Console.WriteLine("  skuasim bug-report <diagnostic.json> [<script.cs>] [--out <file.md>] [--data <snapshot>]   Run a diagnostic made in Skua by");
         Console.WriteLine("                                 tools\\skua\\SkuaSim_Diagnostic.cs and write the filled bug report (default: <diagnostic>.bugreport.md)");

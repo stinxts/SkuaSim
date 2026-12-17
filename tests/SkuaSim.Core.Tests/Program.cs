@@ -44,6 +44,14 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "farm") // class-accuracy --farm and the DoT rule (68-69), with the older DoT tests (37, 55)
+            {
+                TestAutoAttackAfterSkillAurasAndRules(runner, tempDir);
+                MeasuredExtrasTests.Run(installation, tempDir);
+                ClassFarmAccuracyTests.Run(installation, tempDir);
+                return 0;
+            }
+
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
             TestSessionPauseResumeAndLiveSnapshot(runner, tempDir);
@@ -98,6 +106,7 @@ internal static class CoreTests
             ClassClonesTests.Run(tempDir);
             ClassCloneLookupTests.Run(installation, tempDir);
             ClassSampleTests.Run(installation, runner, tempDir);
+            ClassFarmAccuracyTests.Run(installation, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
