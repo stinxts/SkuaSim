@@ -229,7 +229,9 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
 
 16. **Class sampler v4: 3 weapon-variance tests + new test maps (Skeletron maps, Calamitas Collector + sampler; asked by the user 2026-12-15).** Three separate tests in sequence, results stored apart in the same file: fixed (min iRng, <=5, no boost; account has All That Glitters... ID 338), medium (iRng 20-60, nearest 35: Chickenwing ArmBlade, Empowered Dark Caster, Doom Zealith Reavers, Nightlocke Blade), high (iRng >=80: Overfiend Blade of Nulgath, DragonBlade of Nulgath); prefer weapons without a combat boost; a missing weapon is looked up on the wiki (easy shop/drop). New maps replace the /classhall Testing Dummy (Dragonkin, single target, biased): one monster of each race (natural-boost classes), a boss fight, a farm pack, a hard-hitting boss, other suggestions. Sampler: static `_tier` in Key/Unit.Key (v3 data keeps no suffix), Join generalized from classhall, the old 2-extra-weapons pass off. Collector: BenchRooms key `map|cell|MonID|w<weaponId>`, higher MaxRooms, new BenchMaps, tests updated. **Do not touch the simulator damage calc until the data exists.** Goes into the existing 1.14.0 zip, no new release; replacing the published GitHub asset needs the user's OK first. *Built 2026-12-15 (final targets chosen by the user: Testing Dummy or Chaos Lord Alteon, icestormunder farm, Ultra Alteon/Sepulchure; 3 weapon tiers, ~30 min per class). Merged on main, tests green; local dist zip rebuilt and signed, NOT yet uploaded or installed; the five screens (classhall r4, swordhavenfalls r10, icestormunder r2, alteonbattle Enter, sepulchurebattle Enter) and the class Description text are unverified in game. First real runs 2026-12-15 (7 clients): fixed in the same 1.14.0 zip: equip race (wait, next candidate, at most 3 tries), group Start over (15-min marker), old options removed, weapon changed only in a private /classhall room (clients that logged in inside a house could not wear any weapon, stood still and the VibeSkua watchdog sent them back to the house). Runs that started reached all three targets; Ultra Alteon kills weak classes within 25-80 s as intended. Next: the user reruns all clients and sends the logs.* **v5 rewrite (user decision 2026-12-15):** v4 is deleted and the sampler is rewritten from zero, much smaller (same phases and targets, 3 weapon tests, 3 min per phase, rotations from AdvancedSkills, no boosts: boosted gear swapped for unboosted and every slot + class restored at the end/stop/exception, several clients with claims and a group Start over, private rooms, no step idle > 60 s). Stage prompt: `docs/prompts/SAMPLER_V5_REWRITE.md` (Calamitas, Opus). **v5.1 (user, 2026-12-16)** after the first real v5 run (7 clients, clean per-hit data): a class does all its weapon tests before the next class, claims are per class (the account that started a class continues it), classes with a Dragonkin or Human bonus are known by name (the class item description never shows the bonus, so v5 sent both Dragonslayers to the Dragonkin Testing Dummy and doubled their damage; that phase is done again). Open: the two Dragonslayers' fixed-weapon solo samples of v5 are still in `gamedata.json` (`SkillCombatByProfile` does not separate monsters).
 
-17. **Class sampler v5.2: notice a fight that stopped (to check soon; asked by the user 2026-12-16). Open; starts when the running clients stop.**
+17. **Class sampler v5.2: notice a fight that stopped (to check soon; asked by the user 2026-12-16). Built in sampler 6.0 (item 19d); to confirm in the game.**
+   20 s without damage = stopped (only 0.12 % of 1.2 million captured intervals are longer): the time is taken back, the attack starts anew, and the log names
+   target, HP, mana and skill state. After 3 in a row the phase is "failed" and the next run does it again.
    Found in the v5.1 run of 2026-12-16 (7 clients, 264 phases done, none skipped): Chrono ShadowHunter, medium weapon, farm
    (/icestormunder r2, weapon 64272) is saved as done, but the Collector recorded 1 hit in 180 s. Cause not proven: `Fight` attacks again
    only when no target is selected and never checks that damage still happens.
@@ -272,6 +274,32 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    - d. Item 17 (a stopped fight is noticed and does not count).
    - e. Redo chosen classes: an option with class names, for a class changed by the official balance notes.
    - f. Skill ranges stay out of the sampler (item 18h).
+   - *Built, reviewed and merged on `kpm-stage` 2026-12-16 (Collector tests 28-29, Core tests 59-66 and 74-77). Full Core suite and scenarios passed; installed on the user's PC 2026-12-16 (user's OK). Not zipped, signed or released.*
+     Finished v5 solo, hard and regen phases with the fixed weapon stay; only the farm rooms are new for them (about 14 min per class).
+   - Install on all clients at the same time: a 1.14.0 client that merges drops the new fields without a word (same schema number).
+   - To confirm in the game: joining `/towerofdoom10` and `/revenant` with a free account, buying Genesis Sword, the regen phase at the Boss Dummy
+     with strong classes, and the ping shown by the Collector.
+   - To look at with the first data: in icestormunder Blaze Binder, StoneCrusher, Lord of Order and Dragon of Time explain only 25-42 % of the HP lost.
+
+20. **Ping simulation (asked by the user 2026-12-16; MoonLord, Opus).** The simulator has no network delay; the user plays with about 300 ms.
+   - Evidence: at the haste cap the client's auto attack interval is `cd x 0.5 - 100 + ping` (World.as `showActionResult`); 34 captured classes give a
+     median ping of 310 ms. Farm rooms: real seconds per kill = 0.94 x simulated + 1.44 s, so the error is mostly a fixed time per kill, not a damage
+     factor. Adding 0.5 s per kill to the simulated time takes the median KPM error from 50 % to 26 % (rooms more than 2x off: 14 -> 1). Not proven
+     to be ping alone: weaker first hits also cost a fixed amount per kill, and Skua's own retargeting time is in it.
+   - **Result: ping explains little.** 300 ms is about 0.15 s of the 1.44 s missing per kill, because the captured auto attack pace already holds most
+     of the testers' ping. Farm KPM error: 51.2 % not set, 47.5 % at 300 ms, 48.8 % at the capture ping; single target 5.8 % -> 7.6 % at 300 ms.
+     About half of the gap is damage (simulated damage per attack 1.34x the real one: weaker hits on fresh monsters), 0.6-0.7 s per kill is pace
+     around a kill with no known cause; the per-room data of item 19c should show it. [Numbers](docs/research/2026-12-16_ping.md).
+   - Built and merged on `kpm-stage` 2026-12-16 (`world.pingMs`, `--ping`, UI, report; Core tests 80-84). Default proposed: not set (user to confirm).
+     Stage 20b merged too: the capture ping comes from the measured round trips of the same buckets as the pace (test 85); data without pings keeps the
+     310 ms estimate. Compare both when the first 1.15.0 data exists.
+   - Not simulated yet, proposed as one later stage: Skua's own waits and the ping outside the fight (cell jumps, quests, shops, equipping, bank).
+   - Build: a fixed ping setting (scenario, CLI, UI, report), deterministic; client-side cooldown rules with ping; the captured haste and paces already
+     hold the tester's ping and must not count it twice. Default value decided with the user after the numbers.
+   - Ping meter in Collector 1.15 (user, 2026-12-16; 300 ms was only an example): passive, the time between the own skill packet (`gar`, action ID)
+     and the answer with the same ID. Stored in ms only, per class, profile and test room, so each contributor's data is compared at its own ping.
+     Files without it use the estimate from the haste-capped auto attacks.
+   - The skill range script goes into the Collector zip after the user has tested it (user, 2026-12-16).
 
 ### 3.3 Open questions of this stage
 - Mana: HPREL formula; the +2 step (party aura?); whether a missed cast costs mana (waits for a `ct_self_cast_avoided` sample). Needs the solo session.

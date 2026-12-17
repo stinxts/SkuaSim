@@ -28,3 +28,6 @@ Thumbs.db
 
 # graphify knowledge graph output (local, rebuilt with /graphify)
 graphify-out/
+
+# Local-only tools, never committed
+/local/
