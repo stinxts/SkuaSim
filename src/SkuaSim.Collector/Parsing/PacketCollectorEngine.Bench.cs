@@ -127,6 +127,7 @@ public sealed partial class PacketCollectorEngine
     {
         public string Name = string.Empty;
         public DateTime? End;
+        public long Ticks; // own DoT ticks while it was the only own aura there
     }
 
     private readonly List<OwnAuraEntry> _ownAuras = new();
@@ -449,14 +450,18 @@ public sealed partial class PacketCollectorEngine
 
     private static CapturedFightStats FightsFor(CapturedClassProfile cls) => cls.SkillCombat.Fights ??= new CapturedFightStats();
 
-    private CapturedFightStats? FightsForProfile(CapturedClassProfile cls)
+    private CapturedFightStats? FightsForProfile(CapturedClassProfile cls) =>
+        SkillProfileFor(cls) is { } profile ? profile.Fights ??= new CapturedFightStats() : null;
+
+    /// <summary>The bucket of the level, rank, gear and weapon worn now; null while the level is unknown.</summary>
+    private CapturedSkillCombat? SkillProfileFor(CapturedClassProfile cls)
     {
         if (_currentLevel <= 0)
             return null;
         var key = ClassProfileKeys.SkillKey(_currentLevel, CurrentClassRank(), CurrentEnhancementSignature(), _weaponItemId);
         if (!cls.SkillCombatByProfile.TryGetValue(key, out var profile))
             cls.SkillCombatByProfile[key] = profile = new CapturedSkillCombat();
-        return profile.Fights ??= new CapturedFightStats();
+        return profile;
     }
 
     private void AbandonFightLocked(FightState fight)
@@ -476,6 +481,7 @@ public sealed partial class PacketCollectorEngine
     {
         foreach (var (monMapId, at) in _endedFights)
         {
+            NoteBenchDeathLocked(monMapId, at);
             if (!_fights.Remove(monMapId, out var fight))
                 continue;
             if (IsClassSyncPending() || !string.Equals(fight.ClassName, _currentClassName, StringComparison.OrdinalIgnoreCase) ||
@@ -497,11 +503,14 @@ public sealed partial class PacketCollectorEngine
     /// <summary>Map change: monsters and their auras are gone; open fights are abandoned, the window chain ends.</summary>
     private void ResetBenchRoomStateLocked()
     {
+        _pingPending.Clear();
         foreach (var fight in _fights.Values)
             AbandonFightLocked(fight);
         _fights.Clear();
         _endedFights.Clear();
         _monsterOwnAuras.Clear();
+        _benchLives.Clear();
+        _benchLastUse.Clear();
         _windowStart = null;
     }
 
@@ -516,14 +525,7 @@ public sealed partial class PacketCollectorEngine
         {
             var targetChanged = !string.Equals(prev.Target, target, StringComparison.OrdinalIgnoreCase);
             var hasteChanged = prev.HasteUpdates != _hasteUpdates;
-            var split = (targetChanged, hasteChanged) switch
-            {
-                (true, true) => CapturedSkillUseStats.IntervalSplits.TargetAndHaste,
-                (true, false) => CapturedSkillUseStats.IntervalSplits.Target,
-                (false, true) => CapturedSkillUseStats.IntervalSplits.Haste,
-                _ => CapturedSkillUseStats.IntervalSplits.Same
-            };
-            aggregate.RecordIntervalSplit(split, ms);
+            aggregate.RecordIntervalSplit(CapturedSkillUseStats.IntervalSplits.For(targetChanged, hasteChanged), ms);
         }
         _lastUseContext[actRef] = (target, _hasteUpdates);
     }

@@ -314,11 +314,15 @@ public sealed partial class PacketCollectorEngine
         return room;
     }
 
-    /// <summary>An own result (type "hit"/"crit"/"miss"/"dodge") or own DoT tick (<paramref name="type"/> null) on a monster.</summary>
-    private void NoteBenchResultLocked(CapturedClassProfile cls, int monMapId, string? type, long damage, DateTime now)
+    /// <summary>
+    /// An own result (type "hit"/"crit"/"miss"/"dodge") or own DoT tick (<paramref name="type"/> null) on a monster;
+    /// <paramref name="source"/> is the result's actRef or the tick's attribution key.
+    /// </summary>
+    private void NoteBenchResultLocked(CapturedClassProfile cls, int monMapId, string source, string? type, long damage, DateTime now)
     {
         if (BenchRoomFor(cls, monMapId, out var key) is not { } room)
             return;
+        _benchTick.Add(new BenchResult(room, monMapId, source, type, damage));
         switch (type)
         {
             case null:
@@ -367,11 +371,11 @@ public sealed partial class PacketCollectorEngine
     /// One own use of <paramref name="actRef"/>: its results per number of different monsters it reached
     /// (<see cref="CapturedSkillUseStats.ByTargetCount"/>). <paramref name="results"/> are the use's own results in packet order.
     /// </summary>
-    private static void RecordTargetCount(CapturedSkillUseStats stats, IReadOnlyList<(int MonMapId, string Type, int Hp)> results)
+    private static void RecordTargetCount(Func<int, CapturedTargetCountCell> cellFor, IReadOnlyList<(int MonMapId, string Type, int Hp)> results)
     {
         if (results.Count == 0)
             return;
-        var cell = stats.TargetCountCell(results.Select(r => r.MonMapId).Distinct().Count());
+        var cell = cellFor(results.Select(r => r.MonMapId).Distinct().Count());
         cell.Uses++;
         for (var i = 0; i < results.Count; i++)
         {

@@ -38,7 +38,7 @@ internal static class CoreTests
         {
             var runner = new SimulationRunner(installation);
             FreezeLiveData(runner, tempDir);
-            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "sampler") // the class sampler v5 tests only (59-66)
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "sampler") // the class sampler tests only (59-66, 74-77)
             {
                 ClassSampleTests.Run(installation, runner, tempDir);
                 return 0;

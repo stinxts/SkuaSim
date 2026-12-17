@@ -7,6 +7,7 @@ Thanks for helping. The SkuaSim Collector is a Skua/VibeSkua plugin that writes 
 - It only **reads** what your client already receives. It never sends anything to the AQW server, never clicks, moves or plays for you, and does not change your scripts.
 - It never collects your account or character name, other players' names, your bank or house, chat, friends, or IP addresses. Since 1.7.0 it reads the items in your inventory as game data (item IDs, names and weapon stats such as the damage range), never the per-character item IDs or how many of an item you own; since 1.7.1 it reads them from the game client itself (like Skua's own inventory list) at login and when you equip a new weapon. A few trimmed inventory samples (the first 3 items plus the equipped weapon) go into `packet_schemas.json` so the format can be checked.
 - What it writes is game data, for example "Frost Spirit, level 255, respawns in about 2.4 s, dropped Item X in 12 of 400 kills", plus counts of your class's hits, crits and dodges grouped by level band and enhancements. Since 1.8.0 it also records how your class's mana changes (what a skill costs, what an auto attack, a hit taken or waiting gives back), because mana regeneration differs per class. It also notes how your own HP and mana go up and down (hits, heals, resting), how many targets each skill hits, and how many players were in the room (only the number).
+- Since 1.15.0 it also measures your ping: the time between a skill you use and the server's answer to it, in milliseconds. It sends nothing for this, and keeps no server name, address or time of day. The **SkuaSim Collector** window shows the current value.
 - Since 1.11.0 it also keeps an anonymized copy of the quest, item, shop and drop packets in the folder `archive` next to the data (256 MB at most; the oldest files are deleted first), so a later version can read them again. **This folder never leaves your PC**: it is not part of the export. You can turn it off in the options.
 
 ## Install
@@ -17,7 +18,7 @@ Thanks for helping. The SkuaSim Collector is a Skua/VibeSkua plugin that writes 
    - Skua: `%APPDATA%\Skua\plugins\`
 
    Paste the path into the File Explorer address bar to open it.
-3. Start the client. When you update from an older version, the first save converts your data to the new format; a dated backup (e.g. `gamedata.v8-backup-...json`) is written first. The **SkuaSim Collector** button in the plugins menu shows the status and the collector version, which should be 1.14.0 or newer (1.14.0 keeps the mana and HP changes it used to drop (a full pool, a skill that changed nothing, potions, DoT ticks sent apart), records which skill applies which aura and how skills behave under auras, and moves the file to schema v10; 1.13.0 can update itself and no longer files a class's skills under the class you wore before; 1.12.0 saves correctly with any number of clients open, where older versions could lose the last data of a client that was closed while many were open, and moves the file to schema v9; 1.11.0 counts each quest turn-in once, records what each turn-in offered, how monsters attack and what auras do, and moves the file to schema v8; 1.10.0 records how your HP and mana come back and how many targets a skill hits, and the class sample script needs it; 1.9.0 moves the file to schema v7; 1.8.1 also notes, for each mana change after a skill or a hit taken, the damage relative to your max HP, your HP % and your Mana Consumption; 1.8.0 records your class's mana changes and no longer keeps other players' names that a monster's target list carried in `packet_schemas.json`; 1.7.1 reads the weapon stats of your items; 1.7.0 records damage per skill, DoT/HoT ticks and the equipped weapon, and moves the file to schema v6; 1.6.2 never replaces a database file that does not load, e.g. after a PC crash; it keeps a dated copy and tells you). If you run several clients, update all of them at the same time: an older collector refuses to write the file once a newer one has moved it to a newer schema, e.g. v10 by 1.14.0 (it asks you to update), and only 1.5.0 or newer counts a kill that several of your clients saw once.
+3. Start the client. When you update from an older version, the first save converts your data to the new format; a dated backup (e.g. `gamedata.v8-backup-...json`) is written first. The **SkuaSim Collector** button in the plugins menu shows the status and the collector version, which should be 1.15.0 or newer (1.15.0 records each skill and each DoT apart in the class sample rooms, and your ping; 1.14.0 keeps the mana and HP changes it used to drop (a full pool, a skill that changed nothing, potions, DoT ticks sent apart), records which skill applies which aura and how skills behave under auras, and moves the file to schema v10; 1.13.0 can update itself and no longer files a class's skills under the class you wore before; 1.12.0 saves correctly with any number of clients open, where older versions could lose the last data of a client that was closed while many were open, and moves the file to schema v9; 1.11.0 counts each quest turn-in once, records what each turn-in offered, how monsters attack and what auras do, and moves the file to schema v8; 1.10.0 records how your HP and mana come back and how many targets a skill hits, and the class sample script needs it; 1.9.0 moves the file to schema v7; 1.8.1 also notes, for each mana change after a skill or a hit taken, the damage relative to your max HP, your HP % and your Mana Consumption; 1.8.0 records your class's mana changes and no longer keeps other players' names that a monster's target list carried in `packet_schemas.json`; 1.7.1 reads the weapon stats of your items; 1.7.0 records damage per skill, DoT/HoT ticks and the equipped weapon, and moves the file to schema v6; 1.6.2 never replaces a database file that does not load, e.g. after a PC crash; it keeps a dated copy and tells you). If you run several clients, update all of them at the same time: an older collector refuses to write the file once a newer one has moved it to a newer schema, e.g. v10 by 1.14.0 (it asks you to update), and only 1.5.0 or newer counts a kill that several of your clients saw once.
 
 The collector was built and tested on VibeSkua. It should also work on official Skua, but that has not been fully verified yet. If you use Skua, please report any errors you see.
 
@@ -41,47 +42,45 @@ Play or run bots normally; the collector saves every 30 seconds, and about once 
 
 ## Class sample script (optional, very helpful)
 
-The zip also has `SkuaSim_ClassSample.cs` (version 5.1). It fights a few fixed targets with **every class you own**, three
-times, each time with a different weapon, so the collector records how each class really fights: against one target,
-against a group, against a hard-hitting boss, and how it gets HP and mana back.
+The zip also has `SkuaSim_ClassSample.cs` (version 6.0). It fights a few fixed targets with **every class you own**, always
+with the same kind of weapon, so the collector records how each class really fights: against one target, against groups with
+few and with many HP, against a hard-hitting boss, and how it gets HP and mana back.
 Classes that only some players still have (rare, seasonal, removed) are the most valuable.
 
 1. Copy `SkuaSim_ClassSample.cs` into `%APPDATA%\VibeSkua\Scripts\SkuaSim\` (create the `SkuaSim` folder; on Skua use
    `%APPDATA%\Skua\Scripts\SkuaSim\`). It needs the normal Skua scripts (`CoreBots.cs`, `CoreFarms.cs`, `CoreAdvanced.cs`) in that `Scripts` folder.
-2. Make sure the collector is installed and active, then load and start the script in the client. It does not matter
+2. Make sure the collector (1.15.0 or newer) is installed and active, then load and start the script in the client. It does not matter
    where your character is (even in your house): it first goes to a private `/classhall` room.
-3. Leave it running. With the default options it takes about **30 minutes per class**. The first lines of its log say how
+3. Leave it running. With the default options it takes about **23 minutes per class**. The first lines of its log say how
    many classes are left and how long they will take. **You do not have to do it all at once**: stop it whenever you want.
    It saves after every part, and the next time you start it, it continues where it stopped.
 
-**The three weapon tests.** Each class is tested three times, each time with a different weapon of yours (from your
-inventory, and from your bank unless you turn off "Use bank weapons"). A class does all three before the next class starts:
+**One weapon for everything.** All classes fight with one weapon that always deals the same damage (iRng 0 or 1) and has no
+damage or race boost, from your inventory or your bank (unless you turn off "Use bank weapons"). Lore scrolls, temporary and
+member-only weapons are never used. If you own no such weapon, the script **buys Genesis Sword** (5,000 gold, `/yulgar`) and says so in
+the log; it stays in your inventory. Without the gold or a free inventory slot it stops and tells you. A weapon that cannot be worn
+is noted and not tried again.
 
-- **Fixed:** the weapon with the smallest damage range (iRng 5 or less).
-- **Medium:** a weapon with iRng 20 to 60, the nearest to 35.
-- **High:** the weapon with the highest damage range (iRng 80 or more).
-
-Weapons without a damage or race boost are preferred. Lore scrolls, temporary and member-only weapons are never used. If you
-have no weapon for a test, that test is skipped (one line in the log) and the others still run. A weapon that cannot be
-worn is noted and not tried again. The results of the three tests are kept apart.
-
-**The parts of each test, 3 minutes each** ("Minutes per phase" changes them all; each can be turned off):
+**The parts of each class, 3 minutes each** ("Minutes per phase" changes them all; each can be turned off):
 
 | Part | What happens |
 |---|---|
 | Solo | The class's normal (Base) rotation against the Testing Dummy in `/classhall`. A class with a bonus against Dragonkin fights Chaos Lord Alteon in `/swordhavenfalls` instead |
-| Farm | The class's Farm rotation (its normal one if it has no Farm rotation) against the 15 Frost Spirits of `/icestormunder` |
+| Farm, four rooms | The class's Farm rotation (its normal one if it has no Farm rotation) against the 15 Frost Spirits of `/icestormunder`, 3 Blood Eagles in `/trygve`, 3 Dreadrooms in `/towerofdoom10` and 4 Forgotten Souls in `/revenant`, 3 minutes each |
 | Hard boss | The normal rotation against ULTRA Alteon in `/alteonbattle` (ULTRA Sepulchure in `/sepulchurebattle` for a class with a bonus against Humans). **Dying here is normal**: the part ends at the first death and the time is recorded |
+| HP and mana return | 5 short steps at the Boss Dummy in `/classhall`: auto attack only, in combat without attacking, standing still, resting, and resting with Skua's "Rest packets" option |
 
-Once per class, in the fixed-weapon test only, there is also an **HP and mana return** part with 5 short steps: auto attack
-only, in combat without attacking, standing still, resting, and resting with Skua's "Rest packets" option. Before some steps
-the character fights a few seconds to spend mana: that is intended, mana has to be low before it can come back.
+In the last part the character fights a few seconds to spend mana: that is intended, mana has to be low before it can come back.
 
-That makes 10 parts per class, about 30 minutes. The script knows by name which classes have a bonus
+That makes 7 parts per class, about 23 minutes. The script knows by name which classes have a bonus
 against Dragonkin or Humans (the Dragonslayers, ShadowFlame DragonLord, PaladinSlayer). The rotations are
 the ones Skua has for the class (its skill file), started through CoreBots as any script does; the log says which one is
-used. A screen your account cannot enter is logged and skipped. Every part runs alone in a private room; if someone else
+used. A screen your account cannot enter is logged and skipped. To enter `/revenant`, CoreBots shows your own
+client an item "Revenant Map Bypass": it does not really exist, the script never uses it, and it is gone after a new login. Every part runs alone in a private room; if someone else
 joins, the script moves to another room.
+
+**A fight that stops.** If nothing loses HP for 20 seconds although a target is selected, the script says so in the log, attacks
+again and does not count that time. After 3 times in a row it gives that part up and goes on; the next run does it again.
 
 **No boosts, and your gear comes back.** At the start the script remembers everything you wear (class, weapon, armor, helm,
 cape, pet and the rest). Gear with a damage, race or class boost (for example `dmgAll`, `Undead`, `Chaos`; gold, reputation,
@@ -95,7 +94,7 @@ back in the bank at the moment (CoreBots). With many classes in the bank your in
 **Several clients at once:** you can run the script in several clients on the same PC, each with its own account. They share
 one progress file and split the work:
 
-- A client takes one class at a time, with all its weapon tests, that is not done and that no other client is working on.
+- A client takes one class at a time that is not done and that no other client is working on.
   It starts with the classes its own account already began, so one class is tested with the same gear. Two clients never sample the same class at the same time. When nothing free is left, it stops and the log says which
   classes others still have.
 - A class that one of your accounts finished is skipped by your other accounts if they have it at the same rank. Turn on
@@ -109,17 +108,21 @@ one progress file and split the work:
   is reset (the log says what to do). The old progress is kept in a copy next to the file.
 - Use the same version of the script in all clients.
 
-Version 5 uses new options (they start at their default values) and new progress entries: classes sampled with version 4
-are sampled again.
+**Doing classes again.** Write class names, separated by commas, in "Redo classes" to do them again, for example after a balance
+change. It happens once for all your clients, also if you leave the names there. To do the same class another time, start the
+script once without its name.
+
+**Coming from version 5:** the options are new (they start at their default values), the progress is kept. Solo, hard boss and HP and
+mana return that were done with the fixed weapon are not done again; only the four farm rooms are, about 14 minutes per class.
 
 What else to know:
 
-- **It spends gold:** "Enhance for each class" (on by default) enhances the gear you wear and the test weapon for each class
+- **It spends gold:** "Enhance for each class" (on by default) enhances the gear you wear and the weapon for each class
   with CoreAdvanced's SmartEnhance, and your items keep the new enhancements. Below 300,000 gold it stops and tells you; the
   progress is saved. Turn the option off if you do not want this (auto enhance off in your CBO also turns it off).
 - **Bank weapons:** the first time, bank weapons whose damage range the client does not show are taken out one at a time to
-  read it and put back (about 3 seconds each, only once; it needs 2 free inventory slots). The weapon of a test is taken out
-  for that test and goes back to the bank afterwards.
+  read it and put back (about 3 seconds each, only once; it needs 2 free inventory slots). The weapon is taken out
+  for the run and goes back to the bank afterwards.
 - Only fighting time counts: time dead, waiting for monsters or changing rooms does not. No step stands still for more than
   about a minute, so client watchdogs do not restart the script.
 - Skua's "Rest packets" option is set back to what you had when the script ends or is stopped.
