@@ -61,7 +61,7 @@ internal static class ClassFarmAccuracyTests
         Console.WriteLine($"   OK: real {row.Real.Kpm:0.0} KPM, simulated {row.Sim.Kpm:0.0} (3 targets: {area.Sim.Kpm:0.0}), overkill {row.Sim.Overkill:0.00}");
     }
 
-    private static GameDatabase Database(int maxTargets, int autoCooldown = 2000, int autoInterval = 0, int intervals = 0)
+    internal static GameDatabase Database(int maxTargets, int autoCooldown = 2000, int autoInterval = 0, int intervals = 0)
     {
         CapturedSkillUseStats Uses(long uses, long damage) => new() { Uses = uses, Results = uses, Hits = uses, HitDamageSum = uses * damage };
         CapturedSkillCombat Bucket(int weapon, long uses) => new()

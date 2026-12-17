@@ -407,10 +407,20 @@ internal static class CliEntry
             Console.Error.WriteLine("No gamedata.json found (use --gamedata).");
             return 1;
         }
+        var pingText = GetOption(args, "--ping");
+        if (pingText != null && !pingText.Equals("capture", StringComparison.OrdinalIgnoreCase) && !TryParsePing(pingText, out _))
+        {
+            Console.Error.WriteLine("--ping needs a whole number of ms from 0 to 5000, or 'capture'.");
+            return 1;
+        }
+        var ping = ClassAccuracy.AccuracyPing.Parse(pingText);
         return args.Contains("--farm")
-            ? ClassAccuracy.RunFarm(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"))
-            : ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"));
+            ? ClassAccuracy.RunFarm(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping)
+            : ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping);
     }
+
+    private static bool TryParsePing(string text, out int ping) =>
+        int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out ping) && ping <= 5000;
 
     private static int RunClassKpm(string[] args, SkuaInstallation installation)
     {
@@ -495,7 +505,7 @@ internal static class CliEntry
 
     private static int RunSimulation(string[] args, SkuaInstallation installation)
     {
-        const string usage = "Usage: skuasim run [<script.cs>] [--scenario <file.json>] [--seed <int|random>] [--max-virtual-min <num>] [--max-real-sec <num>] [--max-no-progress-min <num>] [--start-date <utc|now>] [--ae-calendar] [--report <path.md>] [--trace <path.jsonl>] [--export-scenario <path.json>]";
+        const string usage = "Usage: skuasim run [<script.cs>] [--scenario <file.json>] [--seed <int|random>] [--max-virtual-min <num>] [--max-real-sec <num>] [--max-no-progress-min <num>] [--ping <ms>] [--start-date <utc|now>] [--ae-calendar] [--report <path.md>] [--trace <path.jsonl>] [--export-scenario <path.json>]";
         var scenarioPath = GetOption(args, "--scenario") ?? GetOption(args, "-s");
         var scenario = !string.IsNullOrEmpty(scenarioPath) ? Scenario.Load(scenarioPath) : new Scenario();
         var scriptArg = args.Length > 0 && !args[0].StartsWith('-') ? args[0] : scenario.Script;
@@ -527,6 +537,16 @@ internal static class CliEntry
         if (GetOption(args, "--max-no-progress-min") is { } npStr &&
             double.TryParse(npStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var noProgressMin))
             scenario.Limits.MaxNoProgressMinutes = noProgressMin;
+
+        if (GetOption(args, "--ping") is { } pingText)
+        {
+            if (!TryParsePing(pingText, out var ping))
+            {
+                Console.Error.WriteLine("--ping needs a whole number of ms from 0 to 5000.");
+                return 1;
+            }
+            scenario.World.PingMs = ping;
+        }
 
         if (GetOption(args, "--start-date") is { } startText)
         {
@@ -931,7 +951,7 @@ internal static class CliEntry
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");
         Console.WriteLine("                                 data, QuestData.json, AE calendar, server list, AQW Wiki class catalog and specs) in data\\snapshots\\<name> (default name: today's UTC date)");
         Console.WriteLine("  skuasim snapshot list [--gamedata <path>]   List snapshots and check their files");
-        Console.WriteLine("  skuasim class-accuracy [--farm] [--class \"Name\"] [--holdout] [--out <file.md>] [--gamedata <path>]   Compare each captured class's simulated damage and skill");
+        Console.WriteLine("  skuasim class-accuracy [--farm] [--class \"Name\"] [--holdout] [--ping <ms|capture>] [--out <file.md>] [--gamedata <path>]   Compare each captured class's simulated damage and skill");
         Console.WriteLine("                                 uses with its real fights (--holdout hides the tested weapon's data from the simulator)");
         Console.WriteLine("  skuasim class-kpm [--class \"Name\"] [--gamedata <path>] [--out <file.md>]   Kills per minute of every captured class against the sampler's packs (offline, no simulation)");
         Console.WriteLine("  skuasim bug-report <diagnostic.json> [<script.cs>] [--out <file.md>] [--data <snapshot>]   Run a diagnostic made in Skua by");
@@ -944,6 +964,8 @@ internal static class CliEntry
         Console.WriteLine("  --max-real-sec <seconds>       Maximum wall-clock time in seconds (default: 0 = unlimited)");
         Console.WriteLine("  --max-no-progress-min <min>    Stop as Stalled after this many virtual minutes without player");
         Console.WriteLine("                                 progress (default: 60, 0 = disabled)");
+        Console.WriteLine("  --ping <ms>                    Network round trip in fights (0-5000). Not set: none simulated, captured classes keep the pace");
+        Console.WriteLine("                                 of the testers' connections; any number replaces their ping, so 0 is faster than not set");
         Console.WriteLine("  --start-date <utc|now>         Virtual start time, e.g. 2026-11-20T19:00:00Z, or now for the PC clock (default: 2026-01-01T12:00Z);");
         Console.WriteLine("                                 drives day of week and daily/weekly resets (00:00 US Eastern, weekly on Friday)");
         Console.WriteLine("  --ae-calendar                  Apply the AE calendar's server boosts for the virtual date");
