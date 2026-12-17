@@ -1414,6 +1414,7 @@ public sealed partial class SimWorld
         Health = 0;
         Target = null;
         AutoAttacking = false;
+        DropSentActions();
         ResetFight();
         Deaths++;
         ResetRotation(); // AdvancedSkillProvider.OnPlayerDeath
@@ -2567,6 +2568,11 @@ public sealed partial class SimWorld
                 DropsPicked = DropsPicked,
                 EffectiveDps = CombatProfile?.EffectiveDps ?? 0,
                 PlayerAttacks = PlayerAttacks,
+                PingMs = PingMs,
+                CapturePingMs = CapturePingMs,
+                CapturePingSource = CapturePace?.Source,
+                ActionsSent = ActionsSent,
+                ActionsTooLate = ActionsTooLate,
                 PlayerCrits = PlayerCrits,
                 SkillUses = SkillUses.ToArray(),
                 SkillsRefusedForMana = SkillsRefusedForMana,
@@ -2648,6 +2654,19 @@ public sealed class WorldSnapshot
     public double EffectiveDps { get; init; }
     /// <summary>Attacks of the player on monsters, one per target reached or avoided; weapon procs and aura ticks not counted.</summary>
     public long PlayerAttacks { get; init; }
+
+    /// <summary>The simulated round trip; null = none (SimWorld.Latency.cs).</summary>
+    public int? PingMs { get; init; }
+
+    /// <summary>The ping taken out of the captured attack pace; null = not known or not used.</summary>
+    public int? CapturePingMs { get; init; }
+
+    /// <summary>Where <see cref="CapturePingMs"/> comes from: measured, estimated, mixed or given.</summary>
+    public string? CapturePingSource { get; init; }
+
+    /// <summary>Actions on monsters sent with a simulated ping, and those that arrived after every target had died.</summary>
+    public long ActionsSent { get; init; }
+    public long ActionsTooLate { get; init; }
     public long PlayerCrits { get; init; }
     /// <summary>Uses that fired per skill slot 0-5 (B2: real cooldowns, global cooldown, mana).</summary>
     public long[] SkillUses { get; init; } = new long[6];

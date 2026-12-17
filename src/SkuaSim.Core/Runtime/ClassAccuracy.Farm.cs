@@ -63,7 +63,7 @@ public static partial class ClassAccuracy
     /// One farm room. <see cref="Key"/> is the simulated character's bucket, <see cref="OtherKeys"/> how many other enhancement sets
     /// the class has with this weapon; <see cref="Uses"/> the simulated skill uses per minute (slots 0-4).
     /// </summary>
-    public sealed record FarmRow(string Class, int WeaponId, string Key, int OtherKeys, string Mode, FarmSpeed Real, FarmSpeed Sim, double[] Uses, double Deaths)
+    public sealed record FarmRow(string Class, int WeaponId, string Key, int OtherKeys, string Mode, FarmSpeed Real, FarmSpeed Sim, double[] Uses, double Deaths, CapturedPace? Pace = null)
     {
         public double Ratio => Sim.Kpm / Real.Kpm;
     }
@@ -71,11 +71,11 @@ public static partial class ClassAccuracy
     /// <summary>The compared rooms, worst ratio first, and the rooms left out with the reason.</summary>
     public sealed record FarmResult(IReadOnlyList<FarmRow> Rows, IReadOnlyList<string> LeftOut);
 
-    public static int RunFarm(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath)
+    public static int RunFarm(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath, AccuracyPing? ping = null)
     {
         var database = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(gameDataPath))!;
-        var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout);
-        var text = FarmReport(result, holdout);
+        var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout, ping: ping);
+        var text = FarmReport(result, holdout, (ping ?? new()).Describe([.. result.Rows.Select(r => r.Pace)]));
         if (outPath != null)
             File.WriteAllText(outPath, text);
         Console.WriteLine(string.Join(Environment.NewLine, text.Split('\n').Take(40)));
@@ -84,8 +84,10 @@ public static partial class ClassAccuracy
 
     /// <summary><paramref name="rotations"/>: Skua's rotation files in priority order; null = the installed ones.</summary>
     public static FarmResult CompareFarm(GameDatabase database, string dataFolder, SimulationRunner runner, string? onlyClass = null,
-        bool holdout = false, IReadOnlyList<string>? rotations = null)
+        bool holdout = false, IReadOnlyList<string>? rotations = null, AccuracyPing? ping = null)
     {
+        ping ??= new();
+        var capture = new CapturePing(database);
         rotations ??= SimulationRunner.DefaultAdvancedSkillsPaths(runner.Installation);
         var sets = AdvancedSkillSets.Load(rotations);
         var prefix = CapturedBenchRoom.RoomKey(FarmMap, FarmCell, FarmMonsterId, 0)[..^1];
@@ -121,8 +123,8 @@ public static partial class ClassAccuracy
                     var mode = sets.HasMode(cls.Name, "Farm") ? "Farm" : "Base";
                     var seconds = fights.Windows * 10.0;
                     var real = new FarmSpeed(fights.Fights * 60 / seconds * StoredWindowShare, overkill, fights.WindowDamageSum / seconds, fights.WindowResults * 60 / seconds);
-                    var (sim, uses, deaths) = FarmFight(database, cls, gears[0], mode, holdout, dir, runner, dataFolder, rotations);
-                    rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths));
+                    var (sim, uses, deaths, pace) = FarmFight(database, cls, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture);
+                    rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths, pace));
                 }
             }
         }
@@ -136,8 +138,8 @@ public static partial class ClassAccuracy
     private static long DirectUses(CapturedSkillCombat bucket) =>
         Enumerable.Range(0, 5).Sum(i => bucket.ByActRef.TryGetValue(i == 0 ? "aa" : "a" + i, out var s) ? s.Uses : 0);
 
-    private static (FarmSpeed Speed, double[] Uses, double Deaths) FarmFight(GameDatabase database, CapturedClassProfile cls, Gear gear, string mode,
-        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations)
+    private static (FarmSpeed Speed, double[] Uses, double Deaths, CapturedPace? Pace) FarmFight(GameDatabase database, CapturedClassProfile cls, Gear gear, string mode,
+        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture)
     {
         var script = Path.Combine(dir, $"ClassAccuracyFarm{mode}.cs");
         if (!File.Exists(script))
@@ -159,19 +161,20 @@ public static partial class ClassAccuracy
             Player = PlayerOf(cls, gear),
             Location = new LocationSetup { Map = FarmMap, Cell = FarmCell, Pad = "Top" },
             Inventory = gear.Inventory(cls.Name),
-            World = new WorldSetup { SynthesizeDrops = false },
+            World = new WorldSetup { SynthesizeDrops = false, PingMs = ping.Ms },
             Limits = new LimitsSetup { MaxVirtualMinutes = 10, StallRealSeconds = 30 }
         };
 
         double kills = 0, killedHp = 0, killedDamage = 0, damage = 0, attacks = 0, deaths = 0;
         var uses = new double[5];
+        CapturedPace? pace = null;
         for (var seed = 0; seed < Seeds; seed++)
         {
             var report = runner.Run(new SimulationRunOptions
             {
                 ScriptPath = script, Scenario = scenario, GameDataPath = data, SeedOverride = StableHash.Of(SimulationRunner.DefaultSeed + seed, cls.Name + gear.Key),
                 ClassSpecsPath = Path.Combine(dataFolder, "aqw_class_specs.json"), ClassCatalogPath = Path.Combine(dataFolder, "aqw_classes.json"),
-                AdvancedSkillsPaths = rotations
+                AdvancedSkillsPaths = rotations, CapturePing = capture, PingAtCapture = ping.AtCapture
             });
             if (report.Outcome != SimulationOutcome.Completed)
                 throw new InvalidOperationException($"{cls.Name} {gear.Key}: the simulated farm ended as {report.Outcome} ({report.ExceptionText ?? report.StopReason}).");
@@ -184,15 +187,16 @@ public static partial class ClassAccuracy
             damage += state.TotalDamageDealt;
             attacks += state.PlayerAttacks + state.AuraTicks;
             deaths += report.Deaths;
+            pace = AccuracyPing.Of(state);
             for (var i = 0; i < uses.Length; i++)
                 uses[i] += state.SkillUses[i];
         }
         const double Total = Seeds * (double)FightSeconds;
         return (new FarmSpeed(kills * 60 / Total, killedHp > 0 ? killedDamage / killedHp : 0, damage / Total, attacks * 60 / Total),
-            [.. uses.Select(u => u * 60 / Total)], deaths / Seeds);
+            [.. uses.Select(u => u * 60 / Total)], deaths / Seeds, pace);
     }
 
-    public static string FarmReport(FarmResult result, bool holdout = false)
+    public static string FarmReport(FarmResult result, bool holdout = false, string ping = "")
     {
         var ci = CultureInfo.InvariantCulture;
         var rows = result.Rows;
@@ -204,7 +208,7 @@ public static partial class ClassAccuracy
             text.AppendLine(ci, $"{rows.Count} farm rooms of {rows.Select(r => r.Class).Distinct().Count()} classes{(holdout ? ", the tested weapon's data hidden" : "")}. " +
                 $"KPM error: median {errors[errors.Count / 2]:P1}, mean {errors.Average():P1}; within 10 %: {errors.Count(e => e <= .10)}, within 25 %: {errors.Count(e => e <= .25)}, " +
                 $"off by more than 2x: {rows.Count(r => r.Ratio is > 2 or < 0.5)}; simulated too fast: {rows.Count(r => r.Ratio > 1)}. " +
-                $"Rank correlation (Spearman) of real and simulated KPM: {Spearman([.. rows.Select(r => r.Real.Kpm)], [.. rows.Select(r => r.Sim.Kpm)]):0.00}.").AppendLine();
+                $"Rank correlation (Spearman) of real and simulated KPM: {Spearman([.. rows.Select(r => r.Real.Kpm)], [.. rows.Select(r => r.Sim.Kpm)]):0.00}. {ping}").AppendLine();
         }
         if (result.LeftOut.Count > 0)
             text.AppendLine(ci, $"Left out, {result.LeftOut.Count} rooms: {string.Join("; ", result.LeftOut)}.").AppendLine();

@@ -58,13 +58,16 @@ public sealed partial class SimWorld
     /// (<c>$tha</c> is the summed stat the server sends; the client recomputes the GCD on every change).
     /// </summary>
     internal double HasteMultiplier => MeasuredDamage?.Haste is { } measured
-        ? CoreStatRatings.HasteCooldownCoefficient(measured) // the class's own haste auras are already in it
+        ? CoreStatRatings.HasteCooldownCoefficient(measured + CapturedPingHaste) // the class's own haste auras are already in it
         : CoreStatRatings.HasteCooldownCoefficient((CombatProfile?.Stats.Haste ?? 0) + AuraStatPercent(Data.SpecStat.Haste) / 100.0);
+
+    /// <summary>The measured haste comes from the auto attack's intervals, so the testers' ping made it look lower by this much.</summary>
+    private double CapturedPingHaste => CapturedPingShareMs is > 0 and var share && Skills.Length > 0 && Skills[0].Cooldown > 0 ? share / (double)Skills[0].Cooldown : 0;
 
     internal int GlobalCooldownMs => (int)Math.Round(BaseGlobalCooldownMs * HasteMultiplier);
 
     internal int EffectiveCooldownMs(int slot) =>
-        IsAutoSlot(slot) && MeasuredDamage?.AutoIntervalMs is { } measured ? measured // haste already in it
+        IsAutoSlot(slot) && MeasuredDamage?.AutoIntervalMs is { } measured ? measured - CapturedPingShareMs // haste already in it
         : slot >= 0 && slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].Cooldown) * HasteMultiplier) : 0;
 
     private bool IsAutoSlot(int slot) => slot == 0 && (Skills.Length == 0 || Skills[0].Auto);
@@ -82,8 +85,10 @@ public sealed partial class SimWorld
     }
 
     /// <summary>When Skua's time check lets the skill through: its own cooldown and the global cooldown (Skua's copy applies the GCD to every slot).</summary>
-    internal long SkillReadyAtMs(int slot) =>
-        Math.Max(_skillUsedAtMs[slot] + EffectiveCooldownMs(slot), _gcdStartMs + GlobalCooldownMs);
+    internal long SkillReadyAtMs(int slot) => Math.Max(_gcdStartMs + GlobalCooldownMs,
+        _pending[slot] is { } sent ? sent.AnswerMs + 1 // locked until the answer, which may give the cooldown back
+        : PingMs != null && IsAutoSlot(slot) ? AutoAttackReadyAtMs
+        : _skillUsedAtMs[slot] + EffectiveCooldownMs(slot));
 
     private bool SlotUnlocked(int slot) => slot >= Skills.Length || (Skills[slot].IsOk && !Skills[slot].Locked);
 
@@ -175,7 +180,7 @@ public sealed partial class SimWorld
     private void RefillMana() => SetMana(PlayerMaxMana);
 
     /// <summary>The game's mana check (<c>round(mp × $cmc) &gt; intMP</c>; every captured <c>$cmc</c> is 1): spends the cost or refuses.</summary>
-    private bool TrySpendMana(int slot)
+    private bool TrySpendMana(int slot, bool spend = true)
     {
         // $cmc: the average at the captured casts, own auras included, else what the simulated self auras change. Rounded like the client.
         var cmc = ManaSlot(slot)?.CostFactor ?? Math.Max(0, 1 + AuraStatPercent(Data.SpecStat.ManaCost) / 100.0);
@@ -184,7 +189,7 @@ public sealed partial class SimWorld
             return true;
         if (!ManaModelled)
         {
-            ManaSpentUnmodelled += cost;
+            ManaSpentUnmodelled += spend ? cost : 0;
             Trace.Synthesize("mana-regen",
                 "Mana never limits the skills in this run (their mana costs are counted but not enforced): the mana this class gains " +
                 "on its hits was not captured, or the scenario fixes the DPS. Set player.manaRegenPerSecond (a fixed rate) or " +
@@ -201,7 +206,8 @@ public sealed partial class SimWorld
                 "Further refusals are only counted.");
             return false;
         }
-        SetMana(mana - cost);
+        if (spend)
+            SetMana(mana - cost);
         return true;
     }
 
@@ -217,6 +223,8 @@ public sealed partial class SimWorld
         var auto = IsAutoSlot(slot);
         if (auto ? (_autoAttackChainActive && AutoAttacking) || Now < AutoAttackReadyAtMs : Now < SkillReadyAtMs(slot))
             return false;
+        if (PingMs is { } ping)
+            return SendAction(slot, target, ping);
         if (!TrySpendMana(slot))
             return false;
         _skillUsedAtMs[slot] = Now;
@@ -280,7 +288,9 @@ public sealed partial class SimWorld
     /// the auto attacks after a target change (median of 31 classes) come before 0.8 x the class's usual interval, and their median
     /// interval is 1.46 x the usual one.
     /// </summary>
-    private long AutoAttackReadyAtMs => _skillUsedAtMs[0] + SourceIntervalMs(0);
+    private long AutoAttackReadyAtMs => PingMs == null ? _skillUsedAtMs[0] + SourceIntervalMs(0)
+        : _pending[0] is { } sent ? sent.AnswerMs + 1 // the answer sets the timer
+        : _autoAttackDueMs;
 
     private void TurnAutoAttackOn()
     {
@@ -297,6 +307,8 @@ public sealed partial class SimWorld
     /// <summary>The client zeroes every cooldown when the class changes (Game.as:4199-4229).</summary>
     private void ResetCooldownsForNewClass()
     {
+        DropSentActions();
+        _autoAttackDueMs = NeverUsedMs;
         Array.Fill(_skillUsedAtMs, NeverUsedMs);
         _autoAttackChain++;
         _autoAttackChainActive = false;
@@ -308,6 +320,8 @@ public sealed partial class SimWorld
     {
         if (_autoAttackChainActive || !AutoAttacking || !IsAutoSlot(0) || !_combatTickerActive)
             return;
+        if (_pending[0] != null)
+            return; // its answer sets the timer again
         _autoAttackChainActive = true;
         var chain = ++_autoAttackChain;
         var generation = _combatGeneration;
@@ -324,6 +338,12 @@ public sealed partial class SimWorld
             if (!AutoAttacking || !IsAutoSlot(0) || !TryCombatTarget(generation, out var target))
             {
                 _autoAttackChainActive = false;
+                return;
+            }
+            if (PingMs is { } ping)
+            {
+                _autoAttackChainActive = false;
+                SendAction(0, target, ping);
                 return;
             }
             _skillUsedAtMs[0] = Now;

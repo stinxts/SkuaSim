@@ -427,15 +427,19 @@ public sealed class CapturedBenchRoom
 {
     /// <summary>
     /// THE list of maps whose rooms are split per monster and weapon. Edit here only. "classhall" is the old test map
-    /// (kept for data already collected); the others are the class sampler v4 targets (tools/skua/SkuaSim_ClassSample.cs).
+    /// (kept for data already collected, and the regen phase); the others are the class sampler's targets (tools/skua/SkuaSim_ClassSample.cs).
     /// </summary>
     public static readonly HashSet<string> BenchMaps = new(StringComparer.OrdinalIgnoreCase)
     {
         // Keep in step with the Targets table of tools\skua\SkuaSim_ClassSample.cs (Core test 29 checks it).
         "classhall", "swordhavenfalls", "icestormunder", "alteonbattle", "sepulchurebattle",
+        "trygve", "towerofdoom10", "revenant",
     };
 
-    /// <summary>~12 targets x 3 weapons x ~3 modes = 108 rooms per class, plus the legacy keys; one room is ~0.5 KB of JSON.</summary>
+    /// <summary>
+    /// The sampler uses ~8 rooms per class with one weapon; a class of the older versions has at most 22 (2026-12-16), so a few
+    /// changes of weapon fit. A room is ~1 KB of JSON without the 1.15.0 fields.
+    /// </summary>
     public const int MaxRooms = 128;
 
     public static string RoomKey(string map, string cell, int monsterId, int weaponItemId) =>
@@ -456,6 +460,50 @@ public sealed class CapturedBenchRoom
     /// <summary>Fights per monster and own damage per 10 s over all monsters of the room.</summary>
     public CapturedFightStats Fights { get; set; } = new();
 
+    /// <summary>Keys of <see cref="ByActRef"/> (a class has at most 14 seen, weapon procs included) and of <see cref="DotByAura"/>.</summary>
+    public const int MaxSkills = 24, MaxDots = 16;
+
+    /// <summary>1.15.0: the results of the room per skill (additive, no schema change; null in older data).</summary>
+    public Dictionary<string, CapturedBenchSkill>? ByActRef { get; set; }
+
+    /// <summary>Uses and results left out because <see cref="ByActRef"/> was full.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long ByActRefDropped { get; set; }
+
+    /// <summary>1.15.0: the own DoT ticks of the room per attribution key (additive; null in older data).</summary>
+    public Dictionary<string, CapturedBenchDot>? DotByAura { get; set; }
+
+    /// <summary>Ticks left out because <see cref="DotByAura"/> was full.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long DotByAuraDropped { get; set; }
+
+    /// <summary>1.15.0: the ping of the uses that reached a monster here; null in older data.</summary>
+    public CapturedPing? Ping { get; set; }
+
+    /// <summary>The skill's record, or null when there is no place left (then <paramref name="events"/> are counted as dropped).</summary>
+    public CapturedBenchSkill? SkillFor(string actRef, long events)
+    {
+        ByActRef ??= new(StringComparer.Ordinal);
+        if (ByActRef.TryGetValue(actRef, out var skill))
+            return skill;
+        if (ByActRef.Count < MaxSkills)
+            return ByActRef[actRef] = new CapturedBenchSkill();
+        ByActRefDropped += events;
+        return null;
+    }
+
+    /// <summary>The same for a DoT attribution key.</summary>
+    public CapturedBenchDot? DotFor(string aura, long ticks)
+    {
+        DotByAura ??= new(StringComparer.Ordinal);
+        if (DotByAura.TryGetValue(aura, out var dot))
+            return dot;
+        if (DotByAura.Count < MaxDots)
+            return DotByAura[aura] = new CapturedBenchDot();
+        DotByAuraDropped += ticks;
+        return null;
+    }
+
     public void Add(CapturedBenchRoom o)
     {
         if (!string.IsNullOrEmpty(o.MonsterName))
@@ -474,6 +522,19 @@ public sealed class CapturedBenchRoom
         DotDamageSum += o.DotDamageSum;
         if (o.Fights != null)
             (Fights ??= new()).Add(o.Fights);
+        Ping = CapturedPing.Merge(Ping, o.Ping);
+        foreach (var (actRef, skill) in o.ByActRef ?? new())
+        {
+            if (skill != null)
+                SkillFor(actRef, skill.Events)?.Add(skill);
+        }
+        ByActRefDropped += o.ByActRefDropped;
+        foreach (var (aura, dot) in o.DotByAura ?? new())
+        {
+            if (dot != null)
+                DotFor(aura, dot.Ticks)?.Add(dot);
+        }
+        DotByAuraDropped += o.DotByAuraDropped;
     }
 
     /// <summary>Adds the rooms of <paramref name="src"/> to <paramref name="dst"/>, at most <see cref="MaxRooms"/> keys.</summary>

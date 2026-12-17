@@ -32,6 +32,10 @@ public sealed class SimulationRunOptions
     public string? ClassSpecsPath { get; init; }
     /// <summary>AQW Wiki class catalog (default: data\aqw_classes.json next to the AE calendar), for class categories.</summary>
     public string? ClassCatalogPath { get; init; }
+    /// <summary>The ping behind the captured attack paces, when the caller knows it better than this run's game data does.</summary>
+    public World.CapturePing? CapturePing { get; init; }
+    /// <summary>Simulates the ping that the class was captured with; none when the data does not tell it.</summary>
+    public bool PingAtCapture { get; init; }
     /// <summary>
     /// Frozen data snapshot (name under data\snapshots\ or folder path); overrides the scenario's <c>dataSnapshot</c>
     /// and every data path above.
@@ -316,6 +320,8 @@ public sealed class SimulationRunner
                                Path.Combine(Path.GetDirectoryName(FindDefaultCalendarPath())!, Data.AqwClassCatalog.DefaultFileName);
         ctx.ClassCatalog = Data.AqwClassCatalog.TryLoad(classCatalogPath);
         ctx.ClassCategories = ctx.ClassCatalog == null ? null : World.ClassCategoryIndex.FromCatalog(ctx.ClassCatalog);
+        ctx.CapturePing = options.CapturePing ?? new World.CapturePing(catalog.Captured);
+        ctx.PingAtCapture = options.PingAtCapture;
         ctx.World.ReloadClassMechanics();
 
         // Server list: the scenario's, else the snapshot's copy (never the live file), else data\servers.json.

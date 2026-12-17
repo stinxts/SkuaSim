@@ -84,6 +84,7 @@ public sealed partial class SimWorld
                 "after a move is not measured (at most about 1 s in the class sampler's sessions).");
         Target = null;
         AutoAttacking = false;
+        DropSentActions();
         ResetFight();
     }
 }

@@ -60,6 +60,10 @@ public sealed class SimContext
     public ClassCategoryIndex? ClassCategories { get; set; }
     /// <summary>The AQW Wiki class catalog (clone groups, <see cref="World.ClassClones"/>); null when the file is missing: no clone sharing.</summary>
     public SkuaSim.Core.Data.AqwClassCatalog? ClassCatalog { get; set; }
+    /// <summary>The ping behind the captured attack paces; used only with a simulated ping (world.pingMs).</summary>
+    public World.CapturePing CapturePing { get; set; } = new(null);
+    /// <summary>Simulates the ping that the class was captured with instead of <c>world.pingMs</c> (class-accuracy).</summary>
+    public bool PingAtCapture { get; set; }
     public string SkuaFlavor { get; }
     public ProxyHub Proxies { get; }
     public SimWorld World { get; }

@@ -849,7 +849,8 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
                     $"• Processed Packets: {_engine.SessionPacketsProcessed}\n" +
                     $"• Visited Maps: {_engine.SessionMapsVisited}\n" +
                     $"• Recorded Kills: {_engine.SessionKillsRecorded}\n" +
-                    $"• Recorded Drops: {_engine.SessionDropsRecorded}\n\n" +
+                    $"• Recorded Drops: {_engine.SessionDropsRecorded}\n" +
+                    $"• Ping (median of the last skill uses): {(_engine.CurrentPingMs is { } ping ? $"{ping} ms" : "not measured yet")}\n\n" +
                     $"Collector {CollectorInfo.Version}\nPrimary File:\n{store.PrimaryFilePath}";
 
                 Log($"[SkuaSim Collector] Maps={db.Maps.Count}, Monsters={db.Monsters.Count}, Kills={totalKills}, Items={db.Items.Count}, Shops={db.Shops.Count}, Quests={db.Quests.Count}, Classes={db.Classes.Count}, Procs={db.Procs.Count}, Collector={CollectorInfo.Version}");

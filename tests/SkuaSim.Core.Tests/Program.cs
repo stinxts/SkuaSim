@@ -38,7 +38,7 @@ internal static class CoreTests
         {
             var runner = new SimulationRunner(installation);
             FreezeLiveData(runner, tempDir);
-            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "sampler") // the class sampler v5 tests only (59-66)
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "sampler") // the class sampler tests only (59-66, 74-77)
             {
                 ClassSampleTests.Run(installation, runner, tempDir);
                 return 0;
@@ -55,6 +55,18 @@ internal static class CoreTests
                 TestAutoAttackAfterSkillAurasAndRules(runner, tempDir);
                 MeasuredExtrasTests.Run(installation, tempDir);
                 ClassFarmAccuracyTests.Run(installation, tempDir);
+                return 0;
+            }
+
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "range") // the skill range script test only (73)
+            {
+                SkillRangeScriptTests.Run(installation, runner, tempDir);
+                return 0;
+            }
+
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "ping") // the simulated network ping only (80-85)
+            {
+                PingTests.Run(installation, tempDir);
                 return 0;
             }
 
@@ -114,6 +126,8 @@ internal static class CoreTests
             ClassSampleTests.Run(installation, runner, tempDir);
             KpmTests.Run(runner, tempDir);
             ClassFarmAccuracyTests.Run(installation, tempDir);
+            SkillRangeScriptTests.Run(installation, runner, tempDir);
+            PingTests.Run(installation, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;

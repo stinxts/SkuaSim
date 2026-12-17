@@ -17,7 +17,7 @@ internal sealed class LocalAppDataScope : IDisposable
 }
 
 /// <summary>
-/// 59-66. The class sampler v5 (tools/skua/SkuaSim_ClassSample.cs, PLAN §3.2 item 16), run for real in the simulator. The
+/// 59-66 and 74-77. The class sampler v6 (tools/skua/SkuaSim_ClassSample.cs, PLAN §3.2 items 16 and 19), run for real in the simulator. The
 /// simulator runs one client at a time, so another client is a prepared record in the progress file, or (for the shared file
 /// itself) other processes. <c>SKUASIM_CORE_ONLY=sampler</c> runs only these.
 /// </summary>
@@ -25,21 +25,20 @@ internal static class ClassSampleTests
 {
     public const string ChildArg = "--class-sample-writer";
     private const string User = "SecretSampler", UserB = "OtherSecretOne", Ghost = "0123456789ab";
-    private const int Rank10Cp = 302_500; // CP of rank 10: units are keyed "class|rank|test" from the item's CP
+    private const int Rank10Cp = 302_500; // CP of rank 10: units are keyed "class|rank|fixed" from the item's CP
     private const int ChildUnits = 30;
     private const string Live = "2026-01-01T12:04:00Z", Expired = "2026-01-01T11:54:00Z"; // runs start at 12:00, a client counts for 5 min
 
     private sealed record Item(int Id, string Name, string Category, int? Range = null, string? Meta = null);
 
     // The test catalog: ItemRange is the iRng the client's item objects carry.
-    private static readonly Item Fixed = new(990701, "Zz Fixed Blade", "Sword", 3), Medium = new(990702, "Zz Medium Blade", "Sword", 33),
-        High = new(990703, "Zz High Blade", "Sword", 90), BankFixed = new(990704, "Zz Bank Dagger", "Dagger", 1),
-        BankMedium = new(990705, "Zz Bank Staff", "Staff", 38), LoreScroll = new(990706, "Zz Goblin Lore Scroll", "Staff", 0),
-        TempWeapon = new(990707, "Zz Temp Axe", "Axe", 0), MemberWeapon = new(990708, "Zz Member Axe", "Axe", 2),
-        BoostedSword = new(990709, "Zz Mighty Sword", "Sword", 34, "dmgAll:1.30"), BoostedHigh = new(990713, "Zz Mighty Polearm", "Polearm", 120, "dmgAll:1.51"),
+    private static readonly Item Fixed = new(990701, "Zz Fixed Blade", "Sword", 1), Medium = new(990702, "Zz Medium Blade", "Sword", 33),
+        High = new(990703, "Zz High Blade", "Sword", 90), BankFixed = new(990704, "Zz Bank Dagger", "Dagger", 0), LoreScroll = new(990706, "Zz Goblin Lore Scroll", "Staff", 0),
+        TempWeapon = new(990707, "Zz Temp Axe", "Axe", 0), MemberWeapon = new(990708, "Zz Member Axe", "Axe", 0),
+        BoostedSword = new(990709, "Zz Mighty Sword", "Sword", 34, "dmgAll:1.30"), BoostedFixed = new(990713, "Zz Mighty Polearm", "Polearm", 0, "dmgAll:1.51"),
         RaceHelm = new(990710, "Zz Undead Helm", "Helm", null, "Undead:1.20"), PlainHelm = new(990711, "Zz Plain Helm", "Helm"),
-        GoldCape = new(990712, "Zz Gold Cape", "Cape", null, "gold:1.30");
-    private static readonly Item[] Catalog = { Fixed, Medium, High, BankFixed, BankMedium, LoreScroll, TempWeapon, MemberWeapon, BoostedSword, BoostedHigh, RaceHelm, PlainHelm, GoldCape };
+        GoldCape = new(990712, "Zz Gold Cape", "Cape", null, "gold:1.30"), Genesis = new(578, "Genesis Sword", "Sword", 0);
+    private static readonly Item[] Catalog = { Fixed, Medium, High, BankFixed, LoreScroll, TempWeapon, MemberWeapon, BoostedSword, BoostedFixed, RaceHelm, PlainHelm, GoldCape, Genesis };
 
     private static string _dir = "", _data = "";
     private static SimulationRunner _runner = null!;
@@ -57,7 +56,7 @@ internal static class ClassSampleTests
     {
         _runner = runner;
         _installation = installation;
-        _dir = Path.Combine(tempDir, "class_sample_v5");
+        _dir = Path.Combine(tempDir, "class_sample_v6");
         Directory.CreateDirectory(_dir);
         using var local = new LocalAppDataScope(Path.Combine(_dir, "local"));
         _data = Path.Combine(_dir, "gamedata.json");
@@ -67,7 +66,16 @@ internal static class ClassSampleTests
             Items = Catalog.ToDictionary(i => i.Id.ToString(), i => new
             {
                 ID = i.Id, i.Name, i.Category, ItemGroup = i.Range != null ? "Weapon" : "None", ItemRange = i.Range, Meta = i.Meta ?? ""
-            })
+            }),
+            // As the Collector captured it.
+            Shops = new Dictionary<string, object>
+            {
+                ["16"] = new
+                {
+                    ID = 16, Name = "Free Player Shop", MapsSeen = new[] { "yulgar" },
+                    Items = new[] { new { ShopItemID = 671, ID = 578, Name = "Genesis Sword", Category = "Sword", Cost = 5000, Coins = false, Upgrade = false, Level = 1, MaxStack = 1, Quantity = 1 } }
+                }
+            }
         }));
         TestFullRun();
         TestWeaponChoice();
@@ -77,6 +85,10 @@ internal static class ClassSampleTests
         TestRotations();
         TestSeveralClients();
         TestAutoEnhance(tempDir);
+        TestGhostItem();
+        TestStoppedFight();
+        TestVersion5Progress();
+        TestRedo();
     }
 
     // ------------------------------------------------------------------ helpers
@@ -91,7 +103,7 @@ internal static class ClassSampleTests
         new() { Name = name, Category = "Class", Quantity = Rank10Cp, Equipped = equipped, Description = description };
 
     /// <summary>
-    /// A level 100 free account in battleon wearing Mage and the fixed weapon, the five maps of the script's target table as the
+    /// A level 100 free account in battleon wearing Mage and the fixed weapon, the maps of the script's target table as the
     /// Collector captured them (cells, MonMapIDs 1.. in list order), 1-minute phases, nobody dies unless a test says so.
     /// </summary>
     private static Scenario Make(string progress, double maxMinutes = 240, params (string Name, object Value)[] options)
@@ -100,20 +112,28 @@ internal static class ClassSampleTests
             new() { Name = name, Cell = cell, Id = id, Count = count, MaxHP = 50_000_000, Level = level };
         var s = new Scenario
         {
-            Name = "Class sample v5 test",
+            Name = "Class sample v6 test",
             Player = new PlayerSetup { Username = User, Level = 100, Gold = 0, IsMember = false, Class = "Mage", ClassRank = 10, InventorySlots = 40, BankSlots = 30, Invulnerable = true },
             Location = new LocationSetup { Map = "battleon", Cell = "Enter", Pad = "Spawn" },
-            Inventory = new() { Class("Mage", equipped: true), Gear(Fixed, equipped: true), Gear(Medium), Gear(High) },
+            Inventory = new() { Class("Mage", equipped: true), Gear(Fixed, equipped: true) },
             Bank = new(),
             Maps = new(StringComparer.OrdinalIgnoreCase)
             {
                 ["classhall"] = new MapSetup
                 {
                     Cells = new() { "Enter", "Wait", "r2", "r3", "r4", "r4c", "r4d", "r4e", "r4f", "r4g", "r4h", "Cut1", "Blank" },
-                    Monsters = new() { new() { Name = "Testing Dummy", Cell = "r4", Id = 4494, Count = 1, MaxHP = 100_000_000, Level = 75 } }
+                    Monsters = new()
+                    {
+                        new() { Name = "Testing Dummy", Cell = "r4", Id = 4494, Count = 1, MaxHP = 100_000_000, Level = 75 }, Mon("Mob Dummy", "r4d", 1, 5139),
+                        new() { Name = "Boss Dummy", Cell = "r4c", Id = 4495, Count = 1, MaxHP = 1_000_000, Level = 75 }
+                    }
                 },
                 ["swordhavenfalls"] = new MapSetup { Cells = new() { "Enter", "r10" }, Monsters = new() { Mon("Chaos Lord Alteon", "r10", 1) } },
                 ["icestormunder"] = new MapSetup { Cells = new() { "Enter", "r2" }, Monsters = new() { Mon("Frost Spirit", "r2", 15) } },
+                ["trygve"] = new MapSetup { Cells = new() { "Enter", "r2", "r3" }, Monsters = new() { Mon("Other Eagle", "r2", 5), Mon("Blood Eagle", "r3", 3, 4952) } },
+                ["towerofdoom10"] = new MapSetup { Cells = new() { "Enter", "r2", "r8" }, Monsters = new() { Mon("Other Dread", "r2", 21), Mon("Dreadroom", "r8", 3, 1534) } },
+                ["revenant"] = new MapSetup { Cells = new() { "Enter", "r2" }, Monsters = new() { Mon("Forgotten Soul", "r2", 4, 4152) } },
+                ["yulgar"] = new MapSetup { Cells = new() { "Enter" } },
                 ["alteonbattle"] = new MapSetup { Cells = new() { "Enter" }, Monsters = new() { Mon("ULTRA Alteon", "Enter", 1, level: 100) } },
                 ["sepulchurebattle"] = new MapSetup { Cells = new() { "Enter" }, Monsters = new() { Mon("ULTRA Sepulchure", "Enter", 1, level: 100) } },
             },
@@ -127,6 +147,7 @@ internal static class ClassSampleTests
     }
 
     /// <summary>Only the solo phase (the cheapest run that still claims, wears and fights).</summary>
+    private static readonly string[] Farms = { "farm-icestormunder", "farm-trygve", "farm-towerofdoom10", "farm-revenant" };
     private static readonly (string, object)[] SoloOnly = { ("FarmPhase", false), ("HardPhase", false), ("RegenPhase", false) };
 
     private static (SimulationReport Report, string Logs) Sim(Scenario s, string? script = null, string? trace = null)
@@ -166,15 +187,15 @@ internal static class ClassSampleTests
 
     // ------------------------------------------------------------------ 59
 
-    /// <summary>One account, 3 classes (one in the bank): 3 weapon tests x (solo, farm, hard) + HP/mana once; then a resume.</summary>
+    /// <summary>One account, 3 classes (one in the bank): solo, 4 farm rooms, hard, HP/mana; then a resume.</summary>
     private static void TestFullRun()
     {
-        Console.WriteLine("59. Testing the class sampler v5: a full run of one account with 3 classes, records, resume, Rest packets, no long idle...");
+        Console.WriteLine("59. Testing the class sampler v6: a full run of one account with 3 classes, records, resume, Rest packets, no long idle...");
         var source = File.ReadAllText(Script);
         // Every map of the target table must be a Collector bench map, or its fights never reach the bench rooms.
-        var maps = Regex.Matches(source, "new\\(\"(?:solo|farm|hard)\", \"([a-z0-9]+)\"").Select(m => m.Groups[1].Value).Distinct().ToList();
-        Assert(maps.Count == 5 && maps.All(m => SkuaSim.Collector.Models.CapturedBenchRoom.BenchMaps.Contains(m)),
-            $"The 5 target maps of the script must all be Collector bench maps: {string.Join(",", maps)}");
+        var maps = Regex.Matches(source, "new\\(\"(?:solo|farm|hard|regen)\", \"([a-z0-9]+)\"").Select(m => m.Groups[1].Value).Distinct().ToList();
+        Assert(maps.Count == 8 && maps.All(m => SkuaSim.Collector.Models.CapturedBenchRoom.BenchMaps.Contains(m)),
+            $"The 8 target maps of the script must all be Collector bench maps: {string.Join(",", maps)}");
 
         // Probe: Rest packets on before the run, logged by a stop handler subscribed after the script's own ones.
         const string reads = "_restPackets = Bot.Options.RestPackets;", subscribes = "Bot.Events.ScriptStopping += RestoreRestPackets;";
@@ -190,33 +211,32 @@ internal static class ClassSampleTests
         var (report, logs) = Done(s, probe, trace);
         var file = Load(Progress(s));
         var phases = Phases(file);
-        Assert(logs.Contains("Version 5.1: 3 classes, 3 to do; 10 phases of 1 min per class") && logs.Contains("[ClassSample] All classes sampled."),
+        Assert(logs.Contains("Version 6.0: 3 classes, 3 to do; 21 phases of 1 min left") && logs.Contains("[ClassSample] All classes sampled."),
             $"Plan and end are logged:\n{logs}");
-        var expected = new[] { "Mage", "Rogue", "Warrior" }.SelectMany(c => new[] { ("fixed", Fixed), ("medium", Medium), ("high", High) }
-            .SelectMany(t => (t.Item1 == "fixed" ? new[] { "solo", "farm", "hard", "regen" } : new[] { "solo", "farm", "hard" }).Select(p => (Key: $"{c}|10|{t.Item1}/{p}", Tier: t.Item1, Weapon: t.Item2)))).ToList();
-        Assert(expected.Count == 30 && phases.Count == 30 && expected.All(e => phases.ContainsKey(e.Key)),
-            $"30 phase records (3 classes x (3 tests x 3 + 1)): {string.Join(", ", phases.Keys)}");
-        foreach (var (key, tier, weapon) in expected)
+        var expected = new[] { "Mage", "Rogue", "Warrior" }.SelectMany(c => Farms.Prepend("solo").Append("hard").Append("regen").Select(p => $"{c}|10|fixed/{p}")).ToList();
+        Assert(phases.Count == 21 && expected.All(phases.ContainsKey), $"21 phase records (3 classes x 7): {string.Join(", ", phases.Keys)}");
+        foreach (var key in expected)
         {
             var r = phases[key];
-            Assert((string?)r["status"] == "done" && (string?)r["tier"] == tier && (int?)r["weaponId"] == weapon.Id && (int?)r["weaponRange"] == weapon.Range &&
+            Assert((string?)r["status"] == "done" && (int?)r["weaponId"] == Fixed.Id && (int?)r["weaponRange"] == Fixed.Range &&
                    r["target"] != null && r["mode"] != null && (int?)r["seconds"] >= (key.EndsWith("/regen") ? 1 : 60) && r["deaths"] != null && r["startUtc"] != null && r["endUtc"] != null,
-                $"{key}: done, with tier, weapon ID, iRng, target, mode, time and deaths: {r.ToJsonString()}");
+                $"{key}: done, with weapon ID, iRng, target, mode, time and deaths: {r.ToJsonString()}");
         }
-        // Every class does its three weapon tests before the next class starts.
+        Assert(!logs.Contains("No damage for"), $"No fight stopped:\n{logs}");
+        Assert((string?)phases["Mage|10|fixed/regen"]["target"] == "Boss Dummy" && (string?)phases["Mage|10|fixed/regen"]["cell"] == "r4c", "HP and mana return is not in the Testing Dummy's room");
+        // A class is finished before the next one starts.
         var order = phases.Values.OrderBy(r => (string)r["startUtc"]!, StringComparer.Ordinal).Select(r => phases.First(p => p.Value == r).Key.Split('/')[0]).ToList();
         var units = order.Where((u, i) => i == 0 || order[i - 1] != u).ToList();
-        Assert(units.SequenceEqual(new[] { "Mage", "Rogue", "Warrior" }.SelectMany(c => new[] { $"{c}|10|fixed", $"{c}|10|medium", $"{c}|10|high" })),
-            $"All weapons of a class before the next class: {string.Join(", ", units)}\n{logs}");
+        Assert(units.SequenceEqual(new[] { "Mage|10|fixed", "Rogue|10|fixed", "Warrior|10|fixed" }), $"One class after the other: {string.Join(", ", units)}\n{logs}");
         var regen = phases["Mage|10|fixed/regen"]["steps"]!.AsObject();
         Assert(regen.Select(p => p.Key).SequenceEqual(new[] { "autoOnly", "combatNoAttack", "idle", "manualRest", "restPackets" }) &&
                regen.All(p => (string?)p.Value!["end"] is "time" or "full"), $"The HP/mana phase has its 5 steps: {regen.ToJsonString()}");
         Assert(logs.Contains("PROBE rest=True"), $"Rest packets are back on after every stop handler:\n{logs}");
         Assert(WornClass(report, "Mage") && Worn(report, Fixed.Id), "The class and weapon worn before the run are back on");
-        Assert(!report.EndScenario!.Inventory.Any(i => i.Id is 990702 or 990703 && i.Equipped), "Only the original weapon is worn at the end");
         Assert(file["clients"] == null, $"The client's record is gone at the end: {file["clients"]?.ToJsonString()}");
-        var rooms = Regex.Matches(logs, @"Joined (classhall|icestormunder|alteonbattle)-(\d{6})\.").Count;
-        Assert(rooms >= 3, $"Every phase is in a private room map-<6 digits>:\n{logs}");
+        var rooms = Regex.Matches(logs, @"Joined (classhall|icestormunder|trygve|towerofdoom10|revenant|alteonbattle)-(\d{6})\.").Count;
+        Assert(rooms >= 3 * 6, // solo stays in the /classhall room where the gear was changed
+             $"Every phase is in a private room map-<6 digits>:\n{logs}");
 
         // 9. No step stands still (watchdogs restart a client after 300 s): outside a fight (from an attack until the skills stop,
         // a join or a target cancel; the trace does not list each hit) no 60 s of virtual time pass without an action or event.
@@ -238,51 +258,61 @@ internal static class ClassSampleTests
 
         // Resume: everything is done, nothing is claimed or fought again.
         var again = Make(Progress(s));
-        again.Inventory = report.EndScenario.Inventory;
+        again.Inventory = report.EndScenario!.Inventory;
         again.Bank = report.EndScenario.Bank;
         var (resumed, logs2) = Done(again);
         Assert(logs2.Contains("3 classes, 0 to do") && logs2.Contains("All classes sampled.") && !logs2.Contains("claimed by this client") && resumed.VirtualDuration < TimeSpan.FromMinutes(2),
             $"A second run skips everything done:\n{logs2}");
-        Console.WriteLine($"   OK: 30 phases with tier/weapon/iRng/target/mode/time/deaths, gear back, Rest packets back, longest idle {longest.Gap / 1000.0:0.#} s, resume skipped all, maps {string.Join(",", maps)}");
+        Console.WriteLine($"   OK: 21 phases with weapon/iRng/target/mode/time/deaths, gear back, Rest packets back, longest idle {longest.Gap / 1000.0:0.#} s, resume skipped all, maps {string.Join(",", maps)}");
     }
 
     // ------------------------------------------------------------------ 60
 
     private static void TestWeaponChoice()
     {
-        Console.WriteLine("60. Testing the class sampler's weapon tests: fixed/medium/high by iRng, inventory and bank, never lore scrolls or unwearable items...");
-        var s = Make(At("weapons.json"), 240, SoloOnly);
-        s.Inventory.AddRange(new[] { Gear(LoreScroll), Gear(MemberWeapon), Gear(BoostedSword), Gear(BoostedHigh) });
+        Console.WriteLine("60. Testing the class sampler's weapon: unboosted iRng 0-1 from the inventory or bank, else Genesis Sword is bought...");
+        Scenario With(string name, int gold, Item worn, params Item[] more)
+        {
+            var s = Make(At(name), 240, SoloOnly);
+            s.Player.Gold = gold;
+            s.Inventory = new() { Class("Mage", equipped: true), Gear(worn, equipped: true) };
+            s.Inventory.AddRange(more.Select(i => Gear(i)));
+            return s;
+        }
+        int? WeaponOf(Scenario s) => (int?)Phases(Load(Progress(s))).GetValueOrDefault("Mage|10|fixed/solo")?["weaponId"];
+
+        var s = With("weapons.json", 0, Medium, Fixed, High, LoreScroll, MemberWeapon, BoostedFixed);
         s.Inventory.Add(new ItemSetup { Name = TempWeapon.Name, Id = TempWeapon.Id, Category = TempWeapon.Category, Temp = true });
         s.Inventory.Single(i => i.Id == MemberWeapon.Id).Member = true;
-        s.Bank!.AddRange(new[] { Gear(BankFixed), Gear(BankMedium) });
+        s.Bank!.Add(Gear(BankFixed));
         var (report, logs) = Done(s);
-        var phases = Phases(Load(Progress(s)));
-        int WeaponOf(string tier) => (int)phases[$"Mage|10|{tier}/solo"]["weaponId"]!;
-        Assert(WeaponOf("fixed") == BankFixed.Id && WeaponOf("medium") == Medium.Id && WeaponOf("high") == High.Id,
-            $"fixed = lowest iRng (bank, 1), medium = nearest 35 unboosted (33, not the boosted 34), high = highest unboosted (90, not the boosted 120): " +
-            $"{WeaponOf("fixed")}/{WeaponOf("medium")}/{WeaponOf("high")}\n{logs}");
-        var never = new[] { LoreScroll, TempWeapon, MemberWeapon };
-        Assert(never.All(w => !logs.Contains(w.Name) && phases.Values.All(r => (int?)r["weaponId"] != w.Id)), $"Lore scrolls, temporary and member-only weapons are never chosen:\n{logs}");
-        var bank = report.EndScenario!.Bank!;
-        Assert(bank.Any(i => i.Id == BankFixed.Id) && bank.Any(i => i.Id == BankMedium.Id) && !report.EndScenario.Inventory.Any(i => i.Id is 990704 or 990705) && Worn(report, Fixed.Id),
-            $"Bank weapons are back in the bank, the original weapon is worn:\n{logs}");
+        Assert(WeaponOf(s) == BankFixed.Id && logs.Contains("Weapon for all classes: Zz Bank Dagger (iRng 0)."), $"The lowest iRng is used (bank, 0): {WeaponOf(s)}\n{logs}");
+        Assert(new[] { LoreScroll, TempWeapon, MemberWeapon, BoostedFixed }.All(w => !logs.Contains(w.Name)), $"Lore scrolls, temporary, member-only and boosted weapons are never chosen:\n{logs}");
+        Assert(report.EndScenario!.Bank!.Any(i => i.Id == BankFixed.Id) && report.EndScenario.Inventory.All(i => i.Id != BankFixed.Id) && Worn(report, Medium.Id),
+            $"The bank weapon is back in the bank, the original weapon is worn:\n{logs}");
 
-        // Bank off: the inventory's lowest range is the fixed weapon.
-        var noBank = Make(At("weapons_nobank.json"), 240, SoloOnly.Append(("BankWeapons", (object)false)).ToArray());
+        var noBank = With("weapons_nobank.json", 0, Medium, Fixed);
+        noBank.Options["BankWeapons"] = System.Text.Json.JsonSerializer.SerializeToElement(false);
         noBank.Bank!.Add(Gear(BankFixed));
         Done(noBank);
-        Assert((int)Phases(Load(Progress(noBank)))["Mage|10|fixed/solo"]["weaponId"]! == Fixed.Id, "With bank weapons off the bank is not used");
+        Assert(WeaponOf(noBank) == Fixed.Id, "With bank weapons off the bank is not used");
 
-        // A missing range skips only that test.
-        var onlyFixed = Make(At("weapons_fixed.json"), 240, SoloOnly);
-        onlyFixed.Inventory.RemoveAll(i => i.Id is 990702 or 990703);
-        var (_, logs3) = Done(onlyFixed);
-        var keys = Phases(Load(Progress(onlyFixed))).Keys.ToList();
-        Assert(logs3.Contains("No medium weapon (iRng 20 to 60, nearest 35)") && logs3.Contains("No high weapon (iRng 80 or more, the highest)") &&
-               keys.SequenceEqual(new[] { "Mage|10|fixed/solo" }) && logs3.Contains("All classes sampled (no weapon for the medium and high weapon tests: skipped)."),
-            $"A missing weapon range skips only that test (and the class is not finished): {string.Join(",", keys)}\n{logs3}");
-        Console.WriteLine("   OK: bank fixed weapon, unboosted medium/high preferred, lore scroll/temp/member never chosen, bank weapons banked again, bank off respected, missing ranges skipped");
+        // Only a boosted one with fixed damage: never used, the shop's is bought and stays after the run.
+        var buyer = With("weapons_buy.json", 6_000, BoostedFixed, Medium);
+        var (bought, buyLogs) = Done(buyer);
+        Assert(WeaponOf(buyer) == Genesis.Id && bought.EndScenario!.Player.Gold == 1_000 && buyLogs.Contains("costs 5,000 gold: buying it.") && !buyLogs.Contains("STOPPED") &&
+               bought.EndScenario.Inventory.Any(i => i.Id == Genesis.Id) && Worn(bought, BoostedFixed.Id) && buyLogs.Contains("All classes sampled."),
+            $"Genesis Sword is bought, used and kept: weapon {WeaponOf(buyer)}, gold {bought.EndScenario!.Player.Gold}\n{buyLogs}");
+
+        var poor = With("weapons_poor.json", 4_999, BoostedFixed, Medium);
+        var (poorRun, poorLogs) = Done(poor);
+        Assert(poorLogs.Contains("STOPPED:") && poorLogs.Contains("costs 5,000 gold: 4,999 left.") && WeaponOf(poor) == null && poorRun.EndScenario!.Player.Gold == 4_999 && Worn(poorRun, BoostedFixed.Id),
+            $"Without the gold it stops before any fight:\n{poorLogs}");
+        var full = With("weapons_full.json", 6_000, BoostedFixed, Medium);
+        full.Player.InventorySlots = full.Inventory.Count;
+        var (fullRun, fullLogs) = Done(full);
+        Assert(fullLogs.Contains("STOPPED:") && fullLogs.Contains("the inventory is full.") && WeaponOf(full) == null && fullRun.EndScenario!.Player.Gold == 6_000, $"Without a free slot it stops:\n{fullLogs}");
+        Console.WriteLine("   OK: bank weapon with iRng 0, boosted/lore scroll/temp/member never chosen, bank off respected, Genesis Sword bought and kept, stopped without gold or slot");
     }
 
     // ------------------------------------------------------------------ 61
@@ -292,7 +322,7 @@ internal static class ClassSampleTests
         Console.WriteLine("61. Testing the class sampler started in a house: gear is changed only in a private /classhall room...");
         var s = Make(At("house.json"), 240, SoloOnly);
         s.Location = new LocationSetup { Map = "house", Cell = "Enter", Pad = "Spawn" };
-        s.Inventory.Add(Class("Rogue"));
+        s.Inventory = new() { Class("Mage", equipped: true), Gear(Medium, equipped: true), Gear(Fixed), Class("Rogue") };
         var trace = At("house.trace.jsonl");
         var (_, logs) = Done(s, trace: trace);
         string map = "";
@@ -336,7 +366,9 @@ internal static class ClassSampleTests
         Assert(account.Value!["wornBefore"] == null, "The remembered gear is forgotten once it is back");
 
         // A stop in the middle of a phase: the stop handler puts everything back.
-        var (stopped, logsStop) = Sim(Boosted("boosted_stop.json", 2));
+        var stop = Boosted("boosted_stop.json", 2);
+        stop.Options["MinutesPerPhase"] = System.Text.Json.JsonSerializer.SerializeToElement(3);
+        var (stopped, logsStop) = Sim(stop);
         Assert(stopped.Outcome == SimulationOutcome.LimitReached && AllBack(stopped) && logsStop.Contains("The gear worn before the run is back on."),
             $"After a stop every slot and the class are back ({stopped.Outcome}):\n{logsStop}");
         Assert(Phases(Load(At("boosted_stop.json"))).Values.Any(r => (string?)r["status"] == "partial"), "The phase stopped in the middle is saved as partial");
@@ -351,7 +383,7 @@ internal static class ClassSampleTests
         var (recovered, logsKilled) = Done(killed);
         Assert(logsKilled.Contains("An earlier run did not finish: putting its gear back first.") && AllBack(recovered),
             $"A killed run's gear is put back by the next run:\n{logsKilled}");
-        Console.WriteLine("   OK: race helm swapped, gold cape kept, unboosted medium weapon used, all back after the end, a stop and a killed run");
+        Console.WriteLine("   OK: race helm swapped, gold cape kept, all back after the end, a stop and a killed run");
     }
 
     // ------------------------------------------------------------------ 63
@@ -362,36 +394,27 @@ internal static class ClassSampleTests
         string[] Targets(string cls, string name, Action<Scenario>? change = null)
         {
             var s = Make(At(name), 240, ("RegenPhase", false));
-            s.Inventory.RemoveAll(i => i.Id is 990702 or 990703);
             (s.Inventory[0].Name, s.Player.Class) = (cls, cls);
+            if (name != "targets_plain.json")
+                s.Options["FarmPhase"] = System.Text.Json.JsonSerializer.SerializeToElement(false);
             change?.Invoke(s);
             Done(s);
             return Phases(Load(Progress(s))).OrderBy(p => p.Key).Select(p => $"{p.Key.Split('/')[1]}:{p.Value["target"]}:{p.Value["status"]}").ToArray();
         }
         var plain = Targets("Mage", "targets_plain.json");
-        Assert(plain.SequenceEqual(new[] { "farm:Frost Spirits:done", "hard:ULTRA Alteon:done", "solo:Testing Dummy:done" }), "No bonus: " + string.Join(", ", plain));
+        Assert(plain.SequenceEqual(new[] { "farm-icestormunder:Frost Spirits:done", "farm-revenant:Forgotten Souls:done", "farm-towerofdoom10:Dreadrooms:done", "farm-trygve:Blood Eagles:done", "hard:ULTRA Alteon:done", "solo:Testing Dummy:done" }), "No bonus: " + string.Join(", ", plain));
         // Real class names: the bonus is in a passive, which the class item does not show.
         foreach (var name in new[] { "Dragonslayer", "Dragonslayer General" })
         {
             var dragon = Targets(name, $"targets_{name.Replace(" ", "")}.json");
-            Assert(dragon.SequenceEqual(new[] { "farm:Frost Spirits:done", "hard:ULTRA Alteon:done", "solo:Chaos Lord Alteon:done" }), $"{name} (Dragonkin): " + string.Join(", ", dragon));
+            Assert(dragon.SequenceEqual(new[] { "hard:ULTRA Alteon:done", "solo:Chaos Lord Alteon:done" }), $"{name} (Dragonkin): " + string.Join(", ", dragon));
         }
         var human = Targets("PaladinSlayer", "targets_human.json");
-        Assert(human.SequenceEqual(new[] { "farm:Frost Spirits:done", "hard:ULTRA Sepulchure:done", "solo:Testing Dummy:done" }), "PaladinSlayer (Human): " + string.Join(", ", human));
+        Assert(human.SequenceEqual(new[] { "hard:ULTRA Sepulchure:done", "solo:Testing Dummy:done" }), "PaladinSlayer (Human): " + string.Join(", ", human));
 
-        // Version 5 sent Dragonslayer to the Testing Dummy: only that phase is done again, and its record is replaced.
-        var redoPath = At("targets_redo.json");
-        JsonObject Old(string target) => new() { ["status"] = "done", ["seconds"] = 60, ["target"] = target, ["startUtc"] = "old" };
-        File.WriteAllText(redoPath, new JsonObject { ["entries"] = new JsonObject { ["Dragonslayer|10|fixed"] = new JsonObject { ["phases"] = new JsonObject
-            { ["solo"] = Old("Testing Dummy"), ["farm"] = Old("Frost Spirits"), ["hard"] = Old("ULTRA Alteon") } } } }.ToJsonString());
-        Targets("Dragonslayer", "targets_redo.json");
-        var redone = Phases(Load(redoPath));
-        Assert((string?)redone["Dragonslayer|10|fixed/solo"]["target"] == "Chaos Lord Alteon" && (string?)redone["Dragonslayer|10|fixed/solo"]["startUtc"] != "old" &&
-               (string?)redone["Dragonslayer|10|fixed/farm"]["startUtc"] == "old" && (string?)redone["Dragonslayer|10|fixed/hard"]["startUtc"] == "old",
-            "Only the fight against the wrong target is done again: " + string.Join("; ", redone.Select(p => $"{p.Key} {p.Value["target"]} {p.Value["startUtc"]}")));
         // The boss is not where the table says: logged, skipped, the other phases run.
         var missing = Targets("Mage", "targets_missing.json", s => s.Maps["alteonbattle"].Monsters[0].Cell = "Elsewhere");
-        Assert(missing.SequenceEqual(new[] { "farm:Frost Spirits:done", "hard:ULTRA Alteon:skipped", "solo:Testing Dummy:done" }), "Unreachable: " + string.Join(", ", missing));
+        Assert(missing.SequenceEqual(new[] { "hard:ULTRA Alteon:skipped", "solo:Testing Dummy:done" }), "Unreachable: " + string.Join(", ", missing));
         var reason = (string?)Phases(Load(At("targets_missing.json")))["Mage|10|fixed/hard"]["reason"];
         Assert(reason?.Contains("not in cell Enter") == true, $"The reason is recorded: {reason}");
 
@@ -399,14 +422,13 @@ internal static class ClassSampleTests
         var mortal = Make(At("targets_death.json"), 240, ("RegenPhase", false), ("SoloPhase", false), ("FarmPhase", false));
         mortal.Player.Invulnerable = false;
         mortal.Player.Level = 1;
-        mortal.Inventory.RemoveAll(i => i.Id is 990702 or 990703);
         var (deathRun, deathLogs) = Done(mortal);
         var hard = Phases(Load(Progress(mortal)))["Mage|10|fixed/hard"];
         var died = deathRun.Deaths > 0;
         if (died)
             Assert((int?)hard["deaths"] == 1 && hard["firstDeathSeconds"] != null && (string?)hard["status"] == "done" && ((string?)hard["reason"])!.StartsWith("died after"),
                 $"The hard phase ends at the first death: {hard.ToJsonString()}\n{deathLogs}");
-        Console.WriteLine($"   OK: dummy/spirits/Alteon, Chaos Lord Alteon for the Dragonslayers, Sepulchure for PaladinSlayer, wrong target done again, unreachable skipped{(died ? $", hard phase ended at a death after {hard["firstDeathSeconds"]} s" : ", (the level 1 player did not die: death check not exercised)")}");
+        Console.WriteLine($"   OK: dummy/spirits/Alteon, Chaos Lord Alteon for the Dragonslayers, Sepulchure for PaladinSlayer, 4 farm rooms, unreachable skipped{(died ? $", hard phase ended at a death after {hard["firstDeathSeconds"]} s" : ", (the level 1 player did not die: death check not exercised)")}");
     }
 
     // ------------------------------------------------------------------ 64
@@ -434,14 +456,13 @@ internal static class ClassSampleTests
             return;
         }
         var s = Make(At("rotations.json"), 240, ("RegenPhase", false), ("HardPhase", false));
-        s.Inventory.RemoveAll(i => i.Id is 990702 or 990703);
         s.Inventory.AddRange(new[] { Class(withFarm), Class(baseOnly) });
         var (_, logs) = Done(s);
         var phases = Phases(Load(Progress(s)));
         string Mode(string c, string p) => (string)phases[$"{c}|10|fixed/{p}"]["mode"]!;
-        Assert(Mode(withFarm, "solo") == "Base" && Mode(withFarm, "farm") == "Farm" && Mode(baseOnly, "solo") == "Base" && Mode(baseOnly, "farm") == "Base",
-            $"{withFarm}: Base/Farm, {baseOnly}: Base/Base: {Mode(withFarm, "solo")}/{Mode(withFarm, "farm")}, {Mode(baseOnly, "solo")}/{Mode(baseOnly, "farm")}");
-        Assert(logs.Contains($"{withFarm} (rank 10), fixed weapon, farm: Frost Spirits") && logs.Contains("s, Farm rotation."), $"The mode is logged:\n{logs}");
+        Assert(Mode(withFarm, "solo") == "Base" && Mode(withFarm, "farm-revenant") == "Farm" && Mode(baseOnly, "solo") == "Base" && Mode(baseOnly, "farm-revenant") == "Base",
+            $"{withFarm}: Base/Farm, {baseOnly}: Base/Base: {Mode(withFarm, "solo")}/{Mode(withFarm, "farm-revenant")}, {Mode(baseOnly, "solo")}/{Mode(baseOnly, "farm-revenant")}");
+        Assert(logs.Contains($"{withFarm} (rank 10), farm-icestormunder: Frost Spirits") && logs.Contains("s, Farm rotation."), $"The mode is logged:\n{logs}");
         Console.WriteLine($"   OK: {withFarm} solo Base / farm Farm, {baseOnly} Base everywhere ({Path.GetFileName(skills)})");
     }
 
@@ -454,7 +475,6 @@ internal static class ClassSampleTests
         {
             var s = Make(At(name), 240, SoloOnly.Concat(options).ToArray());
             s.Player.Username = user;
-            s.Inventory.RemoveAll(i => i.Id is 990702 or 990703);
             s.Inventory.Add(Class("Rogue"));
             return s;
         }
@@ -464,33 +484,29 @@ internal static class ClassSampleTests
 
         // A live client holds Mage: this one does Rogue only and leaves Mage to it.
         var held = At("held.json");
-        File.WriteAllText(held, new JsonObject { ["clients"] = new JsonObject { [Ghost] = Client("someone", Live, "Mage|10|fixed") } }.ToJsonString());
+        File.WriteAllText(held, new JsonObject { ["clients"] = new JsonObject { [Ghost] = Client("someone", Live, "Mage|10") } }.ToJsonString());
         var (_, logs1) = Done(Two("held.json"));
-        Assert(logs1.Contains("Mage / 10 is being sampled by another client; left to it.") && logs1.Contains("Rogue (rank 10): claimed by this client; weapon tests: fixed.") &&
+        Assert(logs1.Contains("Mage / 10 is being sampled by another client; left to it.") && logs1.Contains("Rogue (rank 10): claimed by this client; phases: solo.") &&
                !logs1.Contains("Mage (rank 10): claimed") && Status(held, "Rogue|10|fixed") == "done" && Status(held, "Mage|10|fixed") == "-" &&
-               logs1.Contains("Nothing left for this client (no weapon for the medium and high weapon tests: skipped). Not finished yet (held by other clients or skipped): Mage.") && Load(held)["clients"]?[Ghost] != null,
+               logs1.Contains("Nothing left for this client. Not finished yet (held by other clients or skipped): Mage.") && Load(held)["clients"]?[Ghost] != null,
             $"Two clients never hold the same class:\n{logs1}");
-        // The same with a claim of the whole class, as this version writes it.
-        var whole = At("held_class.json");
-        File.WriteAllText(whole, new JsonObject { ["clients"] = new JsonObject { [Ghost] = Client("someone", Live, "Mage|10") } }.ToJsonString());
-        Assert(Done(Two("held_class.json")).Logs.Contains("Mage / 10 is being sampled by another client; left to it.") && Status(whole, "Mage|10|fixed") == "-", "A claimed class is held for all its weapon tests");
         // That client stopped: its claim expires and this one finishes Mage.
         var file = Load(held);
         file["clients"]![Ghost]!["utc"] = Expired;
         File.WriteAllText(held, file.ToJsonString());
         var (_, logs2) = Done(Two("held.json"));
-        Assert(logs2.Contains("Mage / 10 / fixed is free again: the client that had it no longer runs.") && Status(held, "Mage|10|fixed") == "done" &&
+        Assert(logs2.Contains("Mage / 10 is free again: the client that had it no longer runs.") && Status(held, "Mage|10|fixed") == "done" &&
                logs2.Contains("All classes sampled") && Load(held)["clients"] == null, $"An abandoned claim expires:\n{logs2}");
 
         // Order: the class this account started, then the untouched one, then the one another account left unfinished.
-        var turns = Two("turns.json");
-        turns.Inventory.AddRange(new[] { Gear(Medium), Class("Warrior") });
+        var turns = Two("turns.json", User, ("HardPhase", true));
+        turns.Inventory.Add(Class("Warrior"));
         JsonObject Started(string account) => new() { ["phases"] = new JsonObject { ["solo"] = new JsonObject { ["status"] = "done", ["seconds"] = 60, ["account"] = account } } };
         var me = file["accounts"]!.AsObject().Select(a => a.Key).Concat(Load(held)["accounts"]!.AsObject().Select(a => a.Key)).First(k => k.Length == 12);
         File.WriteAllText(At("turns.json"), new JsonObject { ["entries"] = new JsonObject { ["Mage|10|fixed"] = Started("someone"), ["Warrior|10|fixed"] = Started(me) } }.ToJsonString());
         var (_, logsTurns) = Done(turns);
-        var claims = Regex.Matches(logsTurns, @"(\w+) \(rank 10\): claimed by this client; weapon tests: ([a-z, ]+)\.").Select(m => $"{m.Groups[1].Value}:{m.Groups[2].Value}").ToList();
-        Assert(claims.SequenceEqual(new[] { "Warrior:medium", "Rogue:fixed, medium", "Mage:medium" }), $"Own class first, another account's last: {string.Join("; ", claims)}\n{logsTurns}");
+        var claims = Regex.Matches(logsTurns, @"(\w+) \(rank 10\): claimed by this client; phases: ([a-z, ]+)\.").Select(m => $"{m.Groups[1].Value}:{m.Groups[2].Value}").ToList();
+        Assert(claims.SequenceEqual(new[] { "Warrior:hard", "Rogue:solo, hard", "Mage:hard" }), $"Own class first, another account's last: {string.Join("; ", claims)}\n{logsTurns}");
 
         // Another account: what the first did is skipped, unless "Repeat classes other accounts already did" is on (once).
         var (_, logsB) = Done(Two("held.json", UserB));
@@ -508,7 +524,7 @@ internal static class ClassSampleTests
             if (marker)
                 f["startedOverUtc"] = "2026-01-01T11:58:00Z";
             if (other)
-                f["clients"] = new JsonObject { [Ghost] = Client("someone", Live, "Rogue|10|fixed") };
+                f["clients"] = new JsonObject { [Ghost] = Client("someone", Live, "Rogue|10") };
             File.WriteAllText(path, f.ToJsonString());
         }
         var group = At("group.json");
@@ -642,7 +658,6 @@ internal static class ClassSampleTests
         (SimulationReport Report, string Logs) Run(string name, int gold, bool enhance)
         {
             var s = Make(At(name), 240, SoloOnly.Append(("AutoEnhance", (object)enhance)).ToArray());
-            s.Inventory.RemoveAll(i => i.Id is 990702 or 990703);
             s.Player.Gold = gold;
             foreach (var i in s.Inventory)
                 (i.EnhancementPatternID, i.EnhancementLevel) = (1, 1);
@@ -661,5 +676,169 @@ internal static class ClassSampleTests
         var off = Run("enhance_off.json", 5_000, false);
         Assert(off.Report.EndScenario!.Player.Gold == 5_000 && Level(off.Report, Fixed.Id) == 1 && off.Logs.Contains("All classes sampled"), $"Off: nothing is spent:\n{off.Logs}");
         Console.WriteLine($"   OK: enhanced for {50_000_000 - rich.Report.EndScenario!.Player.Gold:N0} gold, stopped without gold before any phase, off = untouched");
+    }
+
+    // ------------------------------------------------------------------ 74
+
+    private static void TestGhostItem()
+    {
+        Console.WriteLine("74. Testing that the class sampler ignores CoreBots' ghost items (/revenant)...");
+        // As CoreBots' GhostItem makes them; the first is the one Core.Join adds for /revenant, here in the worst case, as a class.
+        ItemSetup Ghosted(int id, string name, string category) => new() { Id = id, Name = name, Category = category, Quantity = Rank10Cp, Description = "A Ghost Item that mimics Item ID: " + id };
+        var s = Make(At("ghost.json"), 240, SoloOnly.Append(("FarmPhase", (object)true)).ToArray());
+        s.Inventory = new() { Class("Mage", equipped: true), Gear(Medium, equipped: true), Gear(RaceHelm, equipped: true), Gear(Fixed),
+            Ghosted(47465, "Revenant Map Bypass", "Class"), Ghosted(BankFixed.Id, BankFixed.Name, BankFixed.Category), Ghosted(PlainHelm.Id, PlainHelm.Name, PlainHelm.Category) };
+        var before = s.Inventory.Count;
+        var (report, logs) = Done(s);
+        var phases = Phases(Load(Progress(s)));
+        Assert(logs.Contains("1 classes, 1 to do") && phases.Count == 5 && phases.Values.All(r => (string?)r["status"] == "done" && (int?)r["weaponId"] == Fixed.Id) &&
+               !logs.Contains("Revenant Map Bypass") && !logs.Contains(BankFixed.Name) && logs.Contains("no unboosted helm owned"),
+            $"A ghost is no class, no weapon and no gear: {string.Join(", ", phases.Keys)}\n{logs}");
+        Assert(report.EndScenario!.Inventory.Count >= before && report.EndScenario.Inventory.Any(i => i.Id == 47465 && !i.Equipped) && !report.EndScenario.Bank!.Any(), $"It is never worn, banked or sold:\n{logs}");
+
+        // The same ID is a real class for who owns it (inventory or bank): sampled like any other, also after the /revenant join.
+        foreach (var banked in new[] { false, true })
+        {
+            var owner = Make(At($"ghost_owned_{banked}.json"), 240, SoloOnly.Append(("FarmPhase", (object)true)).ToArray());
+            var real = Class("Infinite Legion Dark Caster");
+            real.Id = 47465;
+            (banked ? owner.Bank! : owner.Inventory).Add(real);
+            var (_, ownerLogs) = Done(owner);
+            var keys = Phases(Load(Progress(owner))).Where(p => (string?)p.Value["status"] == "done").Select(p => p.Key).ToList();
+            Assert(ownerLogs.Contains("2 classes, 2 to do") && keys.Count == 10 && keys.Count(k => k.StartsWith("Infinite Legion Dark Caster|10|fixed/")) == 5,
+                $"The owned class is sampled ({(banked ? "bank" : "inventory")}): {string.Join(", ", keys)}\n{ownerLogs}");
+        }
+
+        // It appears after the /revenant join with another text than today's: still no class, because it was not owned at the start.
+        const string anchor = "        if (_unboosted)\r\n            WearUnboosted();";
+        var source = File.ReadAllText(Script).Replace("\r\n", "\n").Replace("\n", "\r\n");
+        Assert(source.Split(anchor).Length == 2, "The probe's anchor must exist once in the script");
+        var probe = At("GhostProbe.cs");
+        File.WriteAllText(probe, source.Replace(anchor,
+            "        Bot.Log(\"PROBE \" + IsGhost(new InventoryItem { ID = 47465, Name = \"X\", Description = \"\" }) + IsGhost(new InventoryItem { ID = 1, Name = \"Y\", Description = \"\" }));\r\n" + anchor));
+        Assert(Done(Make(At("ghost_probe.json"), 240, SoloOnly), probe).Logs.Contains("PROBE TrueFalse"), "Not owned at the start: the item is a ghost whatever its text");
+        Console.WriteLine("   OK: ghost class, weapon and helm ignored, /revenant fought; the real class 47465 sampled from the inventory and the bank");
+    }
+
+    // ------------------------------------------------------------------ 75
+
+    private static void TestStoppedFight()
+    {
+        Console.WriteLine("75. Testing that the class sampler notices a stopped fight and does not count it...");
+        // The fault of 2026-12-16 (one hit in 180 s with a target selected), made by a copy of the script that stops attacking.
+        const string anchor = "            if (SawDamage(run, target))";
+        var source = File.ReadAllText(Script);
+        Assert(source.Split(anchor).Length == 2, "The probe's anchor line must exist once in the script");
+        // Once after 10 s: skills off and no auto attack, the target stays selected. "forever" also breaks every later attack.
+        string Probe(string name, bool forever)
+        {
+            var text = source.Replace(anchor, "            if (run.Counted.Elapsed.TotalSeconds > 10 && run.MonsterHp.TryAdd(-1, 0)) { Bot.Skills.Stop(); AttackAny(target); Bot.Combat.CancelAutoAttack(); }\r\n" + anchor);
+            foreach (var (from, to) in forever ? new[] { ("Bot.Combat.Attack(monster.MapID);", "Bot.Combat.Attack(monster.MapID); Bot.Combat.CancelAutoAttack();"), ("            Bot.Skills.Start();", "            Bot.Sleep(1);") } : Array.Empty<(string, string)>())
+            {
+                Assert(text.Split(from).Length == 2, "The probe's anchor must exist once in the script: " + from);
+                text = text.Replace(from, to);
+            }
+            File.WriteAllText(At(name), text);
+            return At(name);
+        }
+        int Count(string logs) => Regex.Matches(logs, "No damage for 20 s").Count;
+
+        var once = Make(At("stall_once.json"), 240, SoloOnly);
+        var (_, logs) = Done(once, Probe("StallOnce.cs", forever: false));
+        var solo = Phases(Load(Progress(once)))["Mage|10|fixed/solo"];
+        var took = DateTime.Parse((string)solo["endUtc"]!, CultureInfo.InvariantCulture) - DateTime.Parse((string)solo["startUtc"]!, CultureInfo.InvariantCulture);
+        Assert(Count(logs) == 1 && logs.Contains("Testing Dummy #1") && logs.Contains("skills off") && (string?)solo["status"] == "done" && (int?)solo["seconds"] == 60 &&
+               (int?)solo["noDamageSeconds"] is >= 20 and <= 22 && took.TotalSeconds >= 80,
+            $"Attacked again, the silent time is fought again ({took.TotalSeconds:0} s): {solo.ToJsonString()}\n{logs}");
+
+        var always = Make(At("stall_always.json"), 240, SoloOnly);
+        always.Inventory.Add(Class("Rogue"));
+        var (_, logs2) = Done(always, Probe("StallAlways.cs", forever: true));
+        var failed = Phases(Load(Progress(always)));
+        Assert(failed.Count == 2 && failed.Values.All(r => (string?)r["status"] == "failed" && ((string)r["reason"]!).Contains("without damage") && (int?)r["seconds"] < 60) &&
+               Count(logs2) == 6 && Regex.Matches(logs2, "claimed by this client").Count == 2 && logs2.Contains("Not finished yet (held by other clients or skipped): Mage, Rogue."),
+            $"After 3 times in a row the phase is not done, and the run goes on: {string.Join("; ", failed.Values.Select(r => r.ToJsonString()))}\n{logs2}");
+        Assert(!Load(Progress(always))["accounts"]!.AsObject().Any(a => a.Value!["done"] != null), "A failed phase is not marked as done");
+        Done(always);
+        Assert(Phases(Load(Progress(always))).Values.All(r => (string?)r["status"] == "done" && (int?)r["seconds"] == 60 && r["reason"] == null), "The next run does it again from the start");
+
+        // Monsters with their real HP, dying all the time: no false alarm.
+        var dying = Make(At("stall_none.json"), 240, SoloOnly.Append(("FarmPhase", (object)true)).Append(("SoloPhase", false)).ToArray());
+        foreach (var (map, hp) in new[] { ("icestormunder", 4_300), ("trygve", 4_000), ("towerofdoom10", 19_810), ("revenant", 31_460) })
+            foreach (var m in dying.Maps[map].Monsters)
+                m.MaxHP = hp;
+        var (killer, logs3) = Done(dying);
+        Assert(Count(logs3) == 0 && killer.Kills > 20 && Farms.All(p => (string?)Phases(Load(Progress(dying)))["Mage|10|fixed/" + p]["status"] == "done"), $"Dying monsters are damage too ({killer.Kills} kills):\n{logs3}");
+        Console.WriteLine($"   OK: one stop: attacked again, {(int?)solo["noDamageSeconds"]} s not counted; always: given up after 3, done by the next run; no false alarm in {killer.Kills} kills");
+    }
+
+    // ------------------------------------------------------------------ 76
+
+    private static void TestVersion5Progress()
+    {
+        Console.WriteLine("76. Testing that the class sampler takes over a version 5 progress file...");
+        // The shape of a v5.1 file (class_sample_progress.json, 2026-12-16).
+        JsonObject Old(string tier, string target, int weapon = 50051, int range = 0, bool boosted = false) => new()
+        {
+            ["tier"] = tier, ["weaponId"] = weapon, ["weaponRange"] = range, ["weaponBoosted"] = boosted, ["target"] = target, ["map"] = "classhall", ["cell"] = "r4", ["why"] = "old",
+            ["gear"] = new JsonObject(), ["mode"] = "Base", ["seconds"] = 180, ["deaths"] = 0, ["status"] = "done", ["account"] = "someone", ["scriptVersion"] = "5.1",
+            ["startUtc"] = "2025-12-16T10:00:00Z", ["endUtc"] = "2025-12-16T10:03:00Z"
+        };
+        JsonObject Entry(string cls, string tier, params (string Phase, JsonObject Record)[] phases) =>
+            new() { ["class"] = cls, ["rank"] = 10, ["tier"] = tier, ["phases"] = new JsonObject(phases.Select(p => KeyValuePair.Create(p.Phase, (JsonNode?)p.Record))) };
+        var entries = new JsonObject
+        {
+            ["Mage|10|fixed"] = Entry("Mage", "fixed", ("solo", Old("fixed", "Testing Dummy")), ("farm", Old("fixed", "Frost Spirits")), ("hard", Old("fixed", "ULTRA Alteon")), ("regen", Old("fixed", "Testing Dummy"))),
+            ["Mage|10|medium"] = Entry("Mage", "medium", ("solo", Old("medium", "Testing Dummy", 1, 35)), ("farm", Old("medium", "Frost Spirits", 1, 35))),
+            // Version 5 first sent Dragonslayer to the Testing Dummy, and its hard phase here used a boosted weapon.
+            ["Dragonslayer|10|fixed"] = Entry("Dragonslayer", "fixed", ("solo", Old("fixed", "Testing Dummy")), ("hard", Old("fixed", "ULTRA Alteon", boosted: true)), ("regen", Old("fixed", "Testing Dummy"))),
+            // Its fixed weapon could have iRng up to 5.
+            ["Rogue|10|fixed"] = Entry("Rogue", "fixed", ("solo", Old("fixed", "Testing Dummy", 2, 4)), ("hard", Old("fixed", "ULTRA Alteon", 2, 1)), ("regen", Old("fixed", "Testing Dummy", 2, 4)))
+        };
+        var path = At("v5.json");
+        var accounts = new JsonObject { ["someone"] = new JsonObject { ["done"] = new JsonObject { ["Mage|10|fixed/solo"] = "2025-12-16T10:03:00Z" } } };
+        File.WriteAllText(path, new JsonObject { ["entries"] = entries, ["accounts"] = accounts, ["weaponRanges"] = new JsonObject { ["1"] = 35 }, ["scriptVersion"] = "5.1" }.ToJsonString());
+        var before = Load(path);
+        var s = Make(path);
+        s.Inventory.AddRange(new[] { Class("Dragonslayer"), Class("Rogue") });
+        var (_, logs) = Done(s);
+        var claims = Regex.Matches(logs, @"(\w+) \(rank 10\): claimed by this client; phases: ([a-z0-9, -]+)\.").ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
+        var farms = string.Join(", ", Farms);
+        Assert(claims.Count == 3 && claims["Mage"] == farms && claims["Dragonslayer"] == $"solo, {farms}, hard" && claims["Rogue"] == $"solo, {farms}",
+            $"Solo, hard and HP/mana of the fixed weapon are kept, the farm rooms are new: {string.Join("; ", claims)}\n{logs}");
+        var after = Load(path);
+        foreach (var (key, phases) in new[] { ("Mage|10|fixed", "solo farm hard regen"), ("Mage|10|medium", "solo farm"), ("Dragonslayer|10|fixed", "regen"), ("Rogue|10|fixed", "hard regen") })
+            foreach (var phase in phases.Split(' '))
+                Assert(JsonNode.DeepEquals(before["entries"]![key]!["phases"]![phase], after["entries"]![key]!["phases"]![phase]), $"{key}/{phase} stays as it was");
+        Assert(JsonNode.DeepEquals(before["accounts"]!["someone"], after["accounts"]!["someone"]) && JsonNode.DeepEquals(before["weaponRanges"], after["weaponRanges"]), "The rest of the file stays");
+        Assert((string?)Phases(after)["Dragonslayer|10|fixed/solo"]["target"] == "Chaos Lord Alteon" && (int?)Phases(after)["Rogue|10|fixed/solo"]["weaponRange"] == Fixed.Range, "Outdated records are replaced");
+        Assert(File.ReadAllText(Script).Contains("OptionsStorage = \"SkuaSimClassSample6\""), "The options of version 5 (a saved Start over) are not read");
+        Console.WriteLine("   OK: old records kept, only the farm rooms and 3 outdated phases fought");
+    }
+
+    // ------------------------------------------------------------------ 77
+
+    private static void TestRedo()
+    {
+        Console.WriteLine("77. Testing the class sampler's Redo classes option (once, for all clients)...");
+        Scenario S(string redo, string user = User)
+        {
+            var s = Make(At("redo.json"), 240, SoloOnly.Append(("RedoClasses", (object)redo)).ToArray());
+            s.Player.Username = user;
+            s.Inventory.AddRange(new[] { Class("Rogue"), Class("Warrior") });
+            return s;
+        }
+        List<string> Claims(string logs) => Regex.Matches(logs, @"(\w+) \(rank 10\): claimed by this client").Select(m => m.Groups[1].Value).ToList();
+        Assert(Claims(Done(S("")).Logs).Count == 3 && Load(At("redo.json"))["redone"] == null, "Empty: nothing is done again and nothing is noted");
+        var (_, logs) = Done(S("mage, Warrior ,Nobody"));
+        Assert(Claims(logs).SequenceEqual(new[] { "Mage", "Warrior" }) && logs.Contains("Redo classes: mage is done again.") && logs.Contains("Redo classes: nothing is saved for a class named Nobody."),
+            $"The named classes are done again:\n{logs}");
+        var (_, logsAgain) = Done(S("mage, Warrior ,Nobody"));
+        Assert(Claims(logsAgain).Count == 0 && logsAgain.Contains("Redo classes: mage was already set to be done again"), $"Not on every start:\n{logsAgain}");
+        Assert(Claims(Done(S("Warrior, mage", UserB)).Logs).Count == 0, "Nor by another account's client");
+        Assert(Claims(Done(S("Warrior, mage, Rogue")).Logs).SequenceEqual(new[] { "Rogue" }), "A name added later is done again alone");
+        Done(S(""));
+        Assert(Claims(Done(S("Mage")).Logs).SequenceEqual(new[] { "Mage" }), "A name taken out and given again counts again");
+        Console.WriteLine("   OK: named classes once, unknown name logged, shared by the accounts, asked again after a start without it");
     }
 }

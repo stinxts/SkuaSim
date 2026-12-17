@@ -369,6 +369,12 @@ public sealed class WorldSetup
     public int? MonsterRespawnSeconds { get; set; }
     public int PlayerRespawnSeconds { get; set; } = 11;
     public int JoinDelayMs { get; set; } = 1500;
+    /// <summary>
+    /// Network round trip in ms for the actions in a fight, with the client's own cooldown rules (World/SimWorld.Latency.cs). Null
+    /// (default) simulates none: captured classes keep the pace they were captured with, the testers' ping included. A number, also 0, takes the
+    /// captured ping out of that pace and puts this one in, so 0 is faster than null.
+    /// </summary>
+    public int? PingMs { get; set; }
     /// <summary>Buying from shops/items the collector never saw succeeds (flagged) instead of failing.</summary>
     public bool LenientShops { get; set; } = true;
     /// <summary>Answer for Yes/No message boxes ("yes" or "no").</summary>

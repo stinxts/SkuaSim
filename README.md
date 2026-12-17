@@ -145,6 +145,7 @@ Terminal interface for scripting and automated regression runs: `db-stats`, `com
 | `--max-virtual-min <min>` | Virtual time limit (scenario default `360`; `0` = unlimited) |
 | `--max-real-sec <sec>` | Wall-clock limit (default `0` = unlimited) |
 | `--max-no-progress-min <min>` | Stop as Stalled after this long without progress (default `60`; `0` = off) |
+| `--ping <ms>` | Network round trip in fights, 0-5000. Not set (default): none simulated, captured classes keep the pace of the testers' connections. Any number replaces their ping, so `0` is faster than not set |
 | `--start-date <utc\|now>` | Virtual start, e.g. `2026-11-20T19:00:00Z`, or `now` for the PC clock (default `2026-01-01T12:00Z`); the report prints the resolved start to reproduce a `now` run |
 | `--ae-calendar` | Apply the AE calendar's server boosts for the virtual date |
 | `--calendar <path>` | Calendar file (default `ae_calendar.json` next to `gamedata.json`) |
@@ -198,7 +199,7 @@ SkuaSim/
 ├── tests/
 │   ├── SkuaSim.Collector.Tests/    # Parsing (incl. real anonymized packets), privacy, merge, schema v2 (9 suites)
 │   └── SkuaSim.Core.Tests/         # Compilation, determinism (incl. cross-process), stats, boosts, stall detector, drops (27 suites)
-├── tools/skua/                     # Skua scripts to run in Skua/VibeSkua (SkuaSim_Diagnostic.cs: bug-report diagnostic file)
+├── tools/skua/                     # Skua scripts to run in Skua/VibeSkua (SkuaSim_Diagnostic.cs: bug-report diagnostic file; SkuaSim_SkillRange.cs: measures each skill's real range)
 ├── docs/                           # BUG_REPORT_TEMPLATE.md, COLLECTOR_TESTERS.md
 ├── scenarios/                      # Ready-to-use JSON scenarios (starter, leveling, dailies, VHL farm, Forge unlocks, ...)
 ├── data/                           # Local gamedata.json mirror, packet_schemas.json & sample reports (git-ignored)

@@ -71,7 +71,7 @@ public sealed partial class SimWorld
                     // after ts + cd. Without a latency source the entry passes at the auto attack's own time.
                     next = SkillReadyAtMs(slot);
                     Trace.Synthesize("executor-slot0-window",
-                        "No network latency is simulated: a rotation entry for the automatic slot 0 passes at the moment the " +
+                        (PingMs == null ? "No network latency is simulated: a" : "Simplified with the simulated ping too: a") + " rotation entry for the automatic slot 0 passes at the moment the " +
                         "auto attack is ready again (in the client a short window opens there because the auto attack timer is " +
                         "re-armed from the server's answer).");
                 }
