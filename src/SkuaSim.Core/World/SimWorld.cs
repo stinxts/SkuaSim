@@ -2563,6 +2563,7 @@ public sealed partial class SimWorld
                 Deaths = Deaths,
                 DropsPicked = DropsPicked,
                 EffectiveDps = CombatProfile?.EffectiveDps ?? 0,
+                PlayerAttacks = PlayerAttacks,
                 PlayerCrits = PlayerCrits,
                 SkillUses = SkillUses.ToArray(),
                 SkillsRefusedForMana = SkillsRefusedForMana,
@@ -2642,6 +2643,8 @@ public sealed class WorldSnapshot
     public int Deaths { get; init; }
     public int DropsPicked { get; init; }
     public double EffectiveDps { get; init; }
+    /// <summary>Attacks of the player on monsters, one per target reached or avoided; weapon procs and aura ticks not counted.</summary>
+    public long PlayerAttacks { get; init; }
     public long PlayerCrits { get; init; }
     /// <summary>Uses that fired per skill slot 0-5 (B2: real cooldowns, global cooldown, mana).</summary>
     public long[] SkillUses { get; init; } = new long[6];

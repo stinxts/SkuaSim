@@ -96,7 +96,7 @@ public sealed partial class SimWorld
                 damage += dot.TickMean * Pick(dot.Shape);
             }
             if (damage > 0)
-                DealEffectDamage(monster, (int)Math.Round(damage * (CombatProfile?.GearBoosts.GetRaceMultiplier(monster.Race) ?? 1)), crit: false);
+                DealEffectDamage(monster, (int)Math.Round(damage * (CombatProfile?.GearBoosts.GetRaceMultiplier(monster.Race) ?? 1)));
             return monster.Alive;
         }
     }

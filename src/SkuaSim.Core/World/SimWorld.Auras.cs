@@ -323,7 +323,9 @@ public sealed partial class SimWorld
         var target = ctx.Target;
         StartTicks(on, aura, tick, () =>
         {
-            var amount = WeaponDamageUnit(target, out var crit) * perTick / 100.0 * aura.Stacks;
+            // DoT ticks never crit (official stats guide, https://www.aq.com/lore/guides/stats: "DoTs cannot crit"). It does not
+            // mention heals over time, so those still roll one.
+            var amount = WeaponDamageUnit(target, canCrit: o.Kind == "hot") * perTick / 100.0 * aura.Stacks;
             if (aura.Stacks > 1)
                 Trace.Synthesize($"aura-tickstacks:{name.ToLowerInvariant()}",
                     $"{o.Kind} '{name}' has {aura.Stacks} stacks: each tick is its per-tick amount times the stacks (no source states how stacks scale ticks).");
@@ -337,7 +339,7 @@ public sealed partial class SimWorld
                 Health = Math.Min(MaxHealth, Health + heal);
             }
             else if (target != null && MeasuredDamage == null) // the captured ticks run instead (SimWorld.MeasuredExtras.cs)
-                DealEffectDamage(target, (int)Math.Round(amount * AuraDamageMultiplier(target)), crit);
+                DealEffectDamage(target, (int)Math.Round(amount * AuraDamageMultiplier(target)));
         });
     }
 
@@ -364,7 +366,7 @@ public sealed partial class SimWorld
     /// One "100 % weapon damage" hit until B4 models the weapon range: the class DPS share divided by the firing skills'
     /// damage per second (their captured coefficients), i.e. what a coefficient-1 skill deals per use. Rolls CombatRng.
     /// </summary>
-    private double WeaponDamageUnit(SimMonster? target, out bool crit)
+    private double WeaponDamageUnit(SimMonster? target, bool canCrit)
     {
         var split = DamageSourceSplit();
         var perSecond = 0.0;
@@ -374,12 +376,12 @@ public sealed partial class SimWorld
         Trace.Synthesize("weapon-unit",
             "Until the weapon damage range is modelled (B4), one 100 % weapon damage hit of a DoT/HoT is the class DPS divided by the " +
             "firing skills' damage per second (captured skill coefficients); without any known coefficient it is one second of class DPS.");
-        var roll = RollCombatDamageTick(target, out crit);
+        var roll = RollCombatDamageTick(target, out _, canCrit);
         return perSecond > 0 ? roll * split.Fractions.Take(DamageSourceSlots).Sum() / perSecond : roll;
     }
 
     /// <summary>Damage from an effect (a DoT tick): counted, may kill the monster, never lifesteal.</summary>
-    private void DealEffectDamage(SimMonster target, int damage, bool crit)
+    private void DealEffectDamage(SimMonster target, int damage)
     {
         if (!target.Alive)
             return;
@@ -390,7 +392,6 @@ public sealed partial class SimWorld
         TotalDamageDealt += damage;
         _kpm.RecordHit(target, damage, Now);
         target.HP = Math.Max(0, target.HP - damage); // a tick gives no aggro by itself: no source says it does
-        _ = crit; // DoT ticks share the player's crit roll; whether AQW DoTs crit is not confirmed (C1 DoT buckets will tell)
         if (target.HP > 0)
             return;
         if (Target == target)

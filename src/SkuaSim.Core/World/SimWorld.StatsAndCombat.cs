@@ -344,7 +344,7 @@ public sealed partial class SimWorld
     /// model (invented archetype, reported): the skill hit vs wDPS relation is open (§4), so wDPS does not set it.
     /// Two <c>CombatRng</c> draws per roll, in the same order as before (crit, then spread).
     /// </summary>
-    private int RollCombatDamageTick(SimMonster? target, out bool isCrit)
+    private int RollCombatDamageTick(SimMonster? target, out bool isCrit, bool canCrit = true)
     {
         var profile = CombatProfile;
         var raceMult = profile.GearBoosts.GetRaceMultiplier(target?.Race);
@@ -353,14 +353,14 @@ public sealed partial class SimWorld
         if (_ctx.Scenario.Player.DamagePerSecond.HasValue)
         {
             var overrideDps = Math.Max(1, _ctx.Scenario.Player.DamagePerSecond.Value);
-            isCrit = _ctx.CombatRng.NextDouble() < profile.Stats.CriticalChance + AuraStatPercent(Data.SpecStat.Crit) / 100.0;
+            isCrit = _ctx.CombatRng.NextDouble() < profile.Stats.CriticalChance + AuraStatPercent(Data.SpecStat.Crit) / 100.0 && canCrit;
             var dmgAllMult = profile.GearBoosts.DamageAllMultiplier;
             return Math.Max(1, (int)Math.Round(overrideDps * dmgAllMult * raceMult * CoreStatRatings.RangeFactor(range, _ctx.CombatRng.NextDouble())));
         }
 
         var critChance = Math.Clamp(profile.Stats.CriticalChance + AuraStatPercent(Data.SpecStat.Crit) / 100.0, 0, 1);
         var critMult = Math.Max(1.0, profile.Stats.CriticalMultiplier);
-        isCrit = _ctx.CombatRng.NextDouble() < critChance;
+        isCrit = _ctx.CombatRng.NextDouble() < critChance && canCrit; // the number is drawn either way, so the other rolls stay the same
 
         var expectedCritScale = 1.0 + critChance * (critMult - 1.0);
         var baseTick = (profile.EffectiveDps * raceMult) / Math.Max(1.0, expectedCritScale);
