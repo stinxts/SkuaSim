@@ -127,6 +127,7 @@ public sealed partial class PacketCollectorEngine
     {
         public string Name = string.Empty;
         public DateTime? End;
+        public long Ticks; // own DoT ticks while it was the only own aura there
     }
 
     private readonly List<OwnAuraEntry> _ownAuras = new();
@@ -476,6 +477,7 @@ public sealed partial class PacketCollectorEngine
     {
         foreach (var (monMapId, at) in _endedFights)
         {
+            NoteBenchDeathLocked(monMapId, at);
             if (!_fights.Remove(monMapId, out var fight))
                 continue;
             if (IsClassSyncPending() || !string.Equals(fight.ClassName, _currentClassName, StringComparison.OrdinalIgnoreCase) ||
@@ -502,6 +504,8 @@ public sealed partial class PacketCollectorEngine
         _fights.Clear();
         _endedFights.Clear();
         _monsterOwnAuras.Clear();
+        _benchLives.Clear();
+        _benchLastUse.Clear();
         _windowStart = null;
     }
 
@@ -516,14 +520,7 @@ public sealed partial class PacketCollectorEngine
         {
             var targetChanged = !string.Equals(prev.Target, target, StringComparison.OrdinalIgnoreCase);
             var hasteChanged = prev.HasteUpdates != _hasteUpdates;
-            var split = (targetChanged, hasteChanged) switch
-            {
-                (true, true) => CapturedSkillUseStats.IntervalSplits.TargetAndHaste,
-                (true, false) => CapturedSkillUseStats.IntervalSplits.Target,
-                (false, true) => CapturedSkillUseStats.IntervalSplits.Haste,
-                _ => CapturedSkillUseStats.IntervalSplits.Same
-            };
-            aggregate.RecordIntervalSplit(split, ms);
+            aggregate.RecordIntervalSplit(CapturedSkillUseStats.IntervalSplits.For(targetChanged, hasteChanged), ms);
         }
         _lastUseContext[actRef] = (target, _hasteUpdates);
     }

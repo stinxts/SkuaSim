@@ -1928,6 +1928,7 @@ public sealed partial class PacketCollectorEngine
     {
         if (parts.Count < 3 || !int.TryParse(parts[2]?.ToString(), out var monMapId))
             return;
+        EndBenchLifeLocked(monMapId, nowUtc);
         // The monster is back: a later credit for this MonMapID in this room is a new death, not the shared one.
         if (KillJournal != null && !string.IsNullOrEmpty(_currentRoom))
         {

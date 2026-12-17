@@ -205,6 +205,16 @@ public sealed class CapturedSkillUseStats
         public const string Haste = "haste";
 
         public const string TargetAndHaste = "target+haste";
+
+        public static readonly string[] All = { Same, Target, Haste, TargetAndHaste };
+
+        public static string For(bool targetChanged, bool hasteChanged) => (targetChanged, hasteChanged) switch
+        {
+            (true, true) => TargetAndHaste,
+            (true, false) => Target,
+            (false, true) => Haste,
+            _ => Same
+        };
     }
 
     /// <summary>

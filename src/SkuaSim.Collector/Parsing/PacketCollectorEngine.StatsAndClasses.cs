@@ -846,7 +846,7 @@ public sealed partial class PacketCollectorEngine
                         if (landed || IsAvoidedType(resultType))
                         {
                             NoteOwnResultOnMonsterLocked(cls, resultMon, landed ? resultHp : 0, now);
-                            NoteBenchResultLocked(cls, resultMon, resultType, landed ? resultHp : 0, now);
+                            NoteBenchResultLocked(cls, resultMon, actRef, resultType, landed ? resultHp : 0, now);
                         }
                         if (!monsterResults.TryGetValue(actRef, out var onMonsters))
                             monsterResults[actRef] = onMonsters = new();
@@ -854,7 +854,10 @@ public sealed partial class PacketCollectorEngine
                     }
                 }
                 foreach (var (actRef, onMonsters) in monsterResults)
-                    RecordTargetCount(cls.SkillCombat.GetOrAdd(actRef), onMonsters);
+                {
+                    RecordTargetCount(cls.SkillCombat.GetOrAdd(actRef).TargetCountCell, onMonsters);
+                    NoteBenchUseLocked(cls, actRef, onMonsters, now);
+                }
             }
         }
 
@@ -883,9 +886,10 @@ public sealed partial class PacketCollectorEngine
                     {
                         if (!int.TryParse(t.AsSpan(2), out var tickMon))
                             continue;
-                        cls.SkillCombat.DotTicksFor(DotAttributionLocked(tickMon, benchNow)).Record(hp / targets.Length, keepSample: false);
+                        var dotKey = DotAttributionLocked(tickMon, benchNow);
+                        cls.SkillCombat.DotTicksFor(dotKey).Record(hp / targets.Length, keepSample: false);
                         NoteOwnResultOnMonsterLocked(cls, tickMon, hp / targets.Length, benchNow);
-                        NoteBenchResultLocked(cls, tickMon, type: null, hp / targets.Length, benchNow);
+                        NoteBenchResultLocked(cls, tickMon, dotKey, type: null, hp / targets.Length, benchNow);
                     }
                 }
                 else if (hp < 0 && targets.All(t => t.StartsWith("p:", StringComparison.OrdinalIgnoreCase)))
@@ -895,6 +899,8 @@ public sealed partial class PacketCollectorEngine
                 }
             }
         }
+
+        FileBenchTickLocked(dataObj);
 
         if (profile is { IsEmpty: true })
             cls.SkillCombatByProfile.Remove(profileKey);

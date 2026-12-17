@@ -3010,6 +3010,7 @@ try
     ProtocolTests.Run(Assert, tempDir);
     InboxTests.Run(Assert, tempDir, realDelta);
     UpdaterTests.Run(Assert, tempDir);
+    BenchDetailTests.Run(Assert, tempDir);
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }
