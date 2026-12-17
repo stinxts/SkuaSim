@@ -624,7 +624,7 @@ public static class StatEngine
             if (measured.BySlot[i] is not { } slot || skills[i].Locked || !skills[i].IsOk)
                 continue;
             var auto = i == 0 && skills[0].Auto;
-            var perSecond = 1000.0 / Math.Max(100, auto ? skills[i].Cooldown * hasteCoefficient : Math.Max(gcd, skills[i].Cooldown * hasteCoefficient));
+            var perSecond = 1000.0 / Math.Max(100, auto ? measured.AutoIntervalMs ?? skills[i].Cooldown * hasteCoefficient : Math.Max(gcd, skills[i].Cooldown * hasteCoefficient));
             var dps = (slot.Expected > 0 ? slot.Expected + measured.ExtraPerHit * (1 - slot.AvoidChance) : 0) * perSecond;
             if (auto)
                 autoDps += dps;

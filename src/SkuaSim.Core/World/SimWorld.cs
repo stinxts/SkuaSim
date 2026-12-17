@@ -786,6 +786,7 @@ public sealed partial class SimWorld
     private void EquipInternal(InventoryItem item, bool log)
     {
         var group = EquipGroup(item.CategoryString);
+        var newClass = group == "class" && CurrentClass is { } worn && worn != item;
         foreach (var other in Inventory.Where(i => i.Equipped && i != item && EquipGroup(i.CategoryString) == group))
             other.Equipped = false;
         item.Equipped = true;
@@ -797,6 +798,8 @@ public sealed partial class SimWorld
         }
         if (CombatProfile != null)
             RecalculateStats();
+        if (newClass)
+            ResetCooldownsForNewClass();
         if (log)
             Trace.World($"Equipped {item.Name} ({item.CategoryString}).");
     }
@@ -1329,7 +1332,7 @@ public sealed partial class SimWorld
                 StartCombatEvents();
             }
             else if (startAutoAttack)
-                EnsureAutoAttackChain(firstHitNow: true); // restarts a cancelled auto attack in a running combat
+                EnsureAutoAttackChain(); // restarts a cancelled auto attack in a running combat
             return true;
         }
     }

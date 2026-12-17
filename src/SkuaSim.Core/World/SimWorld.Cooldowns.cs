@@ -64,7 +64,8 @@ public sealed partial class SimWorld
     internal int GlobalCooldownMs => (int)Math.Round(BaseGlobalCooldownMs * HasteMultiplier);
 
     internal int EffectiveCooldownMs(int slot) =>
-        slot >= 0 && slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].Cooldown) * HasteMultiplier) : 0;
+        IsAutoSlot(slot) && MeasuredDamage?.AutoIntervalMs is { } measured ? measured // haste already in it
+        : slot >= 0 && slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].Cooldown) * HasteMultiplier) : 0;
 
     private bool IsAutoSlot(int slot) => slot == 0 && (Skills.Length == 0 || Skills[0].Auto);
 
@@ -214,7 +215,7 @@ public sealed partial class SimWorld
     private bool TryFireSkill(int slot, SimMonster target)
     {
         var auto = IsAutoSlot(slot);
-        if (auto ? _autoAttackChainActive && AutoAttacking : Now < SkillReadyAtMs(slot))
+        if (auto ? (_autoAttackChainActive && AutoAttacking) || Now < AutoAttackReadyAtMs : Now < SkillReadyAtMs(slot))
             return false;
         if (!TrySpendMana(slot))
             return false;
@@ -226,14 +227,7 @@ public sealed partial class SimWorld
             _gcdStartMs = Now;
         if (auto)
         {
-            // A stale chain left by CancelAutoAttack is the client's reset timer: this use re-arms it from now.
-            if (_autoAttackChainActive && !AutoAttacking)
-            {
-                _autoAttackChain++;
-                _autoAttackChainActive = false;
-            }
-            AutoAttacking = true;
-            EnsureAutoAttackChain(firstHitNow: false);
+            TurnAutoAttackOn(); // the next one a cooldown from now
         }
         var alive = DealSourceDamage(slot, target);
         OnSkillFired(slot, target);
@@ -245,8 +239,8 @@ public sealed partial class SimWorld
     /// <summary>
     /// The game client turns the auto attack on after any offensive skill: in <c>World.testAction</c>, once a non-auto
     /// action is sent, <c>if (!autoActionTimer.running &amp;&amp; actionObj.tgt == "h") testAction(getAutoAttack())</c>
-    /// (Game4000r9.swf, decompiled with FFDec 2026-12-10; user: "that is how it works"). The auto attack fires at once and
-    /// re-arms its timer (<c>cd × haste</c>, from the server's answer in <c>showActionResult</c>). A non-automatic slot 0
+    /// (Game4000r9.swf, decompiled with FFDec 2026-12-10; user: "that is how it works"). The auto attack fires as soon as its
+    /// own cooldown allows (<see cref="AutoAttackReadyAtMs"/>) and re-arms its timer (<c>cd × haste</c>, from the server's answer in <c>showActionResult</c>). A non-automatic slot 0
     /// is what <c>getAutoAttack</c> returns when no slot is automatic, but its time check then fails on the global
     /// cooldown the skill has just started, so nothing fires.
     /// </summary>
@@ -256,7 +250,8 @@ public sealed partial class SimWorld
             return;
         if (!AutoAttacking)
             Trace.Info("Auto attack turned on by an offensive skill (the game client starts it after any skill on a hostile target).");
-        TryFireSkill(0, target);
+        if (!TryFireSkill(0, target))
+            TurnAutoAttackOn(); // still on cooldown from an earlier target
     }
 
     /// <summary>
@@ -278,16 +273,45 @@ public sealed partial class SimWorld
         return offensive;
     }
 
-    /// <summary>Starts the auto attack timer unless it runs: the first hit now (the client attacks on approach), then every <c>cd × haste</c>.</summary>
-    private void EnsureAutoAttackChain(bool firstHitNow)
+    /// <summary>
+    /// When the next auto attack may land. The cooldown goes on over a change of target or cell: a new target gives no extra hit.
+    /// The client code says otherwise (setTarget(null), cancelTarget and exitCell reset the timer to "fire now",
+    /// docs/research/2026-12-11/r2_moonlord.md), but the packets contradict it and packets win: in the data of 2026-12-16 only 5 % of
+    /// the auto attacks after a target change (median of 31 classes) come before 0.8 x the class's usual interval, and their median
+    /// interval is 1.46 x the usual one.
+    /// </summary>
+    private long AutoAttackReadyAtMs => _skillUsedAtMs[0] + SourceIntervalMs(0);
+
+    private void TurnAutoAttackOn()
+    {
+        // A chain left over from before CancelAutoAttack stops; the new one starts from the last auto attack.
+        if (_autoAttackChainActive && !AutoAttacking)
+        {
+            _autoAttackChain++;
+            _autoAttackChainActive = false;
+        }
+        AutoAttacking = true;
+        EnsureAutoAttackChain();
+    }
+
+    /// <summary>The client zeroes every cooldown when the class changes (Game.as:4199-4229).</summary>
+    private void ResetCooldownsForNewClass()
+    {
+        Array.Fill(_skillUsedAtMs, NeverUsedMs);
+        _autoAttackChain++;
+        _autoAttackChainActive = false;
+        EnsureAutoAttackChain();
+    }
+
+    /// <summary>Starts the auto attack timer unless it runs: the first hit when <see cref="AutoAttackReadyAtMs"/> allows (at once in a first fight), then every <c>cd × haste</c>.</summary>
+    private void EnsureAutoAttackChain()
     {
         if (_autoAttackChainActive || !AutoAttacking || !IsAutoSlot(0) || !_combatTickerActive)
             return;
         _autoAttackChainActive = true;
         var chain = ++_autoAttackChain;
         var generation = _combatGeneration;
-        var due = firstHitNow ? Now : Now + SourceIntervalMs(0);
-        _ctx.Clock.Scheduler.Schedule(due, "combat:autoattack", () => AutoAttackEvent(generation, chain),
+        _ctx.Clock.Scheduler.Schedule(Math.Max(Now, AutoAttackReadyAtMs), "combat:autoattack", () => AutoAttackEvent(generation, chain),
             CombatEventOrder.PlayerSource);
     }
 

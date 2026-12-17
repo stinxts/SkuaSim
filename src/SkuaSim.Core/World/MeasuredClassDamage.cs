@@ -126,6 +126,24 @@ public sealed partial class MeasuredClassDamage
     /// </summary>
     public required double? Haste { get; init; }
 
+    /// <summary>
+    /// The real time between two auto attacks (ms) when the captured cooldown cannot explain it; null otherwise. See
+    /// <see cref="MeasureAutoInterval"/>.
+    /// </summary>
+    public required int? AutoIntervalMs { get; init; }
+
+    /// <summary>
+    /// Fewest same-target intervals for <see cref="AutoIntervalMs"/>. Resampling the 2026-12-16 histograms, the median of 100 intervals
+    /// stays below 1.2 x the cooldown for every class with a sound cooldown; with 20 it reaches 1.45.
+    /// </summary>
+    public const int MinAutoIntervals = 100;
+
+    /// <summary>
+    /// A median interval above this many cooldowns contradicts the cooldown. On the 2026-12-16 data 107 of 108 classes are at
+    /// 1.02 or less, one is at 5.2.
+    /// </summary>
+    public const double ContradictedCooldown = 1.5;
+
     /// <summary>Fewest 10-second windows for a measured haste.</summary>
     public const int MinHasteWindows = 12;
 
@@ -244,6 +262,7 @@ public sealed partial class MeasuredClassDamage
                 uses += DirectUses(combat);
             }
             var landed = Math.Max(1, LandedUses(set, slots));
+            var autoInterval = MeasureAutoInterval(captured, hasteSources.Select(s => s.Combat), skills);
             var ticksPerHit = ticks / landed * characterPower.For(null, magic);
             var procs = set.SelectMany(c => c.Combat.ByActRef.Keys).Where(k => k.StartsWith('p')).Distinct().Order(StringComparer.Ordinal)
                 .Select(id => new Proc(id, set.Sum(c => c.Combat.ByActRef.GetValueOrDefault(id)?.Uses ?? 0) / landed,
@@ -260,7 +279,9 @@ public sealed partial class MeasuredClassDamage
                 Dot = dot,
                 UntimedTicksPerHit = dot == null ? ticksPerHit : 0,
                 Sustain = ClassSustain.Find(captured, set, candidates, tier, characterPower, Source, magic),
-                Haste = MeasureHaste(captured, hasteSources, tier, gearHaste, skills),
+                // The haste is read from the same cooldown, so a wrong cooldown makes it wrong too.
+                Haste = autoInterval == null ? MeasureHaste(captured, hasteSources, tier, gearHaste, skills) : null,
+                AutoIntervalMs = autoInterval,
                 Scaled = tier >= 2,
                 Basis = $"{uses:N0} captured uses, " + tier switch
                 {
@@ -315,6 +336,34 @@ public sealed partial class MeasuredClassDamage
                     count += n;
                 }
         return count >= MinUses ? Math.Clamp(1 - sum / count / cooldown, 0, CoreStatRatings.HasteCap) : null;
+    }
+
+    /// <summary>
+    /// The automatic slot 0's real pace when its intervals on an unchanged target contradict its cooldown. Haste only shortens the
+    /// cooldown (a slow lengthens it, for a short time), so a median far above the cooldown means that something else sets the pace.
+    /// The value is the mean over the 10-second windows of the kill-free buckets, else that median.
+    /// </summary>
+    private static int? MeasureAutoInterval(CapturedClassProfile captured, IEnumerable<CapturedSkillCombat> buckets, IReadOnlyList<SkillInfo> skills)
+    {
+        if (skills.Count == 0 || !skills[0].Auto || skills[0].Cooldown <= 0 ||
+            captured.SkillCombat?.ByActRef.GetValueOrDefault(Ref(0))?.IntervalHistograms?.GetValueOrDefault(CapturedSkillUseStats.IntervalSplits.Same) is not { } same)
+            return null;
+        var count = same.Values.Sum();
+        if (count < MinAutoIntervals)
+            return null;
+        long seen = 0;
+        var median = same.First(h => (seen += h.Value) * 2 >= count).Key; // sorted by interval
+        if (median <= ContradictedCooldown * skills[0].Cooldown)
+            return null;
+        long windows = 0, uses = 0;
+        foreach (var combat in buckets)
+            if (combat.Fights is { Fights: 0, Windows: >= MinHasteWindows } fights && WindowsCoverBucket(combat) &&
+                combat.ByActRef.TryGetValue(Ref(0), out var auto) && auto.Uses > 0)
+            {
+                windows += fights.Windows;
+                uses += auto.Uses;
+            }
+        return uses > 0 ? (int)Math.Round(windows * 10_000.0 / uses) : median;
     }
 
     /// <summary>Fights long enough to build the class's buffs up: the monster never died.</summary>

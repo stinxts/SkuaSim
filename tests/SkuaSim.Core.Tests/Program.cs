@@ -50,7 +50,7 @@ internal static class CoreTests
                 return 0;
             }
 
-            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "farm") // class-accuracy --farm and the DoT rule (69-70), with the older DoT tests (37, 55)
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "farm") // class-accuracy --farm and the combat rules around it (69-72), with the older tests 37 and 55
             {
                 TestAutoAttackAfterSkillAurasAndRules(runner, tempDir);
                 MeasuredExtrasTests.Run(installation, tempDir);
