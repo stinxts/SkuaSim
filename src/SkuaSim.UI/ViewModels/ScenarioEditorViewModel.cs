@@ -125,6 +125,7 @@ public partial class ScenarioEditorViewModel : ViewModelBase
     [ObservableProperty] public partial string MaxRealSecondsText { get; set; } = "0";
     [ObservableProperty] public partial string StallRealSecondsText { get; set; } = "15";
     [ObservableProperty] public partial string MaxNoProgressMinutesText { get; set; } = "60";
+    [ObservableProperty] public partial string PingMsText { get; set; } = "";
 
     // Active 2x Consumable & Server Boosts
     [ObservableProperty] public partial bool XpBoost { get; set; }
@@ -348,6 +349,7 @@ public partial class ScenarioEditorViewModel : ViewModelBase
             MaxRealSecondsText = scenario.Limits.MaxRealSeconds.ToString(CultureInfo.InvariantCulture);
             StallRealSecondsText = scenario.Limits.StallRealSeconds.ToString(CultureInfo.InvariantCulture);
             MaxNoProgressMinutesText = scenario.Limits.MaxNoProgressMinutes.ToString(CultureInfo.InvariantCulture);
+            PingMsText = scenario.World.PingMs?.ToString(CultureInfo.InvariantCulture) ?? "";
 
             // Boosts
             XpBoost = scenario.Boosts.XpBoost;
@@ -443,6 +445,7 @@ public partial class ScenarioEditorViewModel : ViewModelBase
         clone.Limits.MaxRealSeconds = ParseRealSecondsOrUnlimited(MaxRealSecondsText);
         clone.Limits.StallRealSeconds = Math.Max(2, ParseDoubleOr(StallRealSecondsText, 15));
         clone.Limits.MaxNoProgressMinutes = Math.Max(0, ParseDoubleOr(MaxNoProgressMinutesText, 60));
+        clone.World.PingMs = int.TryParse(PingMsText?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var ping) ? Math.Min(ping, 5000) : null;
 
         // Boosts & Real AQW Boosted Equipment
         clone.Boosts = new BoostsSetup

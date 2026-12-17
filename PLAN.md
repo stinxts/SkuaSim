@@ -229,6 +229,50 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
 
 16. **Class sampler v4: 3 weapon-variance tests + new test maps (Skeletron maps, Calamitas Collector + sampler; asked by the user 2026-12-15).** Three separate tests in sequence, results stored apart in the same file: fixed (min iRng, <=5, no boost; account has All That Glitters... ID 338), medium (iRng 20-60, nearest 35: Chickenwing ArmBlade, Empowered Dark Caster, Doom Zealith Reavers, Nightlocke Blade), high (iRng >=80: Overfiend Blade of Nulgath, DragonBlade of Nulgath); prefer weapons without a combat boost; a missing weapon is looked up on the wiki (easy shop/drop). New maps replace the /classhall Testing Dummy (Dragonkin, single target, biased): one monster of each race (natural-boost classes), a boss fight, a farm pack, a hard-hitting boss, other suggestions. Sampler: static `_tier` in Key/Unit.Key (v3 data keeps no suffix), Join generalized from classhall, the old 2-extra-weapons pass off. Collector: BenchRooms key `map|cell|MonID|w<weaponId>`, higher MaxRooms, new BenchMaps, tests updated. **Do not touch the simulator damage calc until the data exists.** Goes into the existing 1.14.0 zip, no new release; replacing the published GitHub asset needs the user's OK first. *Built 2026-12-15 (final targets chosen by the user: Testing Dummy or Chaos Lord Alteon, icestormunder farm, Ultra Alteon/Sepulchure; 3 weapon tiers, ~30 min per class). Merged on main, tests green; local dist zip rebuilt and signed, NOT yet uploaded or installed; the five screens (classhall r4, swordhavenfalls r10, icestormunder r2, alteonbattle Enter, sepulchurebattle Enter) and the class Description text are unverified in game. First real runs 2026-12-15 (7 clients): fixed in the same 1.14.0 zip: equip race (wait, next candidate, at most 3 tries), group Start over (15-min marker), old options removed, weapon changed only in a private /classhall room (clients that logged in inside a house could not wear any weapon, stood still and the VibeSkua watchdog sent them back to the house). Runs that started reached all three targets; Ultra Alteon kills weak classes within 25-80 s as intended. Next: the user reruns all clients and sends the logs.* **v5 rewrite (user decision 2026-12-15):** v4 is deleted and the sampler is rewritten from zero, much smaller (same phases and targets, 3 weapon tests, 3 min per phase, rotations from AdvancedSkills, no boosts: boosted gear swapped for unboosted and every slot + class restored at the end/stop/exception, several clients with claims and a group Start over, private rooms, no step idle > 60 s). Stage prompt: `docs/prompts/SAMPLER_V5_REWRITE.md` (Calamitas, Opus). **v5.1 (user, 2026-12-16)** after the first real v5 run (7 clients, clean per-hit data): a class does all its weapon tests before the next class, claims are per class (the account that started a class continues it), classes with a Dragonkin or Human bonus are known by name (the class item description never shows the bonus, so v5 sent both Dragonslayers to the Dragonkin Testing Dummy and doubled their damage; that phase is done again). Open: the two Dragonslayers' fixed-weapon solo samples of v5 are still in `gamedata.json` (`SkillCombatByProfile` does not separate monsters).
 
+17. **Class sampler v5.2: notice a fight that stopped (to check soon; asked by the user 2026-12-16). Open; starts when the running clients stop.**
+   Found in the v5.1 run of 2026-12-16 (7 clients, 264 phases done, none skipped): Chrono ShadowHunter, medium weapon, farm
+   (/icestormunder r2, weapon 64272) is saved as done, but the Collector recorded 1 hit in 180 s. Cause not proven: `Fight` attacks again
+   only when no target is selected and never checks that damage still happens.
+   - Check first why the attack stopped (stale target, rotation or mana); the class's other 8 fight phases were normal.
+   - Sampler: when damage stops for a while, drop the target, attack again and say so in the log; time without damage must not count as a
+     finished phase. A class may pause on its own (reload, mana), so choose the limit from the captured fights. Add a sampler test.
+   - Redo that phase: with all clients stopped, remove it from `entries` and from the account's `done` in `class_sample_progress.json`.
+   - After the full run, look for other stalls: `BenchRooms` `Fights.Windows` should be about seconds / 10 (17-18 for a 180 s phase).
+
+18. **Kills per minute (KPM) next to DPS (approved by the user 2026-12-16).** What matters in AQW is kills per minute; DPS stays as the second
+   metric. Analysis and numbers: [docs/research/2026-12-16_kpm_and_guides.md](docs/research/2026-12-16_kpm_and_guides.md) section 0.
+   - a. KPM in the run report, the run comparison and the UI: total and while fighting, per monster, average kill time, overkill, respawn ceiling (Calamitas, Sonnet).
+   - b. Class table with DPS and KPM by monster HP and pack size, from captured data only, shared kills left out (Calamitas, Sonnet).
+   - c. `class-accuracy --farm`: the captured farm rooms simulated and compared in KPM and overkill (MoonLord, Opus).
+   - d. DoT ticks never crit (official stats guide, aq.com/lore/guides/stats), where the simulator still lets them (MoonLord, Opus).
+   - e. Fix what (c) showed (MoonLord, Opus): the auto attack keeps its cooldown over a target change; a measured auto pace replaces a cooldown
+     that the captured intervals contradict (only Chrono ShadowHunter today). Farm KPM error, 108 rooms: median 84.1 % -> 51.2 %, more than 2x off
+     47 -> 14; single target unchanged (6 % / 8.9 %). Still 1.5x too fast: weaker hits on fresh monsters and the pause after a kill, both need
+     per-room data (item 19). The target count per skill is right as the skill text states it.
+   - f. Research left over: potions, unread pages, 2025-2026 balance notes, Elysium's numbers, and farm areas for better class tests (Skeletron, Sonnet).
+   - g. Plan for the next class sampler (director): item 19. The running v5.1 session is not touched.
+   - h. Skill range script (asked by the user 2026-12-16, Calamitas): `tools/skua/SkuaSim_SkillRange.cs`, apart from the class sampler. Room
+     `/mqlesson` p1 (Asteroid, 6,000 HP, 0 damage, room scale 0.6, about 600 px = 1,000 range units to its left); VibeSkua's infinite range is
+     off only there, and Disable collisions is on because a wall ends at x 178. Client rule (Game4000r9.swf, `actionRangeCheck`): up to 301 a box
+     of range x scale by 30 x scale, above it a circle; every target of an area skill passes the same check from the player. 113 of 118
+     captured classes already have their real ranges, so the script confirms them in the game and fills the rest. 3000 is wider than any room.
+
+19. **Class sampler v6 and Collector 1.15 (approved by the user 2026-12-16; Calamitas, Opus).** Used after the v5.1 run ends; nothing is installed before.
+   - a. Farm rooms by monster HP, 3 min each: `icestormunder` r2 (15 x 4,300), `trygve` r3 (3 x 4,000), `towerofdoom10` r8
+     (3 x 19,810), `revenant` r2 (4 x 31,460; the sampler must never wear or sell the ghost class item 47465). All race None. Why: the KPM order of
+     classes changes with HP and pack size. [Farm areas](docs/research/2026-12-16_farm_areas.md). Confirm each room once with a free account.
+   - b. **One weapon only: fixed damage (user decision 2026-12-16).** The medium and high weapon tests are removed. An owned unboosted weapon of iRng 0-1
+     is used; without one the script buys the easiest: Genesis Sword (item 578, iRng 0, 5,000 gold, level 1, no membership, /yulgar shop 16). The simulator
+     rolls any other weapon's captured iRng around the same middle. Evidence, same class and room (icestormunder): DPS against the fixed weapon
+     median 1.01x with both the medium (34 classes) and the high weapon (27). Chrono Commandant's 0.6x is luck of few a3 uses, its per-skill
+     averages agree. About 23 min per class instead of 32 (estimate).
+   - The HP/mana return moves out of the Testing Dummy room (r4): its auto-attack-only steps lowered that room's DPS with the fixed weapon only.
+   - c. Collector, optional fields per test room, no schema change: per skill uses, hits, crits and damage by hit order on that monster (1, 2, 3,
+     4-5, 6-8, 9+) and by target count; DoT ticks per aura by tick order; intervals on the same and on a new target; time from a kill to the next use.
+   - d. Item 17 (a stopped fight is noticed and does not count).
+   - e. Redo chosen classes: an option with class names, for a class changed by the official balance notes.
+   - f. Skill ranges stay out of the sampler (item 18h).
+
 ### 3.3 Open questions of this stage
 - Mana: HPREL formula; the +2 step (party aura?); whether a missed cast costs mana (waits for a `ct_self_cast_avoided` sample). Needs the solo session.
 - DoTs: do they crit, how stacks scale a tick, and avoiding counting DoT damage twice (spec ticks are subtracted from the measured share, user decision).

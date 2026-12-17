@@ -51,9 +51,29 @@ public static partial class ClassAccuracy
 
     private sealed record Row(string Class, string Key, double Real, double Sim, double[] RealUses, double[] SimUses, string Basis);
 
-    public static int Run(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath)
+    /// <summary>
+    /// The network ping of the compared fights. <see cref="Ms"/> null and not <see cref="AtCapture"/>: none. At capture: every room runs at the ping
+    /// it was captured with, as far as the data tells (<see cref="CapturePing"/>).
+    /// </summary>
+    public sealed record AccuracyPing(int? Ms = null, bool AtCapture = false)
+    {
+        /// <summary>"capture" or a number of ms.</summary>
+        public static AccuracyPing Parse(string? text) =>
+            string.IsNullOrWhiteSpace(text) ? new() : string.Equals(text, "capture", StringComparison.OrdinalIgnoreCase) ? new(AtCapture: true)
+            : new(int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture));
+
+        internal int? For(int? captured) => AtCapture ? captured : Ms;
+
+        internal string Describe(CapturePing capture) =>
+            (AtCapture ? "Ping: that of each captured room" : Ms is { } ms ? $"Ping: {ms} ms" : "Ping: not simulated") +
+            (AtCapture || Ms != null ? $" (captured paces: {(capture.For(null) is { } c ? $"{c} ms" : "not known")})." : ".");
+    }
+
+    public static int Run(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath, AccuracyPing? ping = null)
     {
         var database = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(gameDataPath))!;
+        ping ??= new();
+        var capture = new CapturePing(database);
         var dir = Path.Combine(Path.GetTempPath(), "skuasim_class_accuracy_" + Environment.ProcessId);
         Directory.CreateDirectory(dir);
         try
@@ -72,11 +92,11 @@ public static partial class ClassAccuracy
                         continue;
                     if (!MeasuredClassDamage.WindowsCoverBucket(bucket))
                         mixed.Add($"{cls.Name} {key.Replace("|", " ")}");
-                    else if (Fight(database, cls, key, bucket, holdout, dir, script, runner, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!) is { } row)
+                    else if (Fight(database, cls, key, bucket, holdout, dir, script, runner, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, ping, capture.For(cls.Name)) is { } row)
                         rows.Add(row);
                 }
             }
-            Print(rows, mixed, holdout, outPath);
+            Print(rows, mixed, holdout, outPath, ping.Describe(capture));
             return rows.Count > 0 ? 0 : 1;
         }
         finally
@@ -155,7 +175,7 @@ public static partial class ClassAccuracy
     }
 
     private static Row? Fight(GameDatabase database, CapturedClassProfile cls, string key, CapturedSkillCombat bucket, bool holdout,
-        string dir, string script, SimulationRunner runner, string dataFolder)
+        string dir, string script, SimulationRunner runner, string dataFolder, AccuracyPing ping, int? capturePing)
     {
         if (Gear.Of(database, key) is not { } gear)
             return null;
@@ -179,6 +199,7 @@ public static partial class ClassAccuracy
                     Monsters = [new() { Name = "Testing Dummy", Cell = "r4", Id = DummyId, Count = 1, MaxHP = 100_000_000, Level = 75 }]
                 }
             },
+            World = new WorldSetup { PingMs = ping.For(capturePing) },
             Limits = new LimitsSetup { MaxVirtualMinutes = 10, StallRealSeconds = 30 }
         };
         double damage = 0;
@@ -188,6 +209,7 @@ public static partial class ClassAccuracy
             var report = runner.Run(new SimulationRunOptions
             {
                 ScriptPath = script, Scenario = scenario, GameDataPath = data, SeedOverride = StableHash.Of(SimulationRunner.DefaultSeed + seed, cls.Name + key),
+                CapturePingMs = capturePing,
                 ClassSpecsPath = Path.Combine(dataFolder, "aqw_class_specs.json"), ClassCatalogPath = Path.Combine(dataFolder, "aqw_classes.json")
             });
             if (report.FinalState is not { } state || state.TotalDamageDealt <= 0)
@@ -205,7 +227,7 @@ public static partial class ClassAccuracy
             [.. uses.Select(u => u * 60.0 / FightSeconds)], "");
     }
 
-    private static void Print(List<Row> rows, List<string> mixed, bool holdout, string? outPath)
+    private static void Print(List<Row> rows, List<string> mixed, bool holdout, string? outPath, string ping)
     {
         var ci = CultureInfo.InvariantCulture;
         string Uses(double[] u) => string.Join("/", u.Select(x => x.ToString("0", ci)));
@@ -215,8 +237,8 @@ public static partial class ClassAccuracy
         if (errors.Count > 0)
         {
             text.AppendLine(ci, $"{rows.Count} fights of {rows.Select(r => r.Class).Distinct().Count()} classes{(holdout ? ", the tested weapon's data hidden" : "")}. " +
-                $"Median error {errors[errors.Count / 2]:P0}; within 10 %: {errors.Count(e => e <= .10)}, within 25 %: {errors.Count(e => e <= .25)}, " +
-                $"off by more than 2x: {rows.Count(r => r.Sim > r.Real * 2 || r.Sim < r.Real / 2)}.").AppendLine();
+                $"Median error {errors[errors.Count / 2]:P0}, mean {errors.Average():P1}; within 10 %: {errors.Count(e => e <= .10)}, within 25 %: {errors.Count(e => e <= .25)}, " +
+                $"off by more than 2x: {rows.Count(r => r.Sim > r.Real * 2 || r.Sim < r.Real / 2)}. {ping}").AppendLine();
         }
         if (mixed.Count > 0)
             text.AppendLine(ci, $"Left out, {mixed.Count} buckets mixed with uses recorded without 10-second windows: {string.Join("; ", mixed)}.").AppendLine();

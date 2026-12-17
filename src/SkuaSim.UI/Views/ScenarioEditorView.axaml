@@ -184,7 +184,7 @@
                             </Grid>
 
                             <!-- Location & Simulation Duration / Limits -->
-                            <Grid ColumnDefinitions="*,*,*,1.5*,*,*,*" ColumnSpacing="8">
+                            <Grid ColumnDefinitions="*,*,*,1.5*,*,*,*,*" ColumnSpacing="8">
                                 <StackPanel Grid.Column="0" Spacing="3">
                                     <TextBlock Text="Start Map" Classes="MetricLabel" />
                                     <TextBox Text="{Binding StartMap}" />
@@ -219,6 +219,12 @@
                                     <TextBox Text="{Binding MaxNoProgressMinutesText}"
                                              PlaceholderText="60"
                                              ToolTip.Tip="Stop as 'Stalled' when level, XP, gold, items, quests and reputation stay unchanged for this many virtual minutes (likely an infinite loop). 0 = disabled." />
+                                </StackPanel>
+                                <StackPanel Grid.Column="7" Spacing="3">
+                                    <TextBlock Text="Ping (ms)" Classes="MetricLabel" />
+                                    <TextBox Text="{Binding PingMsText}"
+                                             PlaceholderText="Not set"
+                                             ToolTip.Tip="Network round trip in fights (0-5000 ms). Empty: none simulated, captured classes keep the pace of the testers' own connections. Any number replaces their ping with this one, so 0 is faster than empty." />
                                 </StackPanel>
                             </Grid>
                         </StackPanel>

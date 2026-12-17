@@ -31,6 +31,8 @@ public sealed partial class SimWorld
         public const long PassiveRegen = 500_000;
         public const long PlayerUpkeep = 1_000_000;
         public const long MonsterAttack = 2_000_000; // + MapID
+        // The server's answer to an action (SimWorld.Latency.cs): before Skua's poll of the same millisecond, which already sees it.
+        public const long ServerAnswer = 2_998_000;
         public const long PlayerSource = 3_000_000;  // + slot (0 = the auto attack timer, 5 = the class-level block)
         // Skua's skill executor poll: before the auto attack of the same millisecond, so a rotation entry for slot 0 can
         // pass when the auto attack becomes ready (SimWorld.Cooldowns.cs, ExecutorPollEvent).
@@ -115,10 +117,10 @@ public sealed partial class SimWorld
     /// One use of a damage source (slot 0-4, or the class-level block): its part of the class DPS times the time between
     /// its uses (<see cref="SourceIntervalMs"/>), with its own damage and crit roll. False when the target died.
     /// </summary>
-    private bool DealSourceDamage(int slot, SimMonster target)
+    private bool DealSourceDamage(int slot, SimMonster target, IReadOnlyList<SimMonster>? sentTo = null)
     {
         if (MeasuredDamage is { } measured)
-            return DealMeasuredDamage(measured, slot, target);
+            return DealMeasuredDamage(measured, slot, target, sentTo);
         {
             var fraction = DamageSourceSplit().Fractions[slot];
             if (fraction <= 0)
@@ -151,9 +153,7 @@ public sealed partial class SimWorld
 
             if (target.HP <= 0)
             {
-                Target = null;
-                AutoAttacking = false;
-                _combatTickerActive = false;
+                EndAttackOn(target);
                 OnMonsterDeath(target);
                 return false;
             }
@@ -170,13 +170,11 @@ public sealed partial class SimWorld
     /// of the cell (2026-12-13 data: area skills reach exactly their sAct <c>tgtMax</c>, each target taking about the
     /// single-target damage, or the captured share of it: <see cref="MeasuredClassDamage.Slot.OtherTargets"/>). Every target has its own avoid, crit and range roll. False when the target died.
     /// </summary>
-    private bool DealMeasuredDamage(MeasuredClassDamage measured, int slot, SimMonster target)
+    private bool DealMeasuredDamage(MeasuredClassDamage measured, int slot, SimMonster target, IReadOnlyList<SimMonster>? sentTo)
     {
         if (slot == ClassBlockSource)
             return true; // every source deals its own damage
-        if (MeasuredMana is { } mana)
-            GainMana((ManaSlot(slot)?.PerCast ?? 0) + mana.TicksPerUse);
-        ApplyMeasuredHeals(slot);
+        ApplyOwnGains(slot);
         if (slot >= measured.BySlot.Count || measured.BySlot[slot] is not { } source)
         {
             var className = CurrentClass?.Name ?? "?";
@@ -189,10 +187,7 @@ public sealed partial class SimWorld
         if (source.Expected <= 0)
             return true; // captured, and it never deals damage itself
 
-        var targets = new List<SimMonster> { target };
-        var max = slot < Skills.Length ? Skills[slot].MaxTargets : 1;
-        if (max > 1 && Map != null)
-            targets.AddRange(Map.Monsters.Where(m => m != target && m.Alive && Eq(m.Cell, Cell)).OrderBy(m => m.MapID).Take(max - 1));
+        var targets = sentTo ?? TargetsOf(slot, target);
 
         var landed = false;
         var targetsHit = 0;
@@ -249,11 +244,28 @@ public sealed partial class SimWorld
             OnMonsterDeath(monster);
         if (target.HP > 0)
             return true;
+        EndAttackOn(target);
+        OnMonsterDeath(target);
+        return false;
+    }
+
+    /// <summary>What a use of a captured class gives the player whatever it hits: mana and heals.</summary>
+    private void ApplyOwnGains(int slot)
+    {
+        if (MeasuredMana is { } mana)
+            GainMana((ManaSlot(slot)?.PerCast ?? 0) + mana.TicksPerUse);
+        if (MeasuredDamage != null)
+            ApplyMeasuredHeals(slot);
+    }
+
+    /// <summary>The death of the target ends the player's attack; with a simulated ping he may fight another monster by then.</summary>
+    private void EndAttackOn(SimMonster dead)
+    {
+        if (Target != dead)
+            return;
         Target = null;
         AutoAttacking = false;
         _combatTickerActive = false;
-        OnMonsterDeath(target);
-        return false;
     }
 
     /// <summary>
