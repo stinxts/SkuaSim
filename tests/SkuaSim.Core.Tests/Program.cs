@@ -58,6 +58,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "range") // the skill range script test only (73)
+            {
+                SkillRangeScriptTests.Run(installation, runner, tempDir);
+                return 0;
+            }
+
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
             TestSessionPauseResumeAndLiveSnapshot(runner, tempDir);
@@ -114,6 +120,7 @@ internal static class CoreTests
             ClassSampleTests.Run(installation, runner, tempDir);
             KpmTests.Run(runner, tempDir);
             ClassFarmAccuracyTests.Run(installation, tempDir);
+            SkillRangeScriptTests.Run(installation, runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
