@@ -40,6 +40,7 @@ internal static class CliEntry
             "snapshot" => RunSnapshot(rest, installation),
             "bug-report" => RunBugReport(rest, installation),
             "class-accuracy" => RunClassAccuracy(rest, installation),
+            "class-kpm" => RunClassKpm(rest, installation),
             _ => RunUnknown(cmd, installation)
         };
     }
@@ -111,6 +112,7 @@ internal static class CliEntry
         sb.AppendLine($"| Outcome | {a.Outcome} | {b.Outcome} |");
         sb.AppendLine($"| Virtual time | {a.VirtualDuration:hh\\:mm\\:ss} | {b.VirtualDuration:hh\\:mm\\:ss} |");
         sb.AppendLine($"| Kills | {a.Kills:N0} | {b.Kills:N0} |");
+        sb.AppendLine($"| Kills per minute (whole run / while fighting) | {SimulationReport.KpmText(a.TotalKpm)} / {SimulationReport.KpmText(a.FightingKpm)} | {SimulationReport.KpmText(b.TotalKpm)} / {SimulationReport.KpmText(b.FightingKpm)} |");
         sb.AppendLine($"| Quest turn-ins | {a.QuestTurnIns.Values.Sum():N0} | {b.QuestTurnIns.Values.Sum():N0} |");
         sb.AppendLine($"| Gold gained | {a.FinalState.Gold - a.InitialState.Gold:N0} | {b.FinalState.Gold - b.InitialState.Gold:N0} |");
 
@@ -405,7 +407,20 @@ internal static class CliEntry
             Console.Error.WriteLine("No gamedata.json found (use --gamedata).");
             return 1;
         }
-        return ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"));
+        return args.Contains("--farm")
+            ? ClassAccuracy.RunFarm(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"))
+            : ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"));
+    }
+
+    private static int RunClassKpm(string[] args, SkuaInstallation installation)
+    {
+        var gameData = GetOption(args, "--gamedata") ?? new SimulationRunner(installation).FindDefaultGameDataPath();
+        if (gameData == null || !File.Exists(gameData))
+        {
+            Console.Error.WriteLine("No gamedata.json found (use --gamedata).");
+            return 1;
+        }
+        return ClassKpmTable.Run(gameData, GetOption(args, "--class"), GetOption(args, "--out"));
     }
 
     private static int RunDbStats(string[] args, SkuaInstallation installation)
@@ -916,8 +931,9 @@ internal static class CliEntry
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");
         Console.WriteLine("                                 data, QuestData.json, AE calendar, server list, AQW Wiki class catalog and specs) in data\\snapshots\\<name> (default name: today's UTC date)");
         Console.WriteLine("  skuasim snapshot list [--gamedata <path>]   List snapshots and check their files");
-        Console.WriteLine("  skuasim class-accuracy [--class \"Name\"] [--holdout] [--out <file.md>] [--gamedata <path>]   Compare each captured class's simulated damage and skill");
+        Console.WriteLine("  skuasim class-accuracy [--farm] [--class \"Name\"] [--holdout] [--out <file.md>] [--gamedata <path>]   Compare each captured class's simulated damage and skill");
         Console.WriteLine("                                 uses with its real fights (--holdout hides the tested weapon's data from the simulator)");
+        Console.WriteLine("  skuasim class-kpm [--class \"Name\"] [--gamedata <path>] [--out <file.md>]   Kills per minute of every captured class against the sampler's packs (offline, no simulation)");
         Console.WriteLine("  skuasim bug-report <diagnostic.json> [<script.cs>] [--out <file.md>] [--data <snapshot>]   Run a diagnostic made in Skua by");
         Console.WriteLine("                                 tools\\skua\\SkuaSim_Diagnostic.cs and write the filled bug report (default: <diagnostic>.bugreport.md)");
         Console.WriteLine();

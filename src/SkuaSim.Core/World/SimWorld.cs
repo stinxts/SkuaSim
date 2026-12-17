@@ -786,6 +786,7 @@ public sealed partial class SimWorld
     private void EquipInternal(InventoryItem item, bool log)
     {
         var group = EquipGroup(item.CategoryString);
+        var newClass = group == "class" && CurrentClass is { } worn && worn != item;
         foreach (var other in Inventory.Where(i => i.Equipped && i != item && EquipGroup(i.CategoryString) == group))
             other.Equipped = false;
         item.Equipped = true;
@@ -797,6 +798,8 @@ public sealed partial class SimWorld
         }
         if (CombatProfile != null)
             RecalculateStats();
+        if (newClass)
+            ResetCooldownsForNewClass();
         if (log)
             Trace.World($"Equipped {item.Name} ({item.CategoryString}).");
     }
@@ -1329,7 +1332,7 @@ public sealed partial class SimWorld
                 StartCombatEvents();
             }
             else if (startAutoAttack)
-                EnsureAutoAttackChain(firstHitNow: true); // restarts a cancelled auto attack in a running combat
+                EnsureAutoAttackChain(); // restarts a cancelled auto attack in a running combat
             return true;
         }
     }
@@ -1365,6 +1368,7 @@ public sealed partial class SimWorld
         Kills++;
         KillsByMonster[monster.Name] = KillsByMonster.GetValueOrDefault(monster.Name) + 1;
 
+        var respawnForKpm = 0.0;
         var (baseXp, baseGold) = KillRewardBase(monster);
         var boostedXp = (int)Math.Round(baseXp * EffectiveXpMultiplier);
         var boostedGold = (int)Math.Round(baseGold * EffectiveGoldMultiplier);
@@ -1382,6 +1386,7 @@ public sealed partial class SimWorld
         else
         {
             var respawnMs = ResolveRespawnMs(monster);
+            respawnForKpm = respawnMs / 1000.0;
             var map = Map;
             _ctx.Clock.Scheduler.Schedule(Now + respawnMs, "respawn:" + monster.Name, () =>
             {
@@ -1393,6 +1398,7 @@ public sealed partial class SimWorld
             });
         }
 
+        RecordKill(monster, respawnForKpm);
         _ctx.RaiseEvent("MonsterKilled", monster.MapID);
         OnPvpMonsterDeathLocked(monster);
         if (NextFault("kill", monster.Name) is { } killFault)
@@ -2555,9 +2561,12 @@ public sealed partial class SimWorld
                 EquippedClass = currentClass,
                 ClassRank = ClassRank,
                 Kills = Kills,
+                VirtualMs = Now,
+                CombatMs = CombatMs,
                 Deaths = Deaths,
                 DropsPicked = DropsPicked,
                 EffectiveDps = CombatProfile?.EffectiveDps ?? 0,
+                PlayerAttacks = PlayerAttacks,
                 PlayerCrits = PlayerCrits,
                 SkillUses = SkillUses.ToArray(),
                 SkillsRefusedForMana = SkillsRefusedForMana,
@@ -2631,9 +2640,14 @@ public sealed class WorldSnapshot
     public string? EquippedClass { get; init; }
     public int ClassRank { get; init; }
     public int Kills { get; init; }
+    /// <summary>Virtual ms since the run started, and the part of it spent in combat (kills per minute).</summary>
+    public long VirtualMs { get; init; }
+    public long CombatMs { get; init; }
     public int Deaths { get; init; }
     public int DropsPicked { get; init; }
     public double EffectiveDps { get; init; }
+    /// <summary>Attacks of the player on monsters, one per target reached or avoided; weapon procs and aura ticks not counted.</summary>
+    public long PlayerAttacks { get; init; }
     public long PlayerCrits { get; init; }
     /// <summary>Uses that fired per skill slot 0-5 (B2: real cooldowns, global cooldown, mana).</summary>
     public long[] SkillUses { get; init; } = new long[6];

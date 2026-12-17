@@ -521,6 +521,8 @@ public sealed class SimulationRunner
             MapsVisited = ctx.World.MapsVisited.OrderBy(m => m).ToList(),
             SynthesizedMaps = ctx.World.SynthesizedMapsVisited.OrderBy(m => m).ToList(),
             KillsByMonster = new Dictionary<string, int>(ctx.World.KillsByMonster),
+            CombatDuration = TimeSpan.FromMilliseconds(ctx.World.CombatMs),
+            KpmByMonster = ctx.World.KpmByMonster(),
             DropsByItem = new Dictionary<string, int>(ctx.World.DropsByItem),
             ServerMessages = new Dictionary<string, int>(ctx.World.ServerMessagesSent),
             InjectedFaults = new List<string>(ctx.World.InjectedFaults),

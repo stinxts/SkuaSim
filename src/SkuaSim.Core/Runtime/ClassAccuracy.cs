@@ -17,8 +17,9 @@ namespace SkuaSim.Core.Runtime;
 /// their skill uses and their damage per second come from different fights.
 /// With <c>--holdout</c> every bucket of the tested weapon is hidden from the simulator first: the prediction then comes only
 /// from the class's other gear.
+/// <c>--farm</c> compares kills per minute on a pack instead (ClassAccuracy.Farm.cs).
 /// </summary>
-public static class ClassAccuracy
+public static partial class ClassAccuracy
 {
     private const int MinWindows = 12;
     private const int FightSeconds = 180;
@@ -88,29 +89,48 @@ public static class ClassAccuracy
     private static bool UsesSkills(CapturedSkillCombat bucket) =>
         Enumerable.Range(1, 4).Sum(i => bucket.ByActRef.TryGetValue("a" + i, out var s) ? s.Uses : 0) >= bucket.Fights!.Windows;
 
-    private static Row? Fight(GameDatabase database, CapturedClassProfile cls, string key, CapturedSkillCombat bucket, bool holdout,
-        string dir, string script, SimulationRunner runner, string dataFolder)
+    /// <summary>The character of a <c>SkillCombatByProfile</c> key, e.g. <c>100|R10|W10:100|C9:100|H6:100|K29:100|I61926</c>.</summary>
+    private sealed record Gear(string Key, string[] Parts, int Level, int Rank, int WeaponId, CapturedItem Weapon)
     {
-        // 100|R10|W10:100|C9:100|H6:100|K29:100|I61926
-        var parts = key.Split('|');
-        if (parts.Length != 7 || !int.TryParse(parts[0], out var level) || !int.TryParse(parts[1].AsSpan(1), out var rank) || rank <= 0 ||
-            !int.TryParse(parts[6].AsSpan(1), out var weaponId) || !database.Items.TryGetValue(weaponId, out var weapon))
-            return null;
-
-        (int Pattern, int Level) Enhancement(int part)
+        public static Gear? Of(GameDatabase database, string key)
         {
-            var values = parts[part][1..].Split(':');
-            return (int.Parse(values[0], CultureInfo.InvariantCulture), int.Parse(values[1], CultureInfo.InvariantCulture));
+            var parts = key.Split('|');
+            return parts.Length != 7 || !int.TryParse(parts[0], out var level) || !int.TryParse(parts[1].AsSpan(1), out var rank) || rank <= 0 ||
+                   !int.TryParse(parts[6].AsSpan(1), out var weaponId) || !database.Items.TryGetValue(weaponId, out var weapon)
+                ? null
+                : new Gear(key, parts, level, rank, weaponId, weapon);
         }
-        ItemSetup Worn(string name, string category, int part, int? id = null, string? meta = null, int quantity = 1) => new()
-        {
-            Name = name, Category = category, Id = id, Meta = meta, Quantity = quantity, Equipped = true,
-            EnhancementPatternID = Enhancement(part).Pattern, EnhancementLevel = Enhancement(part).Level
-        };
 
+        public List<ItemSetup> Inventory(string className) =>
+        [
+            Worn(className, "Class", 3, quantity: SimWorld.RepForRank(Rank)), // the class points decide the rank
+            Worn(Weapon.Name, Weapon.Category, 2, WeaponId, Weapon.Meta),
+            Worn("Accuracy Helm", "Helm", 4), Worn("Accuracy Cape", "Cape", 5)
+        ];
+
+        private ItemSetup Worn(string name, string category, int part, int? id = null, string? meta = null, int quantity = 1)
+        {
+            var enhancement = Parts[part][1..].Split(':');
+            return new()
+            {
+                Name = name, Category = category, Id = id, Meta = meta, Quantity = quantity, Equipped = true,
+                EnhancementPatternID = int.Parse(enhancement[0], CultureInfo.InvariantCulture), EnhancementLevel = int.Parse(enhancement[1], CultureInfo.InvariantCulture)
+            };
+        }
+    }
+
+    private static PlayerSetup PlayerOf(CapturedClassProfile cls, Gear gear) =>
+        new() { Username = "Tester", Level = gear.Level, IsMember = true, Class = cls.Name, ClassRank = gear.Rank, RegenPercentPerSecond = 100 };
+
+    /// <summary>
+    /// Writes the class, its weapons and what <paramref name="addTarget"/> adds as a small gamedata.json; with
+    /// <paramref name="holdout"/> without any bucket of the tested weapon. Returns the file's path.
+    /// </summary>
+    private static string DataOf(GameDatabase database, CapturedClassProfile cls, Gear gear, bool holdout, string dir, Action<GameDatabase> addTarget)
+    {
         var hidden = new Dictionary<string, CapturedSkillCombat>(StringComparer.Ordinal);
         if (holdout)
-            foreach (var other in cls.SkillCombatByProfile.Where(kv => kv.Key.EndsWith("|" + parts[6], StringComparison.Ordinal)).ToList())
+            foreach (var other in cls.SkillCombatByProfile.Where(kv => kv.Key.EndsWith("|" + gear.Parts[6], StringComparison.Ordinal)).ToList())
             {
                 hidden[other.Key] = other.Value;
                 cls.SkillCombatByProfile.Remove(other.Key);
@@ -120,11 +140,10 @@ public static class ClassAccuracy
         {
             var small = new GameDatabase { SchemaVersion = database.SchemaVersion };
             small.Classes[cls.Name] = cls;
-            foreach (var id in cls.SkillCombatByProfile.Keys.Append(key).Select(k => int.Parse(k[(k.LastIndexOf("|I", StringComparison.Ordinal) + 2)..], CultureInfo.InvariantCulture)).Distinct())
+            foreach (var id in cls.SkillCombatByProfile.Keys.Append(gear.Key).Select(k => int.Parse(k[(k.LastIndexOf("|I", StringComparison.Ordinal) + 2)..], CultureInfo.InvariantCulture)).Distinct())
                 if (database.Items.TryGetValue(id, out var item))
                     small.Items[id] = item;
-            foreach (var (id, dummy) in database.Monsters.Where(kv => kv.Value.ID == DummyId))
-                small.Monsters[id] = dummy; // its attacks: they cost little HP, but dodges and hits taken give mana
+            addTarget(small);
             File.WriteAllText(data, JsonConvert.SerializeObject(small));
         }
         finally
@@ -132,18 +151,26 @@ public static class ClassAccuracy
             foreach (var (k, v) in hidden)
                 cls.SkillCombatByProfile[k] = v;
         }
+        return data;
+    }
+
+    private static Row? Fight(GameDatabase database, CapturedClassProfile cls, string key, CapturedSkillCombat bucket, bool holdout,
+        string dir, string script, SimulationRunner runner, string dataFolder)
+    {
+        if (Gear.Of(database, key) is not { } gear)
+            return null;
+        var data = DataOf(database, cls, gear, holdout, dir, small =>
+        {
+            foreach (var (id, dummy) in database.Monsters.Where(kv => kv.Value.ID == DummyId))
+                small.Monsters[id] = dummy; // its attacks: they cost little HP, but dodges and hits taken give mana
+        });
 
         var scenario = new Scenario
         {
             Name = "Class accuracy",
-            Player = new PlayerSetup { Username = "Tester", Level = level, IsMember = true, Class = cls.Name, ClassRank = rank, RegenPercentPerSecond = 100 },
+            Player = PlayerOf(cls, gear),
             Location = new LocationSetup { Map = "classhall", Cell = "r4", Pad = "Left" },
-            Inventory =
-            [
-                Worn(cls.Name, "Class", 3, quantity: SimWorld.RepForRank(rank)), // the class points decide the rank
-                Worn(weapon.Name, weapon.Category, 2, weaponId, weapon.Meta),
-                Worn("Accuracy Helm", "Helm", 4), Worn("Accuracy Cape", "Cape", 5)
-            ],
+            Inventory = gear.Inventory(cls.Name),
             Maps = new(StringComparer.OrdinalIgnoreCase)
             {
                 ["classhall"] = new MapSetup

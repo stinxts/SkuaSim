@@ -60,6 +60,9 @@ classes. Mana and buffs in particular need a solo session to be final.
    loss/death, `cancelTarget`, cell change and Skua's `CancelAutoAttack`; within one target the interval never drops
    below cd × haste. **Skills 4-10 % under the cap:** no client path; likely arrival jitter (the collector timestamps
    arrivals). *Client-code + inference; testable.*
+   **Corrected 2026-12-16:** the "fire now" reset after a target change is not what the packets show, and packets win over the client
+   code. In 31 classes the median interval after a target change is 1.46 x the usual one and only 5 % (median) come before 0.8 x of it
+   ([2026-12-16_farm_accuracy.md](2026-12-16_farm_accuracy.md)). The simulator keeps the auto attack's cooldown over a target change.
 3. **Mana +3 / +15 quiet steps:** +3 in combat (period ~12.5 s, inference); +15 out of combat may be rest ticks
    (rest only works out of combat; the client sends one request per rest call and does not repeat it, Skua's
    `RestPackets` sends one every 1.2 s; corrected by [2026-12-12_regen.md](2026-12-12_regen.md)). The 2014 "8 per 6 s" out of combat is contradicted.

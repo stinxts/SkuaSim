@@ -45,8 +45,8 @@ public sealed partial class SimWorld
     private long _combatGeneration;
 
     /// <summary>
-    /// Starts a combat: the upkeep on the 1 s round, the auto attack timer (first hit now, as the client attacks on
-    /// approach), Skua's skill executor poll and the class-level block (1 s, only used when no firing skill has a known
+    /// Starts a combat: the upkeep on the 1 s round, the auto attack timer (its cooldown goes on from the
+    /// last fight), Skua's skill executor poll and the class-level block (1 s, only used when no firing skill has a known
     /// damage). A new generation and new chain ids make any event left over from an earlier combat stop by itself.
     /// </summary>
     private void StartCombatEvents()
@@ -61,7 +61,7 @@ public sealed partial class SimWorld
         _executorChainActive = false;
         _autoAttackChain++;
         _executorChain++;
-        EnsureAutoAttackChain(firstHitNow: true);
+        EnsureAutoAttackChain();
         EnsureExecutorChain();
     }
 
@@ -145,6 +145,7 @@ public sealed partial class SimWorld
             if (isCrit)
                 PlayerCrits++;
             TotalDamageDealt += damage;
+            _kpm.RecordHit(target, damage, Now);
             target.HP = Math.Max(0, target.HP - damage);
             ApplyCombatSustain(damage, perSecondHeal: false);
 
@@ -234,6 +235,7 @@ public sealed partial class SimWorld
                 _lastInvulnerableNote = null;
 
             TotalDamageDealt += damage;
+            _kpm.RecordHit(monster, damage, Now);
             monster.HP = Math.Max(0, monster.HP - damage);
             ApplyCombatSustain(damage, perSecondHeal: false);
         }
