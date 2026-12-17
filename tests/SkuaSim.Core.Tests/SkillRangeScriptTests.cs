@@ -105,9 +105,9 @@ internal static class SkillRangeScriptTests
             return list;
         }
         bool Expected(int range, double dx, double dy) => Call<bool>("Expected", range, dx, dy);
-        string Judge(int range, IEnumerable<(double, double, bool)> tries, bool self = false, string? notTested = null)
+        string Judge(int range, IEnumerable<(double, double, bool)> tries, bool self = false, string? notTested = null, int[]? leftOut = null, string selfLabel = "self")
         {
-            var verdict = logic.GetMethod("Judge")!.Invoke(null, new[] { range, self, TryList(tries), notTested })!;
+            var verdict = logic.GetMethod("Judge")!.Invoke(null, new object?[] { range, self, TryList(tries), notTested, leftOut, selfLabel })!;
             return (string)verdict.GetType().GetProperty("Result")!.GetValue(verdict)!;
         }
         var marks = (int[])logic.GetField("Marks")!.GetValue(null)!;
@@ -169,6 +169,37 @@ internal static class SkillRangeScriptTests
         Assert(Judge(0, Array.Empty<(double, double, bool)>(), self: true) == "self", "Self skill");
         Assert(Judge(505, Array.Empty<(double, double, bool)>(), notTested: "not enough mana after 20 s (60 needed)") == "not tested: not enough mana after 20 s (60 needed)", "Not tested keeps its reason");
         Assert(Judge(505, marks.Select(m => ((double)m, 0.0, false))).StartsWith("not tested: refused at every mark"), "Refused everywhere is not a result");
+
+        // Marks that were not reached: "at least" uses the farthest mark really tried, never 990 by default.
+        var without990 = new[] { 990 };
+        Assert(Judge(3000, new[] { (990.0, 0.0, false) }.Take(0).Concat(new[] { (830.0, 0.0, true) }), leftOut: without990) == "at least 830 (captured range 3000 is beyond the farthest mark tried); marks not tried: 990",
+            "990 unreachable: range 3000 is 'at least 830'");
+        Assert(Judge(3000, new[] { (790.0, 0.0, true) }, leftOut: new[] { 990, 830 }).StartsWith("at least 790"), "A skill never tried at 990 is not called 'at least 990'");
+        Assert(Judge(808, new[] { (830.0, 0.0, false), (790.0, 0.0, true) }, leftOut: without990) == "agrees; marks not tried: 990", "808 with 990 left out still agrees and says which mark was missing");
+        Assert(Judge(3000, new[] { (990.0, 0.0, true) }) .StartsWith("at least 990"), "With every mark reachable 3000 is 'at least 990'");
+
+        // A part that could not be tested keeps the measured values and names the missing part.
+        var halfDone = Judge(301, Perfect(301).Where(t => t.Item2 == 0), notTested: "not enough mana after 20 s (50 needed)");
+        Assert(halfDone == "horizontal agrees; vertical not tested: not enough mana after 20 s (50 needed)", "Horizontal result kept: " + halfDone);
+        var verdict2 = logic.GetMethod("Judge")!.Invoke(null, new object?[] { 301, false, TryList(Perfect(301).Where(t => t.Item2 == 0)), "x", null, "self" })!;
+        Assert((double?)verdict2.GetType().GetProperty("MaxAccepted")!.GetValue(verdict2) == 290 && (double?)verdict2.GetType().GetProperty("MinRefused")!.GetValue(verdict2) == 315,
+            "maxAccepted and minRefused survive a later 'not tested'");
+        Assert(Judge(301, Array.Empty<(double, double, bool)>()) == "not tested: no mark gave a result", "No mark gave a result is not a result");
+        Assert(Judge(505, new[] { (990.0, 0.0, false), (490.0, 0.0, true) }, leftOut: new[] { 830 }).StartsWith("agrees"), "A slot with a mark left out still gets a verdict from the other marks");
+
+        // Labels: tgt s/f is 'self'; a hostile skill with tgtMin 0 is 'no range check'.
+        Assert(Call<string>("SelfLabel", "s", 1) == "self" && Call<string>("SelfLabel", "f", 1) == "self" && Call<string>("SelfLabel", "h", 0) == "no range check", "Self labels");
+        Assert(Judge(0, Array.Empty<(double, double, bool)>(), self: true, selfLabel: "no range check") == "no range check", "Judge keeps the label");
+
+        // SkipKnown: a class whose testable slots all ended 'not tested' is not known.
+        Assert(!Call<bool>("Complete", new[] { "not tested: never ready", "not tested: refused at every mark" }.AsEnumerable()) && Call<bool>("Complete", new[] { "not tested: x", "agrees" }.AsEnumerable())
+            && Call<bool>("Complete", Array.Empty<string>().AsEnumerable()), "Complete: at least one result, or nothing to test");
+        var knownJson = new JObject { ["entries"] = new JObject
+        {
+            ["Mage"] = new JObject { ["complete"] = true }, ["Rogue"] = new JObject { ["complete"] = false }, ["Old"] = new JObject { ["slots"] = new JArray() }
+        } }.ToString();
+        var known = Call<HashSet<string>>("KnownClasses", knownJson);
+        Assert(known.Contains("Mage") && known.Contains("Old") && !known.Contains("Rogue") && known.Count == 2, "KnownClasses skips incomplete entries and keeps older ones");
 
         // The results file: merge by class, the others stay, a damaged file starts again.
         JObject Entry(string skill) => new() { ["dateUtc"] = "2026-12-17T10:00:00Z", ["scriptVersion"] = "1", ["map"] = "mqlesson", ["scale"] = 0.6,

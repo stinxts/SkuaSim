@@ -50,6 +50,8 @@ public class SkuaSimSkillRange
     private double _scale;
     private int _monIndex = -1;
     private readonly HashSet<string> _told = new();
+    /// <summary>Marks (dx, dy in range units) this class could not be walked to; every slot skips them.</summary>
+    private readonly HashSet<(int Dx, int Dy)> _unreachable = new();
     private readonly List<(string Class, JObject Entry)> _done = new();
 
     // ------------------------------------------------------------------ start and end
@@ -165,6 +167,7 @@ public class SkuaSimSkillRange
 
     private void Measure(InventoryItem cls, List<InventoryItem> all)
     {
+        _unreachable.Clear();
         Bot.Log($"[SkillRange] {cls.Name}: equipping with Infinite range off.");
         var slots = WearFresh(cls, all);
         if (slots == null)
@@ -257,7 +260,8 @@ public class SkuaSimSkillRange
             {
                 if (Bot.ShouldExit || _readFailed)
                     return;
-                TryCast(s, mark, 0);
+                if (!_unreachable.Contains((mark, 0)))
+                    TryCast(s, mark, 0);
             }
         }
         var vertical = pending.Where(s => s.Accepted && s.Range <= SkillRangeLogic.BoxLimit).ToList();
@@ -267,7 +271,8 @@ public class SkuaSimSkillRange
             {
                 if (Bot.ShouldExit || _readFailed)
                     return;
-                TryCast(s, SkillRangeLogic.VerticalDx, dy);
+                if (!_unreachable.Contains(((int)SkillRangeLogic.VerticalDx, dy)))
+                    TryCast(s, SkillRangeLogic.VerticalDx, dy);
             }
         }
     }
@@ -277,7 +282,13 @@ public class SkuaSimSkillRange
     {
         for (var attempt = 0; attempt < MaxTries && !Bot.ShouldExit && s.NotTested == null; attempt++)
         {
-            if (!SelectMonster() || !GoTo(dx, dy) || !WaitReady(s))
+            if (!SelectMonster())
+            {
+                if (!_readFailed && !Bot.ShouldExit)
+                    s.NotTested = "the monster could not be selected";
+                return;
+            }
+            if (!GoTo(dx, dy) || !WaitReady(s))
                 return;
             if (!ReadWorld(out var mx0, out var my0, out var px0, out var py0, out var hp0))
                 return;
@@ -308,8 +319,12 @@ public class SkuaSimSkillRange
             }
             return;
         }
-        if (s.NotTested == null && !Bot.ShouldExit)
-            s.NotTested = $"the monster kept moving or dying around the cast ({MaxTries} tries at {dx:0} / {dy:0})";
+        if (s.NotTested == null && !Bot.ShouldExit && !_readFailed && !s.Accepted)
+        {
+            // This mark gave no result for this slot; the next mark still may.
+            s.LeftOut.Add(((int)dx, (int)dy));
+            Bot.Log($"[SkillRange] {s.Name}: the monster kept moving or dying around the cast at {dx:0}/{dy:0}; that mark is left out for this skill.");
+        }
     }
 
     // ------------------------------------------------------------------ the world, read through Flash
@@ -402,7 +417,10 @@ public class SkuaSimSkillRange
         return false;
     }
 
-    /// <summary>Walks to dx range units left of the monster and dy above or below its row, then checks the real position.</summary>
+    /// <summary>
+    /// Walks to dx range units left of the monster and dy above or below its row, then checks the real position. A mark outside
+    /// the stage, or one where the character stops short (a wall, a block), is remembered as unreachable and never cast from.
+    /// </summary>
     private bool GoTo(double dx, double dy)
     {
         for (var attempt = 0; attempt < 3 && !Bot.ShouldExit; attempt++)
@@ -412,14 +430,12 @@ public class SkuaSimSkillRange
             var x = (int)Math.Round(mx - dx * _scale);
             var y = (int)Math.Round(my + (my + dy * _scale <= 495 ? dy : -dy) * _scale);
             if (x < 2 || x > 958 || y < 2 || y > 498)
-            {
-                if (_told.Add($"edge {dx:0}/{dy:0}"))
-                    Bot.Log($"[SkillRange] The mark {dx:0}/{dy:0} would be outside the stage (monster at {mx:0}/{my:0}, scale {_scale:0.##}); skipped.");
-                return false;
-            }
+                return MarkUnreachable(dx, dy, $"it is outside the stage (monster at {mx:0}/{my:0}, scale {_scale:0.##})");
             if (Math.Abs(px - x) <= 1.5 && Math.Abs(py - y) <= 1.5)
                 return true;
             Bot.Player.WalkTo(x, y);
+            double lastX = px, lastY = py;
+            var still = 0;
             for (var w = 0; w < 100 && !Bot.ShouldExit; w++)
             {
                 Bot.Sleep(200);
@@ -427,9 +443,20 @@ public class SkuaSimSkillRange
                     return false;
                 if (Math.Abs(px - x) <= 1.5 && Math.Abs(py - y) <= 1.5)
                     break;
+                still = Math.Abs(px - lastX) < 0.5 && Math.Abs(py - lastY) < 0.5 ? still + 1 : 0;
+                (lastX, lastY) = (px, py);
+                if (still >= 6) // about 1.2 s without moving
+                    return MarkUnreachable(dx, dy, $"the character stopped at {px:0}/{py:0}, wanted {x}/{y}");
             }
             Bot.Sleep(200);
         }
+        return false;
+    }
+
+    private bool MarkUnreachable(double dx, double dy, string why)
+    {
+        if (_unreachable.Add(((int)dx, (int)dy)))
+            Bot.Log($"[SkillRange] The mark {dx:0}/{dy:0} cannot be reached: {why}. Skipped for every skill of this class.");
         return false;
     }
 
@@ -566,6 +593,8 @@ public class SkuaSimSkillRange
         public readonly int Range, TgtMin, TgtMax, Cooldown, Mp;
         public readonly bool Auto, IsOk, Locked, Self;
         public readonly List<SkillRangeLogic.Try> Tries = new();
+        public readonly HashSet<(int Dx, int Dy)> LeftOut = new();
+        public readonly string SelfLabel;
         public bool Accepted, AcceptedVertical;
         public string? NotTested;
 
@@ -585,25 +614,31 @@ public class SkuaSimSkillRange
             IsOk = (bool?)o["isOK"] ?? true;
             Locked = ((bool?)o["lock"] ?? false) || ((bool?)o["skillLock"] ?? false);
             Self = SkillRangeLogic.IsSelf(Tgt, TgtMin);
+            SelfLabel = SkillRangeLogic.SelfLabel(Tgt, TgtMin);
         }
     }
 
     private JObject Entry(List<Slot> slots)
     {
         var list = new JArray();
+        var results = new List<string>();
         foreach (var s in slots)
         {
-            var v = SkillRangeLogic.Judge(s.Range, s.Self, s.Tries, s.NotTested);
+            var left = s.LeftOut.Concat(_unreachable).Distinct().ToList();
+            var v = SkillRangeLogic.Judge(s.Range, s.Self, s.Tries, s.NotTested, left.Where(m => m.Dy == 0).Select(m => m.Dx).ToList(), s.SelfLabel);
+            if (!s.Self)
+                results.Add(v.Result);
             list.Add(new JObject
             {
                 ["slot"] = s.Index, ["ref"] = s.Ref, ["skill"] = s.Name, ["range"] = s.Range, ["tgt"] = s.Tgt, ["tgtMin"] = s.TgtMin,
                 ["tgtMax"] = s.TgtMax, ["auto"] = s.Auto, ["fx"] = s.Fx, ["cd"] = s.Cooldown, ["mp"] = s.Mp,
                 ["maxAccepted"] = v.MaxAccepted, ["minRefused"] = v.MinRefused, ["maxAcceptedDy"] = v.MaxAcceptedDy, ["minRefusedDy"] = v.MinRefusedDy,
-                ["result"] = v.Result, ["agrees"] = v.Agrees,
+                ["result"] = v.Result, ["agrees"] = v.Agrees, ["leftOutMarks"] = new JArray(left.Select(m => $"{m.Dx}/{m.Dy}")),
                 ["tries"] = new JArray(s.Tries.Select(t => new JObject { ["dx"] = t.Dx, ["dy"] = t.Dy, ["accepted"] = t.Accepted }))
             });
         }
-        return new JObject { ["dateUtc"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture), ["scriptVersion"] = Version, ["map"] = Map, ["scale"] = Math.Round(_scale, 2), ["slots"] = list };
+        return new JObject { ["dateUtc"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture), ["scriptVersion"] = Version, ["map"] = Map, ["scale"] = Math.Round(_scale, 2), ["complete"] = SkillRangeLogic.Complete(results),
+            ["unreachableMarks"] = new JArray(_unreachable.Select(m => $"{m.Dx}/{m.Dy}")), ["slots"] = list };
     }
 
     private void LogSummary()
@@ -628,9 +663,8 @@ public class SkuaSimSkillRange
         {
             WithLock(_path, () =>
             {
-                if (File.Exists(_path) && JObject.Parse(File.ReadAllText(_path))["entries"] is JObject entries)
-                    foreach (var p in entries.Properties())
-                        known.Add(p.Name);
+                if (File.Exists(_path))
+                    known = SkillRangeLogic.KnownClasses(File.ReadAllText(_path));
             });
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -704,6 +738,33 @@ public static class SkillRangeLogic
     /// <summary>tgt "s" or "f" (self, friend-self) and tgtMin 0 are never range checked.</summary>
     public static bool IsSelf(string? tgt, int tgtMin) => tgtMin == 0 || tgt is "s" or "f";
 
+    /// <summary>"self" for tgt s/f; a hostile skill with tgtMin 0 is not range checked either, but it is not a self skill.</summary>
+    public static string SelfLabel(string? tgt, int tgtMin) => tgt is "s" or "f" ? "self" : "no range check";
+
+    /// <summary>A class entry is complete when it has no skill to test or at least one skill gave a result.</summary>
+    public static bool Complete(IEnumerable<string> testedSlotResults)
+    {
+        var list = testedSlotResults.ToList();
+        return list.Count == 0 || list.Any(r => !r.StartsWith("not tested", StringComparison.Ordinal));
+    }
+
+    /// <summary>The classes of a results file that a later run may skip: entries not marked complete = false.</summary>
+    public static HashSet<string> KnownClasses(string? json)
+    {
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (json != null && Newtonsoft.Json.Linq.JObject.Parse(json)["entries"] is Newtonsoft.Json.Linq.JObject entries)
+                foreach (var p in entries.Properties())
+                    if ((bool?)p.Value["complete"] != false)
+                        known.Add(p.Name);
+        }
+        catch (Newtonsoft.Json.JsonException)
+        {
+        }
+        return known;
+    }
+
     /// <summary>Whether the client accepts the cast at dx, dy range units.</summary>
     public static bool Expected(int range, double dx, double dy) =>
         range <= BoxLimit ? dx <= range && dy <= BoxHeight : Math.Sqrt(dx * dx + dy * dy) <= range;
@@ -712,24 +773,35 @@ public static class SkillRangeLogic
     public static bool Matches(int range, Try t) =>
         t.Accepted ? Expected(range, Math.Max(0, t.Dx - Tolerance), Math.Max(0, t.Dy - Tolerance)) : !Expected(range, t.Dx + Tolerance, t.Dy + Tolerance);
 
-    public static Verdict Judge(int range, bool self, IReadOnlyList<Try> tries, string? notTested)
+    /// <summary><paramref name="leftOut"/> = horizontal marks that were not tried for this slot (unreachable, or no result).</summary>
+    public static Verdict Judge(int range, bool self, IReadOnlyList<Try> tries, string? notTested, IReadOnlyCollection<int>? leftOut = null, string selfLabel = "self")
     {
         if (self)
-            return new(null, null, null, null, "self", null);
-        if (notTested != null)
-            return new(null, null, null, null, "not tested: " + notTested, null);
+            return new(null, null, null, null, selfLabel, null);
         var horizontal = tries.Where(t => t.Dy < 3).ToList();
         var vertical = tries.Where(t => t.Dy >= 3).ToList();
         double? maxAcc = horizontal.Where(t => t.Accepted).Select(t => (double?)t.Dx).Max(), minRef = horizontal.Where(t => !t.Accepted).Select(t => (double?)t.Dx).Min();
         double? maxAccDy = vertical.Where(t => t.Accepted).Select(t => (double?)t.Dy).Max(), minRefDy = vertical.Where(t => !t.Accepted).Select(t => (double?)t.Dy).Min();
+        if (tries.Count == 0)
+            return new(null, null, null, null, "not tested: " + (notTested ?? "no mark gave a result"), null);
+        if (notTested != null)
+        {
+            // Keep what was measured and say which part is missing.
+            if (!tries.Any(t => t.Accepted))
+                return new(maxAcc, minRef, maxAccDy, minRefDy, "not tested: " + notTested, null);
+            var part = Judge(range, false, tries, null, leftOut);
+            return part with { Result = $"horizontal {part.Result}; vertical not tested: {notTested}" };
+        }
         if (!tries.Any(t => t.Accepted))
             return new(maxAcc, minRef, maxAccDy, minRefDy, $"not tested: refused at every mark (captured range {range}; the skill may need a resource or an aura, or the game refused it for another reason)", null);
+        var farthest = Marks.Where(m => leftOut == null || !leftOut.Contains(m)).DefaultIfEmpty(0).Max();
+        var missing = leftOut is { Count: > 0 } ? $"; marks not tried: {string.Join(", ", leftOut.OrderByDescending(m => m))}" : "";
         if (tries.Any(t => !Matches(range, t)))
             return new(maxAcc, minRef, maxAccDy, minRefDy, $"differs: accepted up to {Fmt(maxAcc)}, refused from {Fmt(minRef)}" +
-                (vertical.Count > 0 ? $", vertical accepted up to {Fmt(maxAccDy)} and refused from {Fmt(minRefDy)}" : "") + $" (captured range {range})", false);
-        if (range > Marks[0])
-            return new(maxAcc, minRef, maxAccDy, minRefDy, $"at least {Marks[0]} (captured range {range} is beyond the room)", true);
-        return new(maxAcc, minRef, maxAccDy, minRefDy, "agrees", true);
+                (vertical.Count > 0 ? $", vertical accepted up to {Fmt(maxAccDy)} and refused from {Fmt(minRefDy)}" : "") + $" (captured range {range}){missing}", false);
+        if (range > farthest)
+            return new(maxAcc, minRef, maxAccDy, minRefDy, $"at least {farthest} (captured range {range} is beyond the farthest mark tried){missing}", true);
+        return new(maxAcc, minRef, maxAccDy, minRefDy, "agrees" + missing, true);
     }
 
     private static string Fmt(double? v) => v?.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) ?? "none";
