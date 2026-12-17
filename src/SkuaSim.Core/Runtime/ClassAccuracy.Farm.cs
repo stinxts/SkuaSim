@@ -63,7 +63,7 @@ public static partial class ClassAccuracy
     /// One farm room. <see cref="Key"/> is the simulated character's bucket, <see cref="OtherKeys"/> how many other enhancement sets
     /// the class has with this weapon; <see cref="Uses"/> the simulated skill uses per minute (slots 0-4).
     /// </summary>
-    public sealed record FarmRow(string Class, int WeaponId, string Key, int OtherKeys, string Mode, FarmSpeed Real, FarmSpeed Sim, double[] Uses, double Deaths)
+    public sealed record FarmRow(string Class, int WeaponId, string Key, int OtherKeys, string Mode, FarmSpeed Real, FarmSpeed Sim, double[] Uses, double Deaths, CapturedPace? Pace = null)
     {
         public double Ratio => Sim.Kpm / Real.Kpm;
     }
@@ -75,7 +75,7 @@ public static partial class ClassAccuracy
     {
         var database = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(gameDataPath))!;
         var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout, ping: ping);
-        var text = FarmReport(result, holdout, (ping ?? new()).Describe(new CapturePing(database)));
+        var text = FarmReport(result, holdout, (ping ?? new()).Describe([.. result.Rows.Select(r => r.Pace)]));
         if (outPath != null)
             File.WriteAllText(outPath, text);
         Console.WriteLine(string.Join(Environment.NewLine, text.Split('\n').Take(40)));
@@ -123,8 +123,8 @@ public static partial class ClassAccuracy
                     var mode = sets.HasMode(cls.Name, "Farm") ? "Farm" : "Base";
                     var seconds = fights.Windows * 10.0;
                     var real = new FarmSpeed(fights.Fights * 60 / seconds * StoredWindowShare, overkill, fights.WindowDamageSum / seconds, fights.WindowResults * 60 / seconds);
-                    var (sim, uses, deaths) = FarmFight(database, cls, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture.For(cls.Name));
-                    rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths));
+                    var (sim, uses, deaths, pace) = FarmFight(database, cls, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture);
+                    rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths, pace));
                 }
             }
         }
@@ -138,8 +138,8 @@ public static partial class ClassAccuracy
     private static long DirectUses(CapturedSkillCombat bucket) =>
         Enumerable.Range(0, 5).Sum(i => bucket.ByActRef.TryGetValue(i == 0 ? "aa" : "a" + i, out var s) ? s.Uses : 0);
 
-    private static (FarmSpeed Speed, double[] Uses, double Deaths) FarmFight(GameDatabase database, CapturedClassProfile cls, Gear gear, string mode,
-        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, int? capturePing)
+    private static (FarmSpeed Speed, double[] Uses, double Deaths, CapturedPace? Pace) FarmFight(GameDatabase database, CapturedClassProfile cls, Gear gear, string mode,
+        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture)
     {
         var script = Path.Combine(dir, $"ClassAccuracyFarm{mode}.cs");
         if (!File.Exists(script))
@@ -161,19 +161,20 @@ public static partial class ClassAccuracy
             Player = PlayerOf(cls, gear),
             Location = new LocationSetup { Map = FarmMap, Cell = FarmCell, Pad = "Top" },
             Inventory = gear.Inventory(cls.Name),
-            World = new WorldSetup { SynthesizeDrops = false, PingMs = ping.For(capturePing) },
+            World = new WorldSetup { SynthesizeDrops = false, PingMs = ping.Ms },
             Limits = new LimitsSetup { MaxVirtualMinutes = 10, StallRealSeconds = 30 }
         };
 
         double kills = 0, killedHp = 0, killedDamage = 0, damage = 0, attacks = 0, deaths = 0;
         var uses = new double[5];
+        CapturedPace? pace = null;
         for (var seed = 0; seed < Seeds; seed++)
         {
             var report = runner.Run(new SimulationRunOptions
             {
                 ScriptPath = script, Scenario = scenario, GameDataPath = data, SeedOverride = StableHash.Of(SimulationRunner.DefaultSeed + seed, cls.Name + gear.Key),
                 ClassSpecsPath = Path.Combine(dataFolder, "aqw_class_specs.json"), ClassCatalogPath = Path.Combine(dataFolder, "aqw_classes.json"),
-                AdvancedSkillsPaths = rotations, CapturePingMs = capturePing
+                AdvancedSkillsPaths = rotations, CapturePing = capture, PingAtCapture = ping.AtCapture
             });
             if (report.Outcome != SimulationOutcome.Completed)
                 throw new InvalidOperationException($"{cls.Name} {gear.Key}: the simulated farm ended as {report.Outcome} ({report.ExceptionText ?? report.StopReason}).");
@@ -186,12 +187,13 @@ public static partial class ClassAccuracy
             damage += state.TotalDamageDealt;
             attacks += state.PlayerAttacks + state.AuraTicks;
             deaths += report.Deaths;
+            pace = AccuracyPing.Of(state);
             for (var i = 0; i < uses.Length; i++)
                 uses[i] += state.SkillUses[i];
         }
         const double Total = Seeds * (double)FightSeconds;
         return (new FarmSpeed(kills * 60 / Total, killedHp > 0 ? killedDamage / killedHp : 0, damage / Total, attacks * 60 / Total),
-            [.. uses.Select(u => u * 60 / Total)], deaths / Seeds);
+            [.. uses.Select(u => u * 60 / Total)], deaths / Seeds, pace);
     }
 
     public static string FarmReport(FarmResult result, bool holdout = false, string ping = "")

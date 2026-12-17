@@ -1,5 +1,7 @@
 using System.Text.Json;
 using SkuaSim.Collector.Models;
+using SkuaSim.Collector.Storage;
+using SkuaSim.Core.Data;
 using SkuaSim.Core.Hosting;
 using SkuaSim.Core.Runtime;
 using SkuaSim.Core.Scenarios;
@@ -8,7 +10,8 @@ using SkuaSim.Core.World;
 /// <summary>
 /// The simulated network ping (World/SimWorld.Latency.cs). 80. The pace of the auto attack and of a skill at 0, 100 and 300 ms. 81. A kill is
 /// seen one ping later, and an action that arrives after the death does nothing. 82. The testers' ping comes out of the captured pace. 83. Without
-/// a ping nothing changes. 84. The same ping gives the same run. <c>SKUASIM_CORE_ONLY=ping</c> runs these.
+/// a ping nothing changes. 84. The same ping gives the same run. 85. The ping that the
+/// Collector measured, over merged contributors and old data. <c>SKUASIM_CORE_ONLY=ping</c> runs these.
 /// </summary>
 internal static class PingTests
 {
@@ -22,6 +25,7 @@ internal static class PingTests
         TestCapturedPing(runner, dir);
         TestUnset(runner, dir);
         TestDeterminism(runner, dir);
+        TestMeasuredCapturePing(runner, dir);
     }
 
     private static SimulationReport Fight(SimulationRunner runner, string dir, string name, int? ping, string body, int hp = 2_000_000_000, int? capturePing = null)
@@ -44,7 +48,7 @@ internal static class PingTests
             File.WriteAllText(data, $"{{ \"SchemaVersion\": {GameDatabase.CurrentSchemaVersion} }}");
         var report = runner.Run(new SimulationRunOptions
         {
-            GameDataPath = data, ScriptPath = script, SeedOverride = 9, ClassSpecsPath = Path.Combine(dir, "none.json"), CapturePingMs = capturePing,
+            GameDataPath = data, ScriptPath = script, SeedOverride = 9, ClassSpecsPath = Path.Combine(dir, "none.json"), CapturePing = capturePing is { } known ? new CapturePing(null, known) : null,
             Scenario = new Scenario
             {
                 Name = "Ping",
@@ -107,26 +111,27 @@ internal static class PingTests
         Console.WriteLine("   OK: the death is seen 100 and 300 ms later; the late skill stays unused");
     }
 
+    private static GameDatabase Database(int capped)
+    {
+        // The measured pace (Core test 72): one auto attack per 2,182 ms. The classes at the haste cap have their peak at 1,000 + 210 ms.
+        var db = ClassFarmAccuracyTests.Database(1, 200, 2000, 100);
+        for (var i = 0; i < capped; i++)
+        {
+            var cls = new CapturedClassProfile { Name = "Capped " + i, Skills = [new() { Slot = 0, Name = "Auto", Auto = true, Ref = "aa", CooldownMs = 2000 }] };
+            cls.StatsByProfile["100|R10|W9:100|C9:100|H9:100|K9:100"] = new() { Level = 100, Haste = 0.5 };
+            cls.SkillCombat.ByActRef["aa"] = new() { IntervalHistograms = new() { [CapturedSkillUseStats.IntervalSplits.Same] = new() { [1210] = 600, [1900] = 100 } } };
+            db.Classes[cls.Name] = cls;
+        }
+        return db;
+    }
+
     private static void TestCapturedPing(SimulationRunner runner, string dir)
     {
         Console.WriteLine("82. Testing that the testers' ping comes out of the captured pace...");
         var rotations = Path.Combine(dir, "UserAdvancedSkills.json");
         File.WriteAllText(rotations, "{}");
-        GameDatabase Database(int capped)
-        {
-            // The measured pace (Core test 72): one auto attack per 2,182 ms. The classes at the haste cap have their peak at 1,000 + 210 ms.
-            var db = ClassFarmAccuracyTests.Database(1, 200, 2000, 100);
-            for (var i = 0; i < capped; i++)
-            {
-                var cls = new CapturedClassProfile { Name = "Capped " + i, Skills = [new() { Slot = 0, Name = "Auto", Auto = true, Ref = "aa", CooldownMs = 2000 }] };
-                cls.StatsByProfile["100|R10|W9:100|C9:100|H9:100|K9:100"] = new() { Level = 100, Haste = 0.5 };
-                cls.SkillCombat.ByActRef["aa"] = new() { IntervalHistograms = new() { [CapturedSkillUseStats.IntervalSplits.Same] = new() { [1210] = 600, [1900] = 100 } } };
-                db.Classes[cls.Name] = cls;
-            }
-            return db;
-        }
         Assert(CapturePing.Estimate(Database(5)) is >= 260 and <= 360, $"The estimate must be about 310 ms, got {CapturePing.Estimate(Database(5))}");
-        Assert(CapturePing.Estimate(Database(4)) == null && new CapturePing(Database(4)).For("Farm Bencher") == null && new CapturePing(Database(4), 120).For(null) == 120,
+        Assert(CapturePing.Estimate(Database(4)) == null && new CapturePing(Database(4)).For(null) == null && new CapturePing(Database(4), 120).For(null)?.PingMs == 120,
             "Too few classes give no estimate; the caller's value wins");
         Assert(CapturePing.IntervalShareMs(null) == 0 && CapturePing.IntervalShareMs(90) == 0 && CapturePing.IntervalShareMs(310) == 210, "Above 100 ms each ms of ping costs one");
 
@@ -137,6 +142,72 @@ internal static class PingTests
         Assert(zero > capture * 1.04 && slow < capture * 0.95, $"0 ms is faster and 600 ms slower: {zero:0.0} / {capture:0.0} / {slow:0.0}");
         Assert(unknown == unset, "A room with an unknown ping runs without one");
         Console.WriteLine($"   OK: {unset:0.0} auto attacks a minute without a ping, {capture:0.0} at the capture ping, {zero:0.0} at 0 and {slow:0.0} at 600 ms");
+    }
+
+    private static void TestMeasuredCapturePing(SimulationRunner runner, string dir)
+    {
+        Console.WriteLine("85. Testing the measured ping behind a captured pace: merged contributors, old data, both...");
+        var rotations = Path.Combine(dir, "UserAdvancedSkills.json");
+        // A tester with this ping: every round trip in one bin, and intervals longer by its share.
+        GameDatabase Tester(int? ping, int capped = 0, int? samples = null, int cooldown = 200)
+        {
+            var db = Database(capped);
+            var cls = db.Classes["Farm Bencher"];
+            cls.Skills[0].CooldownMs = cooldown;
+            var share = CapturePing.IntervalShareMs(ping ?? 310);
+            foreach (var bucket in cls.SkillCombatByProfile.Values.Append(cls.SkillCombat))
+            {
+                foreach (var use in bucket.ByActRef.Values.Where(u => u.Uses > 0))
+                    use.Uses = (long)Math.Round(180_000 / (180_000.0 / use.Uses + share));
+                if (ping is not { } ms)
+                    continue;
+                bucket.Ping = new CapturedPing();
+                for (var i = samples ?? bucket.ByActRef.Values.Sum(u => u.Uses); i > 0; i--)
+                    bucket.Ping.Record(ms);
+                bucket.ByActRef["p1"] = new() { Uses = 5000 }; // weapon procs have no round trip and must not count
+            }
+            return db;
+        }
+        // The first tester's own file and the second one's export, through the real files and the real merge.
+        var run = 0;
+        GameDatabase Merged(GameDatabase own, GameDatabase shared)
+        {
+            var path = Path.Combine(dir, "merge" + run++, "gamedata.json");
+            Directory.CreateDirectory(GameDataContributions.FolderFor(path));
+            shared.ContributorId = new string('b', 32);
+            shared.ExportedUtc = new DateTime(2026, 12, 16);
+            GameDatabaseStore.WriteFile(path, own);
+            GameDatabaseStore.WriteFile(Path.Combine(GameDataContributions.FolderFor(path), "b.json"), shared);
+            var db = GameDatabaseStore.ReadSharedFile(path);
+            var used = GameDataContributions.MergeInto(db, path);
+            Assert(used is [{ Status: "merged" }], $"The second tester must be merged: {used.FirstOrDefault()?.Status}");
+            return db;
+        }
+        ClassAccuracy.FarmRow Row(GameDatabase db, int? ping = null) =>
+            ClassAccuracy.CompareFarm(db, dir, runner, "Farm Bencher", rotations: [rotations], ping: new(ping, AtCapture: ping == null)).Rows[0];
+        bool Near(int? got, int expected) => got is { } ms && Math.Abs(ms - expected) <= 10;
+
+        // 30 ms adds nothing to an interval and 310 (the middle of its bin) adds 210: half of it together, which one ping of 205 ms adds too.
+        // The share of the mean ping (165 ms) would be 65.
+        var merged = Merged(Tester(30), Tester(310));
+        var both = Row(merged);
+        Assert(both.Pace is { Source: "measured" } && Near(both.Pace.PingMs, 205), $"Two testers, half each: {both.Pace}");
+        double alone = Row(Tester(30), 0).Uses[0], together = Row(merged, 0).Uses[0];
+        Assert(Math.Abs(together / alone - 1) < 0.02, $"Without its ping the merged pace must be the pace of the tester without one: {together:0.0} and {alone:0.0} a minute");
+        Assert(Row(Tester(310)).Pace is { Source: "measured" } slow && Near(slow.PingMs, 310) && Row(Tester(30)).Pace is { } fast && Near(fast.PingMs, 30), "One tester: his own ping");
+        Assert(Row(Merged(Tester(30, cooldown: 2000), Tester(310, cooldown: 2000))).Pace is { Source: "measured" } haste && Near(haste.PingMs, 205), "The same for a pace that is kept as haste");
+
+        // Old data: the estimate as before, or nothing.
+        Assert(Row(Tester(null, capped: 5)).Pace is { Source: "estimated" } old && old.PingMs == CapturePing.Estimate(Database(5)), "Without measured pings the estimate stays");
+        Assert(Row(Tester(null)).Pace == null, "Without an estimate the ping is not known");
+        Assert(Row(Tester(30, capped: 5, samples: CapturePing.MinSamples - 1)).Pace is { Source: "estimated" }, "Too few round trips are not a measurement");
+
+        // Both: the uses without a ping take the estimate, or nothing when there is none.
+        var mixed = Row(Merged(Tester(30), Tester(null, capped: 5))).Pace;
+        Assert(mixed != null && Near(mixed.PingMs, 100 + (CapturePing.Estimate(Database(5))!.Value - 100) / 2) && mixed.Source.StartsWith("mixed: 5") && mixed.Source.EndsWith("estimated"), $"Half measured at 30 ms, half old: {mixed}");
+        var unknown = Row(Merged(Tester(310), Tester(null))).Pace;
+        Assert(unknown != null && Near(unknown.PingMs, 205) && unknown.Source.EndsWith("not known"), $"Nothing is taken out for the unknown half: {unknown}");
+        Console.WriteLine($"   OK: 30 + 310 ms = {both.Pace}; with old data {mixed}");
     }
 
     private const string Mixed = "bot.Skills.LoadAdvanced(\"1 | 2 | 3\", 250, SkillUseMode.UseIfAvailable); bot.Skills.Start(); for (int i = 0; i < 60; i++) { bot.Kill.Monster(\"Post\"); bot.Sleep(100); }";

@@ -133,6 +133,12 @@ public sealed partial class MeasuredClassDamage
     public required int? AutoIntervalMs { get; init; }
 
     /// <summary>
+    /// The captured buckets that <see cref="Haste"/> or <see cref="AutoIntervalMs"/> was read from, with their weight in it. Their ping is
+    /// in that pace (<see cref="CapturePing"/>). Empty without a measured pace.
+    /// </summary>
+    public required IReadOnlyList<(CapturedSkillCombat Combat, double Weight)> PaceSources { get; init; }
+
+    /// <summary>
     /// Fewest same-target intervals for <see cref="AutoIntervalMs"/>. Resampling the 2026-12-16 histograms, the median of 100 intervals
     /// stays below 1.2 x the cooldown for every class with a sound cooldown; with 20 it reaches 1.45.
     /// </summary>
@@ -262,7 +268,8 @@ public sealed partial class MeasuredClassDamage
                 uses += DirectUses(combat);
             }
             var landed = Math.Max(1, LandedUses(set, slots));
-            var autoInterval = MeasureAutoInterval(captured, hasteSources.Select(s => s.Combat), skills);
+            var paceSources = new List<(CapturedSkillCombat Combat, double Weight)>();
+            var autoInterval = MeasureAutoInterval(captured, hasteSources.Select(s => s.Combat), skills, paceSources);
             var ticksPerHit = ticks / landed * characterPower.For(null, magic);
             var procs = set.SelectMany(c => c.Combat.ByActRef.Keys).Where(k => k.StartsWith('p')).Distinct().Order(StringComparer.Ordinal)
                 .Select(id => new Proc(id, set.Sum(c => c.Combat.ByActRef.GetValueOrDefault(id)?.Uses ?? 0) / landed,
@@ -280,8 +287,9 @@ public sealed partial class MeasuredClassDamage
                 UntimedTicksPerHit = dot == null ? ticksPerHit : 0,
                 Sustain = ClassSustain.Find(captured, set, candidates, tier, characterPower, Source, magic),
                 // The haste is read from the same cooldown, so a wrong cooldown makes it wrong too.
-                Haste = autoInterval == null ? MeasureHaste(captured, hasteSources, tier, gearHaste, skills) : null,
+                Haste = autoInterval == null ? MeasureHaste(captured, hasteSources, tier, gearHaste, skills, paceSources) : null,
                 AutoIntervalMs = autoInterval,
+                PaceSources = paceSources,
                 Scaled = tier >= 2,
                 Basis = $"{uses:N0} captured uses, " + tier switch
                 {
@@ -301,7 +309,7 @@ public sealed partial class MeasuredClassDamage
     /// unchanged target. Buckets with kills are not used: their rate includes the time between two monsters.
     /// </summary>
     private static double? MeasureHaste(CapturedClassProfile captured, List<(int Tier, CapturedSkillCombat Combat, double GearHaste)> sources,
-        int firstTier, double gearHaste, IReadOnlyList<SkillInfo> skills)
+        int firstTier, double gearHaste, IReadOnlyList<SkillInfo> skills, List<(CapturedSkillCombat Combat, double Weight)> pace)
     {
         if (skills.Count == 0 || !skills[0].Auto || skills[0].Cooldown <= 0)
             return null;
@@ -319,6 +327,7 @@ public sealed partial class MeasuredClassDamage
                 var haste = Math.Clamp(1 - fights.Windows * 10_000.0 / auto.Uses / cooldown, 0, CoreStatRatings.HasteCap);
                 weighted += (haste + gearHaste - bucketHaste) * fights.Windows;
                 windows += fights.Windows;
+                pace.Add((combat, fights.Windows));
             }
             if (windows > 0)
                 return Math.Clamp(weighted / windows, CoreStatRatings.HasteFloor, CoreStatRatings.HasteCap);
@@ -335,7 +344,10 @@ public sealed partial class MeasuredClassDamage
                     sum += (double)bin * n;
                     count += n;
                 }
-        return count >= MinUses ? Math.Clamp(1 - sum / count / cooldown, 0, CoreStatRatings.HasteCap) : null;
+        if (count < MinUses)
+            return null;
+        pace.Add((captured.SkillCombat, 1));
+        return Math.Clamp(1 - sum / count / cooldown, 0, CoreStatRatings.HasteCap);
     }
 
     /// <summary>
@@ -343,7 +355,8 @@ public sealed partial class MeasuredClassDamage
     /// cooldown (a slow lengthens it, for a short time), so a median far above the cooldown means that something else sets the pace.
     /// The value is the mean over the 10-second windows of the kill-free buckets, else that median.
     /// </summary>
-    private static int? MeasureAutoInterval(CapturedClassProfile captured, IEnumerable<CapturedSkillCombat> buckets, IReadOnlyList<SkillInfo> skills)
+    private static int? MeasureAutoInterval(CapturedClassProfile captured, IEnumerable<CapturedSkillCombat> buckets, IReadOnlyList<SkillInfo> skills,
+        List<(CapturedSkillCombat Combat, double Weight)> pace)
     {
         if (skills.Count == 0 || !skills[0].Auto || skills[0].Cooldown <= 0 ||
             captured.SkillCombat?.ByActRef.GetValueOrDefault(Ref(0))?.IntervalHistograms?.GetValueOrDefault(CapturedSkillUseStats.IntervalSplits.Same) is not { } same)
@@ -362,7 +375,10 @@ public sealed partial class MeasuredClassDamage
             {
                 windows += fights.Windows;
                 uses += auto.Uses;
+                pace.Add((combat, auto.Uses));
             }
+        if (uses == 0)
+            pace.Add((captured.SkillCombat, 1));
         return uses > 0 ? (int)Math.Round(windows * 10_000.0 / uses) : median;
     }
 

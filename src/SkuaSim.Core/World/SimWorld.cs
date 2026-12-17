@@ -2570,6 +2570,7 @@ public sealed partial class SimWorld
                 PlayerAttacks = PlayerAttacks,
                 PingMs = PingMs,
                 CapturePingMs = CapturePingMs,
+                CapturePingSource = CapturePace?.Source,
                 ActionsSent = ActionsSent,
                 ActionsTooLate = ActionsTooLate,
                 PlayerCrits = PlayerCrits,
@@ -2659,6 +2660,9 @@ public sealed class WorldSnapshot
 
     /// <summary>The ping taken out of the captured attack pace; null = not known or not used.</summary>
     public int? CapturePingMs { get; init; }
+
+    /// <summary>Where <see cref="CapturePingMs"/> comes from: measured, estimated, mixed or given.</summary>
+    public string? CapturePingSource { get; init; }
 
     /// <summary>Actions on monsters sent with a simulated ping, and those that arrived after every target had died.</summary>
     public long ActionsSent { get; init; }

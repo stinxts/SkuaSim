@@ -64,7 +64,7 @@ internal static class CoreTests
                 return 0;
             }
 
-            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "ping") // the simulated network ping only (80-84)
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "ping") // the simulated network ping only (80-85)
             {
                 PingTests.Run(installation, tempDir);
                 return 0;

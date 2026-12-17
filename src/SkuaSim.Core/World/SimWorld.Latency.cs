@@ -34,10 +34,25 @@ public sealed partial class SimWorld
     private long _sendEpoch;
 
     /// <summary>The simulated round trip in ms; null = no latency (the captured pace as it is).</summary>
-    public int? PingMs => Rules.PingMs is { } ping ? Math.Clamp(ping, 0, 5000) : null;
+    public int? PingMs => _ctx.PingAtCapture ? PaceOfCapture?.PingMs : Rules.PingMs is { } ping ? Math.Clamp(ping, 0, 5000) : null;
 
     /// <summary>The ping behind the current class's captured pace; null without a simulated ping or when the data does not tell.</summary>
-    public int? CapturePingMs => PingMs == null ? null : _ctx.CapturePing.For(CurrentClass?.Name);
+    public int? CapturePingMs => CapturePace?.PingMs;
+
+    /// <summary><see cref="CapturePingMs"/> with its source.</summary>
+    public CapturedPace? CapturePace => PingMs == null ? null : PaceOfCapture;
+
+    private (MeasuredClassDamage? Damage, CapturedPace? Pace, bool Known) _paceOfCapture;
+
+    private CapturedPace? PaceOfCapture
+    {
+        get
+        {
+            if (!_paceOfCapture.Known || !ReferenceEquals(_paceOfCapture.Damage, MeasuredDamage))
+                _paceOfCapture = (MeasuredDamage, _ctx.CapturePing.For(MeasuredDamage), true);
+            return _paceOfCapture.Pace;
+        }
+    }
 
     /// <summary>Actions on monsters sent with a simulated ping.</summary>
     public long ActionsSent { get; private set; }
@@ -62,8 +77,8 @@ public sealed partial class SimWorld
         var auto = IsAutoSlot(slot);
         if (_pending[slot] != null || !TrySpendMana(slot, spend: false))
             return false;
-        if (MeasuredDamage != null && CapturePingMs == null)
-            Trace.Synthesize("capture-ping", "The collected data does not tell the ping of its testers, so nothing is taken out of the captured attack pace before the simulated ping is added.");
+        if (MeasuredDamage != null && CapturePace is null or { Incomplete: true })
+            Trace.Synthesize("capture-ping", "The collected data does not tell the ping of all its testers, so nothing is taken out for the unknown part of the captured attack pace before the simulated ping is added.");
         var action = new SentAction(slot, target, TargetsOf(slot, target), Now, Now + ping, _skillUsedAtMs[slot], _sendEpoch);
         _pending[slot] = action;
         ActionsSent++;
