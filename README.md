@@ -196,7 +196,7 @@ SkuaSim/
 ├── tests/
 │   ├── SkuaSim.Collector.Tests/    # Parsing (incl. real anonymized packets), privacy, merge, schema v2 (9 suites)
 │   └── SkuaSim.Core.Tests/         # Compilation, determinism (incl. cross-process), stats, boosts, stall detector, drops (27 suites)
-├── tools/skua/                     # Skua scripts to run in Skua/VibeSkua (SkuaSim_Diagnostic.cs: bug-report diagnostic file)
+├── tools/skua/                     # Skua scripts to run in Skua/VibeSkua (SkuaSim_Diagnostic.cs: bug-report diagnostic file; SkuaSim_SkillRange.cs: measures each skill's real range)
 ├── docs/                           # BUG_REPORT_TEMPLATE.md, COLLECTOR_TESTERS.md
 ├── scenarios/                      # Ready-to-use JSON scenarios (starter, leveling, dailies, VHL farm, Forge unlocks, ...)
 ├── data/                           # Local gamedata.json mirror, packet_schemas.json & sample reports (git-ignored)
