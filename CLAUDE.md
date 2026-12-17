@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|tiers|sharing runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|tiers|sharing|kpm|farm runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -31,6 +31,10 @@ dotnet run --project src\SkuaSim.UI
   `script` + `asserts` as a regression suite (`Runtime/ScenarioAssertions.cs`, Core test 22).
 - `skuasim class-accuracy [--class X] [--holdout] [--out file.md]` compares each captured class's simulated DPS and skill uses with its
   real fights (`Runtime/ClassAccuracy.cs`). Run it after any combat change: baseline 2026-12-13 (`--gamedata data\snapshots\2026-12-13\gamedata.json`) is 6 % median and 8.9 % mean error, 10 % and 12.9 % with `--holdout` (since the stack/DoT timing of 2026-12-14, PLAN §3.2 item 6; unchanged by the clone fallback; each fight is the average of 5 fixed seeds, about 5-10 min per run).
+- **Kills per minute (KPM) is the main metric, DPS the second** (user decision 2026-12-16; `World/KpmTracker.cs`, `Runtime/SimulationReport.cs`).
+  `skuasim class-kpm` prints the captured KPM and DPS per class (`Runtime/ClassKpmTable.cs`; shared kills left out). `skuasim class-accuracy --farm`
+  compares the captured farm rooms with the simulator in KPM (`Runtime/ClassAccuracy.Farm.cs`): 51 % median error, 14 of 108 rooms more than 2x off on
+  2026-12-16, the simulator is too fast. No tuning factor: the missing causes need per-room Collector data (PLAN item 19).
 - `skuasim bug-report <diagnostic.json>` runs a diagnostic made in Skua by `tools\skua\SkuaSim_Diagnostic.cs` and writes the
   filled `docs\BUG_REPORT_TEMPLATE.md` (`Runtime/BugReportWriter.cs`). Core test 26 runs that Skua script inside the
   simulator, so a change to it must keep compiling against the real Skua DLLs and must never write the character name
