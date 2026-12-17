@@ -41,8 +41,11 @@ public sealed class CapturedSkillCombat
     /// <summary>v7 (C3): fight time per target and own damage per 10 s (<see cref="CapturedFightStats"/>).</summary>
     public CapturedFightStats? Fights { get; set; }
 
+    /// <summary>1.15.0: the ping these uses were made with; null in older data.</summary>
+    public CapturedPing? Ping { get; set; }
+
     [JsonIgnore]
-    public bool IsEmpty => ByActRef.Count == 0 && DotTicks.Ticks == 0 && HotTicks.Ticks == 0 &&
+    public bool IsEmpty => Ping is null or { IsEmpty: true } && ByActRef.Count == 0 && DotTicks.Ticks == 0 && HotTicks.Ticks == 0 &&
                            (Fights == null || Fights.IsEmpty) && (DotTicksByAura == null || DotTicksByAura.Count == 0);
 
     public CapturedTickStats DotTicksFor(string key)
@@ -93,6 +96,7 @@ public sealed class CapturedSkillCombat
         }
         if (other.Fights != null)
             (Fights ??= new CapturedFightStats()).Add(other.Fights);
+        Ping = CapturedPing.Merge(Ping, other.Ping);
     }
 
     /// <summary>Gives null members of a loaded (older or hand-made) record their empty defaults.</summary>

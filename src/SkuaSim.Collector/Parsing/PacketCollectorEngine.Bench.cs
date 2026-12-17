@@ -450,14 +450,18 @@ public sealed partial class PacketCollectorEngine
 
     private static CapturedFightStats FightsFor(CapturedClassProfile cls) => cls.SkillCombat.Fights ??= new CapturedFightStats();
 
-    private CapturedFightStats? FightsForProfile(CapturedClassProfile cls)
+    private CapturedFightStats? FightsForProfile(CapturedClassProfile cls) =>
+        SkillProfileFor(cls) is { } profile ? profile.Fights ??= new CapturedFightStats() : null;
+
+    /// <summary>The bucket of the level, rank, gear and weapon worn now; null while the level is unknown.</summary>
+    private CapturedSkillCombat? SkillProfileFor(CapturedClassProfile cls)
     {
         if (_currentLevel <= 0)
             return null;
         var key = ClassProfileKeys.SkillKey(_currentLevel, CurrentClassRank(), CurrentEnhancementSignature(), _weaponItemId);
         if (!cls.SkillCombatByProfile.TryGetValue(key, out var profile))
             cls.SkillCombatByProfile[key] = profile = new CapturedSkillCombat();
-        return profile.Fights ??= new CapturedFightStats();
+        return profile;
     }
 
     private void AbandonFightLocked(FightState fight)
@@ -499,6 +503,7 @@ public sealed partial class PacketCollectorEngine
     /// <summary>Map change: monsters and their auras are gone; open fights are abandoned, the window chain ends.</summary>
     private void ResetBenchRoomStateLocked()
     {
+        _pingPending.Clear();
         foreach (var fight in _fights.Values)
             AbandonFightLocked(fight);
         _fights.Clear();

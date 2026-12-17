@@ -10,6 +10,7 @@ public sealed partial class GameDatabaseStore
         if (sourceDb.General is not { } source)
             return;
 
+        target.Ping = CapturedPing.Merge(target.Ping, source.Ping);
         foreach (var (id, src) in source.HairShops)
         {
             if (!target.HairShops.TryGetValue(id, out var dst))

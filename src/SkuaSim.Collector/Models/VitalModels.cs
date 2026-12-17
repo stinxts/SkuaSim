@@ -477,6 +477,9 @@ public sealed class CapturedBenchRoom
     [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public long DotByAuraDropped { get; set; }
 
+    /// <summary>1.15.0: the ping of the uses that reached a monster here; null in older data.</summary>
+    public CapturedPing? Ping { get; set; }
+
     /// <summary>The skill's record, or null when there is no place left (then <paramref name="events"/> are counted as dropped).</summary>
     public CapturedBenchSkill? SkillFor(string actRef, long events)
     {
@@ -519,6 +522,7 @@ public sealed class CapturedBenchRoom
         DotDamageSum += o.DotDamageSum;
         if (o.Fights != null)
             (Fights ??= new()).Add(o.Fights);
+        Ping = CapturedPing.Merge(Ping, o.Ping);
         foreach (var (actRef, skill) in o.ByActRef ?? new())
         {
             if (skill != null)

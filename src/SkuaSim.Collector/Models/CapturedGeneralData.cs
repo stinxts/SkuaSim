@@ -18,8 +18,11 @@ public sealed class CapturedGeneralData
     /// <summary>Map → signal → numbers: the string packets a map's script receives ("gsupdate", "gtc:Enter,Spawn").</summary>
     public Dictionary<string, Dictionary<string, CapturedMapSignal>> MapSignals { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>1.15.0: the ping of whoever collected this file, over all skill uses; null in older data.</summary>
+    public CapturedPing? Ping { get; set; }
+
     [Newtonsoft.Json.JsonIgnore]
-    public bool HasData => HairShops.Count > 0 || NpcFriends.Count > 0 || MailAttachments.Count > 0 || MapSignals.Count > 0;
+    public bool HasData => HairShops.Count > 0 || NpcFriends.Count > 0 || MailAttachments.Count > 0 || MapSignals.Count > 0 || Ping is { IsEmpty: false };
 }
 
 public sealed class CapturedHairShop

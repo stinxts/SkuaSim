@@ -279,6 +279,7 @@ public sealed partial class PacketCollectorEngine
                     var procsRecordedThisTick = new HashSet<int>();
                     HandleCombatTick(dataObj, procsRecordedThisTick);
                     HandlePlayerCombatTick(dataObj, procsRecordedThisTick);
+                    NotePingAnswersLocked(cmd, dataObj);
                     // v7: the packet's own results were filed with the auras before it; now its aura changes and deaths.
                     TrackAurasFromCombatTickLocked(dataObj);
                     CloseEndedFightsLocked();
@@ -295,6 +296,9 @@ public sealed partial class PacketCollectorEngine
                         HandleCombatTick(asTick, sarProcs);
                         HandlePlayerCombatTick(asTick, sarProcs);
                     }
+                    break;
+                case "sars":
+                    NotePingAnswersLocked(cmd, dataObj);
                     break;
                 case "aura+":
                 case "aura++":
@@ -442,6 +446,10 @@ public sealed partial class PacketCollectorEngine
                         MarkQuestTurnIn(completingQuestId);
                         OpenTurnInLocked(parts, completingQuestId);
                     }
+                    break;
+
+                case "gar":
+                    NotePingSentLocked(parts);
                     break;
 
                 case "getDrop":
