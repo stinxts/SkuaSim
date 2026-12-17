@@ -1365,6 +1365,7 @@ public sealed partial class SimWorld
         Kills++;
         KillsByMonster[monster.Name] = KillsByMonster.GetValueOrDefault(monster.Name) + 1;
 
+        var respawnForKpm = 0.0;
         var (baseXp, baseGold) = KillRewardBase(monster);
         var boostedXp = (int)Math.Round(baseXp * EffectiveXpMultiplier);
         var boostedGold = (int)Math.Round(baseGold * EffectiveGoldMultiplier);
@@ -1382,6 +1383,7 @@ public sealed partial class SimWorld
         else
         {
             var respawnMs = ResolveRespawnMs(monster);
+            respawnForKpm = respawnMs / 1000.0;
             var map = Map;
             _ctx.Clock.Scheduler.Schedule(Now + respawnMs, "respawn:" + monster.Name, () =>
             {
@@ -1393,6 +1395,7 @@ public sealed partial class SimWorld
             });
         }
 
+        RecordKill(monster, respawnForKpm);
         _ctx.RaiseEvent("MonsterKilled", monster.MapID);
         OnPvpMonsterDeathLocked(monster);
         if (NextFault("kill", monster.Name) is { } killFault)
@@ -2555,6 +2558,8 @@ public sealed partial class SimWorld
                 EquippedClass = currentClass,
                 ClassRank = ClassRank,
                 Kills = Kills,
+                VirtualMs = Now,
+                CombatMs = CombatMs,
                 Deaths = Deaths,
                 DropsPicked = DropsPicked,
                 EffectiveDps = CombatProfile?.EffectiveDps ?? 0,
@@ -2631,6 +2636,9 @@ public sealed class WorldSnapshot
     public string? EquippedClass { get; init; }
     public int ClassRank { get; init; }
     public int Kills { get; init; }
+    /// <summary>Virtual ms since the run started, and the part of it spent in combat (kills per minute).</summary>
+    public long VirtualMs { get; init; }
+    public long CombatMs { get; init; }
     public int Deaths { get; init; }
     public int DropsPicked { get; init; }
     public double EffectiveDps { get; init; }

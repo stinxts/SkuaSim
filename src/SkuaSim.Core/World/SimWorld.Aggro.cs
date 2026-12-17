@@ -39,6 +39,7 @@ public sealed partial class SimWorld
         _aggro.Add(monster);
         monster.Engaged = true;
         _resting = false;
+        UpdateCombatClock();
         StartMonsterAttacks(monster);
     }
 
@@ -47,6 +48,7 @@ public sealed partial class SimWorld
         _aggro.Remove(monster);
         monster.Engaged = false;
         monster.AttackChain++; // its scheduled attack stops by itself
+        UpdateCombatClock();
     }
 
     /// <summary>The player left the combat or died, and a run has no other player: the monsters that fought him start over.</summary>
@@ -60,6 +62,7 @@ public sealed partial class SimWorld
             if (monster.HP < monster.MaxHP)
                 Trace.World($"{monster.Name} lost its target and is back at full HP ({monster.HP:N0} -> {monster.MaxHP:N0}).");
             monster.HP = monster.MaxHP;
+            _kpm.ResetFight(monster);
             ClearEffects(monster);
         }
     }
