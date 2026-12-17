@@ -46,7 +46,7 @@ internal static class CombatExitTests
 
                 // 2. The target is cancelled: the monster does not know, keeps hitting and keeps the player in combat.
                 bot.Combat.Attack("Zz Strong A");
-                bot.Sleep(1500);
+                bot.Sleep(2500); // longer than the auto attack's cooldown, which still runs from the kill above
                 bot.Combat.CancelAutoAttack();
                 bot.Combat.CancelTarget();
                 int hp = bot.Player.Health;
