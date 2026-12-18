@@ -415,7 +415,8 @@ internal static class CliEntry
         }
         var ping = ClassAccuracy.AccuracyPing.Parse(pingText);
         return args.Contains("--farm")
-            ? ClassAccuracy.RunFarm(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping)
+            ? ClassAccuracy.RunFarm(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping,
+                waitsForRespawn: !args.Contains("--living-only"))
             : ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping);
     }
 
@@ -951,7 +952,7 @@ internal static class CliEntry
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");
         Console.WriteLine("                                 data, QuestData.json, AE calendar, server list, AQW Wiki class catalog and specs) in data\\snapshots\\<name> (default name: today's UTC date)");
         Console.WriteLine("  skuasim snapshot list [--gamedata <path>]   List snapshots and check their files");
-        Console.WriteLine("  skuasim class-accuracy [--farm] [--class \"Name\"] [--holdout] [--ping <ms|capture>] [--out <file.md>] [--gamedata <path>]   Compare each captured class's simulated damage and skill");
+        Console.WriteLine("  skuasim class-accuracy [--farm [--living-only]] [--class \"Name\"] [--holdout] [--ping <ms|capture>] [--out <file.md>] [--gamedata <path>]   Compare each captured class's simulated damage and skill");
         Console.WriteLine("                                 uses with its real fights (--holdout hides the tested weapon's data from the simulator)");
         Console.WriteLine("  skuasim class-kpm [--class \"Name\"] [--gamedata <path>] [--out <file.md>]   Kills per minute of every captured class against the sampler's packs (offline, no simulation)");
         Console.WriteLine("  skuasim bug-report <diagnostic.json> [<script.cs>] [--out <file.md>] [--data <snapshot>]   Run a diagnostic made in Skua by");

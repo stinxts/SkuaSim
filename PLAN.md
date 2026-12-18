@@ -258,6 +258,10 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      off only there, and Disable collisions is on because a wall ends at x 178. Client rule (Game4000r9.swf, `actionRangeCheck`): up to 301 a box
      of range x scale by 30 x scale, above it a circle; every target of an area skill passes the same check from the player. 113 of 118
      captured classes already have their real ranges, so the script confirms them in the game and fills the rest. 3000 is wider than any room.
+     *First real run 2026-12-17 (v2, 35 classes, 175 skills): 112 agree with the captured range, none differs, 33 are self skills, 30 were not tested.*
+     Many marks were wrongly called unreachable (another set for each class, in the same room): the client ends a walk when two frames give the same
+     rounded position (`AvatarMC.onEnterFrameWalk`), and v2 gave the mark up at the first stop. v3 walks on from there, stores the reason per mark, and
+     measures the v2 classes with such marks (all 35) again. Installed 2026-12-17; to confirm in the game.
 
 19. **Class sampler v6 and Collector 1.15 (approved by the user 2026-12-16; Calamitas, Opus).** Used after the v5.1 run ends; nothing is installed before.
    - a. Farm rooms by monster HP, 3 min each: `icestormunder` r2 (15 x 4,300), `trygve` r3 (3 x 4,000), `towerofdoom10` r8
@@ -279,6 +283,31 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    - Install on all clients at the same time: a 1.14.0 client that merges drops the new fields without a word (same schema number).
    - To confirm in the game: joining `/towerofdoom10` and `/revenant` with a free account, buying Genesis Sword, the regen phase at the Boss Dummy
      with strong classes, and the ping shown by the Collector.
+   - *First real run 2026-12-17 (7 clients): 96 of 106 classes complete by 09:35, no failed phase, every farm room has the per-hit detail. Both new rooms
+     can be joined with free accounts; the measured ping is 296 ms on average (123,316 casts). Genesis Sword was not needed, so buying it is untested.*
+   - *What the detail shows (96 classes, 4 rooms): hits on a fresh monster are not weaker (early hits 0.96-1.05x of the 9th and later ones, same crit rate), so that
+     part of item 20's explanation is wrong. The auto attack's interval is about 1.9 s longer when the target died (median 3.4 s against 1.5 s), nearly the same in all
+     four rooms.*
+   - ***Cause found 2026-12-17: the sampler waited for the respawn.*** Skua's `CurrentAvailableMonsters` also returns dead monsters (installed skua.swf,
+     `Monster.availableMonstersInCell` has no HP check), and the sampler attacked the one with the lowest map ID: after its death it kept choosing the corpse until
+     the respawn (2.5 s on average), beside living monsters. The simulator returned only living ones. With the simulator like Skua and nothing tuned, the farm KPM
+     error fell from 41.2 % to 11.2 % (median; mean 54.6 -> 14.2 %; more than 2x off 23 -> 1; missing time per kill 1.3 -> 0.17 s);
+     at the capture ping it is 7.1 % (mean 11.2 %, none more than 2x off), so the ping setting now helps.
+     Excluded on the way: client slowdown, walking to the next monster (range 3000 waits as long), weaker first hits, the corpse's despawn timer.
+     Consequence: every captured farm KPM so far is too low, most of all for classes that hit one target; DPS on one monster, hits and cooldowns are not affected.
+     Sampler 6.1 attacks living monsters only and fights the farm rooms of 6.0 and older again, nothing else (redo approved by the user 2026-12-17).
+     *Done 2026-12-17 at 99 of 106 classes: snapshot `2026-12-17` holds everything; the four farm rooms were taken out of `gamedata.json` (old and new data share the
+     room key); 6.1 installed. The user runs it later (farm rooms of 99 classes, all phases of the other 7).* `ClassAccuracy.CompareFarm` then needs `waitsForRespawn: false` (CLI `class-accuracy --farm --living-only`), and the three new rooms can join the comparison.
+     *First 6.1 data (2026-12-18, 7 classes; 6 in the night of 12-17 on the old VibeSkua build, Arcana Invoker after the user's new build of 12-18 17:29):
+     the pause after a kill fell as expected (auto attack interval after a target change 3.0-3.8 s -> 1.8-2.9 s), but on the old build the same-target interval
+     grew (BeastMaster 1.71 -> 2.77 s, Chaos Shaper 1.59 -> 2.41 s) and the measured ping was 450-700 ms on average (296 in the 6.0 run), so real KPM did not rise
+     and the farm KPM error is 47 % (43 % at the capture ping), all too fast. Arcana Invoker on the new build: KPM 24.3 -> 32.7, error 23 %; its ping is not lower.
+     The new skua.swf still returns dead monsters. More classes on the new build are needed before any conclusion.*
+   - *Farm KPM error on this data (164 icestormunder rooms, 96 classes): median 41.2 % without ping, 45.5 % at the capture ping; 145 rooms too fast. Missing time: 1.3 s
+     per kill (median). As a check only, not a factor to use: 1.5 s more per kill would leave 17 %. The capture ping is still the 310 ms estimate in 160 rooms.*
+   - *Client slowdown as the cause (user's hypothesis, 2026-12-17), checked over 9 h of running: the pause is there in full in the first hour (2.86 s from the kill to
+     the next auto attack) and grows to 3.00 s; ping 280 -> about 345 ms; the missing time per kill has no trend (1.31 s in the first hour). Running alone instead of
+     with 7 clients does not shorten it (main account 2.96 and 2.99 s). So a slowdown adds about 0.1 s, not the 1.9 s. Not recorded: FPS and RAM, so a client that is slow from the start is not excluded.*
    - To look at with the first data: in icestormunder Blaze Binder, StoneCrusher, Lord of Order and Dragon of Time explain only 25-42 % of the HP lost.
 
 20. **Ping simulation (asked by the user 2026-12-16; MoonLord, Opus).** The simulator has no network delay; the user plays with about 300 ms.

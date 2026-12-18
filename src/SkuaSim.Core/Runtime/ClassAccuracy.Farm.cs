@@ -30,6 +30,8 @@ public static partial class ClassAccuracy
     /// The sampler's <c>Fight</c> loop (tools\skua\SkuaSim_ClassSample.cs): the first living monster by MapID when none is
     /// selected, a look every 250 ms, for the phase's 180 s.
     /// </summary>
+    // Attacks the first monster, dead or alive, like sampler 6.0 and older did when they recorded these rooms: CurrentAvailableMonsters also
+    // holds the dead ones, so both wait for its respawn. Sampler 6.1 attacks living ones only (waitsForRespawn: false).
     private const string FarmScript = """
         using System;
         using System.Linq;
@@ -46,7 +48,7 @@ public static partial class ClassAccuracy
                 {
                     if (!bot.Player.HasTarget)
                     {
-                        var monster = bot.Monsters.CurrentAvailableMonsters.OrderBy(m => m.MapID).FirstOrDefault();
+                        var monster = bot.Monsters.CurrentAvailableMonsters.Where(m => ANY).OrderBy(m => m.MapID).FirstOrDefault();
                         if (monster != null)
                             bot.Combat.Attack(monster.MapID);
                     }
@@ -71,10 +73,11 @@ public static partial class ClassAccuracy
     /// <summary>The compared rooms, worst ratio first, and the rooms left out with the reason.</summary>
     public sealed record FarmResult(IReadOnlyList<FarmRow> Rows, IReadOnlyList<string> LeftOut);
 
-    public static int RunFarm(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath, AccuracyPing? ping = null)
+    public static int RunFarm(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath, AccuracyPing? ping = null,
+        bool waitsForRespawn = true)
     {
         var database = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(gameDataPath))!;
-        var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout, ping: ping);
+        var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout, ping: ping, waitsForRespawn: waitsForRespawn);
         var text = FarmReport(result, holdout, (ping ?? new()).Describe([.. result.Rows.Select(r => r.Pace)]));
         if (outPath != null)
             File.WriteAllText(outPath, text);
@@ -82,9 +85,12 @@ public static partial class ClassAccuracy
         return result.Rows.Count > 0 ? 0 : 1;
     }
 
-    /// <summary><paramref name="rotations"/>: Skua's rotation files in priority order; null = the installed ones.</summary>
+    /// <summary>
+    /// <paramref name="rotations"/>: Skua's rotation files in priority order; null = the installed ones. <paramref name="waitsForRespawn"/>:
+    /// whether the sampler that recorded the rooms waited for a dead monster's respawn (6.0 and older).
+    /// </summary>
     public static FarmResult CompareFarm(GameDatabase database, string dataFolder, SimulationRunner runner, string? onlyClass = null,
-        bool holdout = false, IReadOnlyList<string>? rotations = null, AccuracyPing? ping = null)
+        bool holdout = false, IReadOnlyList<string>? rotations = null, AccuracyPing? ping = null, bool waitsForRespawn = true)
     {
         ping ??= new();
         var capture = new CapturePing(database);
@@ -123,7 +129,7 @@ public static partial class ClassAccuracy
                     var mode = sets.HasMode(cls.Name, "Farm") ? "Farm" : "Base";
                     var seconds = fights.Windows * 10.0;
                     var real = new FarmSpeed(fights.Fights * 60 / seconds * StoredWindowShare, overkill, fights.WindowDamageSum / seconds, fights.WindowResults * 60 / seconds);
-                    var (sim, uses, deaths, pace) = FarmFight(database, cls, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture);
+                    var (sim, uses, deaths, pace) = FarmFight(database, cls, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture, waitsForRespawn);
                     rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths, pace));
                 }
             }
@@ -139,11 +145,11 @@ public static partial class ClassAccuracy
         Enumerable.Range(0, 5).Sum(i => bucket.ByActRef.TryGetValue(i == 0 ? "aa" : "a" + i, out var s) ? s.Uses : 0);
 
     private static (FarmSpeed Speed, double[] Uses, double Deaths, CapturedPace? Pace) FarmFight(GameDatabase database, CapturedClassProfile cls, Gear gear, string mode,
-        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture)
+        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture, bool waitsForRespawn)
     {
         var script = Path.Combine(dir, $"ClassAccuracyFarm{mode}.cs");
         if (!File.Exists(script))
-            File.WriteAllText(script, FarmScript.Replace("ClassUseMode.MODE", "ClassUseMode." + mode));
+            File.WriteAllText(script, FarmScript.Replace("ClassUseMode.MODE", "ClassUseMode." + mode).Replace("ANY", waitsForRespawn ? "true" : "m.HP > 0"));
         var data = DataOf(database, cls, gear, holdout, dir, small =>
         {
             foreach (var (id, monster) in database.Monsters.Where(kv => kv.Value.ID == FarmMonsterId))

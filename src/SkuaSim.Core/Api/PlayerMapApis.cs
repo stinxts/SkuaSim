@@ -150,7 +150,8 @@ public sealed class MonstersApi : ApiBase
 
     public List<Monster> CurrentMonsters => World.MonstersInCell().Select(m => m.ToModel()).ToList();
     public List<Monster> MapMonsters => World.AllMonsters().Select(m => m.ToModel()).ToList();
-    public List<Monster> CurrentAvailableMonsters => World.MonstersInCell().Where(m => m.Alive).Select(m => m.ToModel()).ToList();
+    /// <summary>Dead monsters are in it, as in the game: skua.swf's <c>Monster.availableMonstersInCell</c> only asks for a movie clip, which a corpse keeps until it respawns.</summary>
+    public List<Monster> CurrentAvailableMonsters => CurrentMonsters;
 
     public bool Exists(string name) => World.FindMonster(name) != null;
 

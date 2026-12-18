@@ -16,14 +16,14 @@ using Skua.Core.Models.Items;
 using Skua.Core.Options;
 
 /// <summary>
-/// SkuaSim skill range tester, version 1. Client rule (Game4000r9.swf, World.actionRangeCheck): a skill that targets the
+/// SkuaSim skill range tester, version 3. Client rule (Game4000r9.swf, World.actionRangeCheck): a skill that targets the
 /// enemy is accepted when range &lt;= 301: |dx| &lt;= range*SCALE and |dy| &lt;= 30*SCALE; range &gt; 301: the distance is
 /// &lt;= range*SCALE. Self skills (tgt s/f or tgtMin 0) are never checked. A refused cast sends no packet and changes no
 /// cooldown, so a slot is accepted when its <c>ts</c> changes. Marks are in range units (pixels / room scale) on the monster's row.
 /// </summary>
 public class SkuaSimSkillRange
 {
-    public const string Version = "2";
+    public const string Version = "3";
     private const string Map = "mqlesson", TestCell = "p1", TestPad = "Left", Hall = "classhall", HallCell = "Enter", HallPad = "Spawn";
     private const int MonMapId = 13;
     /// <summary>Skua's infinite range writes this into every slot's range.</summary>
@@ -52,6 +52,9 @@ public class SkuaSimSkillRange
     private readonly HashSet<string> _told = new();
     /// <summary>Marks (dx, dy in range units) this class could not be walked to; every slot skips them.</summary>
     private readonly HashSet<(int Dx, int Dy)> _unreachable = new();
+    /// <summary>Why each unreachable mark was given up, and how often a walk stopped short in this class; both go into the results file.</summary>
+    private readonly Dictionary<string, string> _unreachableWhy = new();
+    private int _walkStops;
     private readonly List<(string Class, JObject Entry)> _done = new();
 
     // ------------------------------------------------------------------ start and end
@@ -168,6 +171,8 @@ public class SkuaSimSkillRange
     private void Measure(InventoryItem cls, List<InventoryItem> all)
     {
         _unreachable.Clear();
+        _unreachableWhy.Clear();
+        _walkStops = 0;
         Bot.Log($"[SkillRange] {cls.Name}: equipping with Infinite range off.");
         var slots = WearFresh(cls, all);
         if (slots == null)
@@ -436,12 +441,15 @@ public class SkuaSimSkillRange
     }
 
     /// <summary>
-    /// Walks to dx range units left of the monster and dy above or below its row, then checks the real position. A mark outside
-    /// the stage, or one where the character stops short (a wall, a block), is remembered as unreachable and never cast from.
+    /// Walks to dx range units left of the monster and dy above or below its row, then checks the real position. The client ends
+    /// a walk when two frames give the same rounded position (Game4000r9.swf, AvatarMC.onEnterFrameWalk), so a busy PC stops a
+    /// walk anywhere: a walk that stopped short is started again from there. Only a mark outside the stage, or one where the
+    /// character no longer gets closer (a wall, a block), is remembered as unreachable and never cast from.
     /// </summary>
     private bool GoTo(double dx, double dy)
     {
-        for (var attempt = 0; attempt < 3 && !Bot.ShouldExit; attempt++)
+        var stopsInPlace = 0;
+        for (var walks = 0; !Bot.ShouldExit; walks++)
         {
             if (!ReadWorld(out var mx, out var my, out var px, out var py, out _))
                 return false;
@@ -451,21 +459,25 @@ public class SkuaSimSkillRange
                 return MarkUnreachable(dx, dy, $"it is outside the stage (monster at {mx:0}/{my:0}, scale {_scale:0.##})");
             if (Math.Abs(px - x) <= 1.5 && Math.Abs(py - y) <= 1.5)
                 return true;
+            if (SkillRangeLogic.GiveUpWalking(walks, stopsInPlace))
+                return MarkUnreachable(dx, dy, $"the character stopped at {px:0}/{py:0}, wanted {x}/{y}, after {walks} walks");
+            double startX = px, startY = py, lastX = px, lastY = py;
             Bot.Player.WalkTo(x, y);
-            double lastX = px, lastY = py;
             var still = 0;
-            for (var w = 0; w < 100 && !Bot.ShouldExit; w++)
+            var arrived = false;
+            for (var w = 0; w < 100 && still < 4 && !Bot.ShouldExit; w++) // 4 = about 0.8 s without moving
             {
                 Bot.Sleep(200);
                 if (!ReadWorld(out _, out _, out px, out py, out _))
                     return false;
-                if (Math.Abs(px - x) <= 1.5 && Math.Abs(py - y) <= 1.5)
+                if (arrived = Math.Abs(px - x) <= 1.5 && Math.Abs(py - y) <= 1.5)
                     break;
                 still = Math.Abs(px - lastX) < 0.5 && Math.Abs(py - lastY) < 0.5 ? still + 1 : 0;
                 (lastX, lastY) = (px, py);
-                if (still >= 6) // about 1.2 s without moving
-                    return MarkUnreachable(dx, dy, $"the character stopped at {px:0}/{py:0}, wanted {x}/{y}");
             }
+            if (!arrived)
+                _walkStops++;
+            stopsInPlace = arrived || Math.Abs(px - startX) >= 1 || Math.Abs(py - startY) >= 1 ? 0 : stopsInPlace + 1;
             Bot.Sleep(200);
         }
         return false;
@@ -473,6 +485,7 @@ public class SkuaSimSkillRange
 
     private bool MarkUnreachable(double dx, double dy, string why)
     {
+        _unreachableWhy[$"{(int)dx}/{(int)dy}"] = why;
         if (_unreachable.Add(((int)dx, (int)dy)))
             Bot.Log($"[SkillRange] The mark {dx:0}/{dy:0} cannot be reached: {why}. Skipped for every skill of this class.");
         return false;
@@ -656,7 +669,8 @@ public class SkuaSimSkillRange
             });
         }
         return new JObject { ["dateUtc"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture), ["scriptVersion"] = Version, ["map"] = Map, ["scale"] = Math.Round(_scale, 2), ["complete"] = SkillRangeLogic.Complete(results),
-            ["unreachableMarks"] = new JArray(_unreachable.Select(m => $"{m.Dx}/{m.Dy}")), ["slots"] = list };
+            ["unreachableMarks"] = new JArray(_unreachable.Select(m => $"{m.Dx}/{m.Dy}")),
+            ["unreachableWhy"] = JObject.FromObject(_unreachableWhy), ["walkStops"] = _walkStops, ["slots"] = list };
     }
 
     private void LogSummary()
@@ -779,7 +793,13 @@ public static class SkillRangeLogic
         return list.Count == 0 || list.Any(r => !r.StartsWith("not tested", StringComparison.Ordinal));
     }
 
-    /// <summary>The classes of a results file that a later run may skip: entries not marked complete = false.</summary>
+    /// <summary>Whether a mark is given up: five walks in a row ended where they began, or far more walks than any mark needs.</summary>
+    public static bool GiveUpWalking(int walks, int stopsInPlace) => stopsInPlace >= 5 || walks >= 40;
+
+    /// <summary>
+    /// The classes of a results file that a later run may skip: entries not marked complete = false. Version 2 gave a mark up at
+    /// the first walk the client cut short, so its entries with unreachable marks are measured again.
+    /// </summary>
     public static HashSet<string> KnownClasses(string? json)
     {
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -787,7 +807,8 @@ public static class SkillRangeLogic
         {
             if (json != null && Newtonsoft.Json.Linq.JObject.Parse(json)["entries"] is Newtonsoft.Json.Linq.JObject entries)
                 foreach (var p in entries.Properties())
-                    if ((bool?)p.Value["complete"] != false)
+                    if ((bool?)p.Value["complete"] != false
+                        && !((string?)p.Value["scriptVersion"] is "1" or "2" && p.Value["unreachableMarks"] is Newtonsoft.Json.Linq.JArray { Count: > 0 }))
                         known.Add(p.Name);
         }
         catch (Newtonsoft.Json.JsonException)

@@ -224,9 +224,12 @@ internal static class ClassFarmAccuracyTests
         Assert(Math.Abs(steady.Autos - most) <= 1, $"One target: a hit per {steady.IntervalMs:0} ms, got {steady.Autos}");
         var switching = Fight("SwingSwitch", "for (int i = 0; i < 50; i++) { bot.Combat.CancelTarget(); bot.Combat.Attack(1 + i % 15); bot.Sleep(400); }");
         var jumping = Fight("SwingJump", "for (int i = 0; i < 50; i++) { bot.Map.Jump(i % 2 == 0 ? \"r2\" : \"r1\", \"Left\"); bot.Combat.Attack(i % 2 == 0 ? \"Pole\" : \"Post\"); bot.Sleep(400); }");
-        var killing = Fight("SwingKill", "for (int i = 0; i < 200; i++) { if (!bot.Player.HasTarget) { var m = bot.Monsters.CurrentAvailableMonsters.FirstOrDefault(); if (m != null) bot.Combat.Attack(m.MapID); } bot.Sleep(100); }", hp: 1);
+        var killing = Fight("SwingKill", "for (int i = 0; i < 200; i++) { if (!bot.Player.HasTarget) { var m = bot.Monsters.CurrentAvailableMonsters.FirstOrDefault(x => x.HP > 0); if (m != null) bot.Combat.Attack(m.MapID); } bot.Sleep(100); }", hp: 1);
         foreach (var (what, fight) in new[] { ("cancelled targets", switching), ("jumps", jumping), ("kills", killing) })
             Assert(fight.Autos <= most && fight.Autos >= 0.6 * most, $"Target changes by {what}: at most {most:0.0} auto attacks in 20 s, got {fight.Autos}");
+        // Skua's CurrentAvailableMonsters also holds the dead: taking the first one waits for its respawn beside 14 living monsters.
+        var corpse = Fight("SwingCorpse", "for (int i = 0; i < 200; i++) { if (!bot.Player.HasTarget) { var m = bot.Monsters.CurrentAvailableMonsters.FirstOrDefault(); if (m != null) bot.Combat.Attack(m.MapID); } bot.Sleep(100); }", hp: 1);
+        Assert(corpse.Kills > 0 && corpse.Kills < killing.Kills, $"A dead monster stays in CurrentAvailableMonsters: {corpse.Kills} kills on the first one, {killing.Kills} on the living ones");
         Assert(killing.Kills == killing.Autos, $"Each hit kills a 1 HP monster: {killing.Kills} kills, {killing.Autos} auto attacks");
 
         // At once after a long pause and with a new class; and a skill turns it on again while its cooldown still runs.
@@ -246,7 +249,7 @@ internal static class ClassFarmAccuracyTests
         Console.WriteLine("72. Testing the measured auto attack pace when the captured cooldown contradicts it...");
         var rotations = Path.Combine(dir, "UserAdvancedSkills.json");
         double Autos(int cooldown, int interval, int count) =>
-            ClassAccuracy.CompareFarm(Database(1, cooldown, interval, count), dir, runner, rotations: [rotations]).Rows[0].Uses[0];
+            ClassAccuracy.CompareFarm(Database(1, cooldown, interval, count), dir, runner, rotations: [rotations], waitsForRespawn: false).Rows[0].Uses[0];
 
         // The kill-free buckets hold 330 auto attacks in 72 windows: one per 2,182 ms, 27.5 a minute.
         var measured = Autos(200, 2000, 100);

@@ -211,7 +211,7 @@ internal static class ClassSampleTests
         var (report, logs) = Done(s, probe, trace);
         var file = Load(Progress(s));
         var phases = Phases(file);
-        Assert(logs.Contains("Version 6.0: 3 classes, 3 to do; 21 phases of 1 min left") && logs.Contains("[ClassSample] All classes sampled."),
+        Assert(logs.Contains("Version 6.1: 3 classes, 3 to do; 21 phases of 1 min left") && logs.Contains("[ClassSample] All classes sampled."),
             $"Plan and end are logged:\n{logs}");
         var expected = new[] { "Mage", "Rogue", "Warrior" }.SelectMany(c => Farms.Prepend("solo").Append("hard").Append("regen").Select(p => $"{c}|10|fixed/{p}")).ToList();
         Assert(phases.Count == 21 && expected.All(phases.ContainsKey), $"21 phase records (3 classes x 7): {string.Join(", ", phases.Keys)}");
@@ -813,7 +813,14 @@ internal static class ClassSampleTests
         Assert(JsonNode.DeepEquals(before["accounts"]!["someone"], after["accounts"]!["someone"]) && JsonNode.DeepEquals(before["weaponRanges"], after["weaponRanges"]), "The rest of the file stays");
         Assert((string?)Phases(after)["Dragonslayer|10|fixed/solo"]["target"] == "Chaos Lord Alteon" && (int?)Phases(after)["Rogue|10|fixed/solo"]["weaponRange"] == Fixed.Range, "Outdated records are replaced");
         Assert(File.ReadAllText(Script).Contains("OptionsStorage = \"SkuaSimClassSample6\""), "The options of version 5 (a saved Start over) are not read");
-        Console.WriteLine("   OK: old records kept, only the farm rooms and 3 outdated phases fought");
+        // Version 6.0 waited for respawns in the farm rooms: those records are outdated, its other phases are not.
+        foreach (var phase in new[] { "farm-trygve", "farm-revenant", "solo", "hard" })
+            after["entries"]!["Mage|10|fixed"]!["phases"]![phase]!["scriptVersion"] = "6.0";
+        File.WriteAllText(path, after.ToJsonString());
+        var (_, again) = Done(s);
+        var redone = Regex.Matches(again, @"(\w+) \(rank 10\): claimed by this client; phases: ([a-z0-9, -]+)\.").Select(m => m.Groups[1].Value + ": " + m.Groups[2].Value).ToList();
+        Assert(redone.SequenceEqual(new[] { "Mage: farm-trygve, farm-revenant" }), $"Only the farm rooms of version 6.0 are fought again: {string.Join("; ", redone)}\n{again}");
+        Console.WriteLine("   OK: old records kept, only the farm rooms and 3 outdated phases fought; 6.0's farm rooms are fought again");
     }
 
     // ------------------------------------------------------------------ 77

@@ -65,7 +65,7 @@ internal static class SkillRangeScriptTests
         var report = runner.Run(new SimulationRunOptions { ScriptPath = Script, Scenario = scenario });
         var logs = string.Join("\n", report.ScriptLogs.Select(l => l.Text));
         Assert(report.Outcome == SimulationOutcome.Completed, $"The script must compile and complete ({report.Outcome}: {report.StopReason} {report.ExceptionText})\n{logs}");
-        Assert(logs.Contains("[SkillRange] Version 2: 2 classes, 2 to measure"), $"The class list must be built:\n{logs}");
+        Assert(logs.Contains("[SkillRange] Version 3: 2 classes, 2 to measure"), $"The class list must be built:\n{logs}");
         Assert(logs.Contains("STOPPED: world.actions.active cannot be read"), $"An unreadable Flash path must stop the script with a message:\n{logs}");
         Assert(logs.Split("STOPPED:").Length == 2, $"The stop message is logged once:\n{logs}");
         Assert(logs.Contains("[SkillRange] Options back: Infinite range"), $"The options must be put back:\n{logs}");
@@ -177,7 +177,7 @@ internal static class SkillRangeScriptTests
         var bad = Infinite((0, "aa", "Attack", 301), (3, "a3", "Dash", 20000), (5, "i1", "Potion", 20000));
         Assert(bad.Count == 1 && bad[0].Contains("slot 3 Dash (a3)") && bad[0].Contains("20000") && !bad[0].Contains("Potion"), "A real skill at 20000 is named, the potion is not");
         Assert(!Call<bool>("ShouldStop", 1) && Call<bool>("ShouldStop", 2), "Two classes in a row rejected stop the run");
-        Assert(File.ReadAllText(Script).Contains("public const string Version = \"2\""), "Script version 2");
+        Assert(File.ReadAllText(Script).Contains("public const string Version = \"3\""), "Script version 3");
 
         // Marks that were not reached: "at least" uses the farthest mark really tried, never 990 by default.
         var without990 = new[] { 990 };
@@ -209,6 +209,16 @@ internal static class SkillRangeScriptTests
         } }.ToString();
         var known = Call<HashSet<string>>("KnownClasses", knownJson);
         Assert(known.Contains("Mage") && known.Contains("Old") && !known.Contains("Rogue") && known.Count == 2, "KnownClasses skips incomplete entries and keeps older ones");
+
+        // Version 2 gave marks up at the first walk the client cut short: those entries are measured again, version 3's are not.
+        JObject Walked(string version, params string[] unreachable) => new() { ["complete"] = true, ["scriptVersion"] = version, ["unreachableMarks"] = new JArray(unreachable) };
+        var walked = Call<HashSet<string>>("KnownClasses", new JObject { ["entries"] = new JObject
+        {
+            ["Mage"] = Walked("2", "990/0"), ["Rogue"] = Walked("2"), ["Healer"] = Walked("3", "990/0")
+        } }.ToString());
+        Assert(!walked.Contains("Mage") && walked.Contains("Rogue") && walked.Contains("Healer"), "Only version 2 entries with unreachable marks are measured again");
+        Assert(!Call<bool>("GiveUpWalking", 12, 0) && !Call<bool>("GiveUpWalking", 4, 4) && Call<bool>("GiveUpWalking", 5, 5) && Call<bool>("GiveUpWalking", 40, 0),
+            "A walk cut short goes on while the character gets closer; five stops in place are a wall");
 
         // The results file: merge by class, the others stay, a damaged file starts again.
         JObject Entry(string skill) => new() { ["dateUtc"] = "2026-12-17T10:00:00Z", ["scriptVersion"] = "1", ["map"] = "mqlesson", ["scale"] = 0.6,
