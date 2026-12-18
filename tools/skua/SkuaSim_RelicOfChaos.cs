@@ -1,6 +1,6 @@
 /*
 name: SkuaSim Relic of Chaos Test
-description: An army test (1 to 7 clients) that measures which Nation farm drops the most Relic of Chaos: Hydra (/hydrachallenge), Ultra Chaos Alteon (/ultraalteon), Escherion (/escherion) and, as an option, the Tainted Elemental (/evilmarsh, every player alone in a private room). Each phase lasts 10 minutes and all clients start it at the same time. The boss farms use rooms of at most 6 players (7 players = 4 + 3) and the log compares the rooms. Quest 2857 "Supplies to Spin The Wheel of Chance" is turned in all the time, so the Relic of Chaos never stops dropping at its limit of 13. The clients coordinate through one small JSON file on this PC; start every client with the same options (player 1, the first one that registers, decides the plan). Player and account names are never written. It fights with the class composition of Army Farmer Joe (the same class pools by seat in the room; the Hydra uses the Farm composition, the other farms the Boss one) through CoreBots' SetOptions/EquipClass and AdvancedSkills; classes are never ranked up here.
+description: An army test (1 to 7 clients) that measures which Nation farm drops the most Relic of Chaos: Hydra (/hydrachallenge), Ultra Chaos Alteon (/ultraalteon), Escherion (/escherion) and, as an option, the Tainted Elemental (/evilmarsh, every player alone in a private room). Each phase lasts 10 minutes and all clients start it at the same time. The army is the clients that start the script. The rooms hold what Army Farmer Joe uses (Hydra 6, Alteon 6, Escherion 5: 7 players = 4 + 3) and the log compares the rooms. Quest 2857 Supplies to Spin The Wheel of Chance is turned in all the time, so the Relic of Chaos never stops dropping at its limit of 13. Start every client with the same options; the first one that registers decides the plan. Player and account names are never written. It fights with the class composition of Army Farmer Joe (class pools by seat in the room; the Hydra uses the Farm composition, the other farms the Boss one); classes are never ranked up here.
 tags: skuasim, nation, relic of chaos, army, test, tool
 */
 //cs_include Scripts/CoreBots.cs
@@ -37,6 +37,12 @@ public class SkuaSimRelicOfChaos
     private const int SoloRoomOffset = 10;
     private const int FirstRoom = 1001, LastRoom = 999_000;
     private const string DefaultFile = "relic_test.json";
+    /// <summary>Seconds after everyone is ready until a phase starts (time to join the rooms); minutes to wait for the others before going on without them.</summary>
+    private const int LeadSeconds = 45, WaitMinutes = 10;
+    /// <summary>Player 1 starts the run when no new client registered for this long, or when this many have.</summary>
+    private const int QuietSeconds = 30, MaxArmy = 7;
+    /// <summary>For the tests only: a folder that replaces VibeSkua\SkuaSim for the shared file.</summary>
+    private const string TestDirVariable = "SKUASIM_RELIC_TEST_DIR";
 
     private static IScriptInterface Bot => IScriptInterface.Instance;
     private static CoreBots Core => CoreBots.Instance;
@@ -45,30 +51,23 @@ public class SkuaSimRelicOfChaos
     public bool DontPreconfigure = true;
     public List<IOption> Options = new()
     {
-        new Option<int>("ArmySize", "Army size (clients)", "How many clients run this script together (1 to 7). Start them all with the same options; the first one to start decides the plan for all.", 7),
-        new Option<int>("RoomCap", "Players per room (boss farms)", "At most this many players share a room in the Hydra, Alteon and Escherion phases. 7 players with 6 = rooms of 4 and 3.", 6),
         new Option<int>("MinutesPerPhase", "Minutes per phase", "Length of every phase, counted from the common start.", 10),
         new Option<int>("Rounds", "Rounds", "How many times the whole list of phases is repeated (more rounds average out luck and server time).", 1),
-        new Option<bool>("HydraPhase", "Hydra phase", "/hydrachallenge, cell h90, the Hydra Head 90.", true),
-        new Option<bool>("AlteonPhase", "Alteon phase", "/ultraalteon, cell r10, Ultra Chaos Alteon.", true),
-        new Option<bool>("EscherionPhase", "Escherion phase", "/escherion, cell Boss, the Staff of Inversion first, then Escherion.", true),
-        new Option<bool>("TaintedPhase", "Tainted Elemental phase", "/evilmarsh, cell End, the Tainted Elemental. Every player is alone in a private room of its own.", true),
-        new Option<int>("RoomBase", "Room number base", "First private room number (1001 to 999000). 0 = player 1's CoreBots private room number (option PrivateRoomNr), or a random one when that is still the CoreBots default 100000, so other players do not share your room.", 0),
-        new Option<int>("LeadSeconds", "Seconds before a phase starts", "After everyone is ready, the phase starts this many seconds later, so every client can join its room.", 45),
-        new Option<int>("WaitMinutes", "Minutes to wait for the army", "How long to wait for the other clients (at the start and before every phase) before going on with the ones that are there.", 10),
-        new Option<string>("SharedPath", "Shared file", "The file the clients of this PC share; %VARIABLES% are expanded (empty = VibeSkua\\SkuaSim\\relic_test.json). The result files are written next to it.", ""),
+        new Option<bool>("TaintedPhase", "Tainted Elemental phase", "Also test /evilmarsh, cell End, the Tainted Elemental. Every player is alone in a private room of its own.", true),
         CoreBots.Instance.SkipOptions,
     };
 
     // ------------------------------------------------------------------ the phases
 
     /// <summary>One phase. <paramref name="Targets"/> are the names of the monsters whose kills are counted.</summary>
-    private sealed record Phase(string Key, string Title, string Map, string Cell, string Pad, string[] Targets, bool Solo);
+    private sealed record Phase(string Key, string Title, string Map, string Cell, string Pad, string[] Targets, bool Solo, int Cap);
 
-    private static readonly Phase Hydra = new("hydra", "Hydra", "hydrachallenge", "h90", "Left", new[] { "Hydra Head 90" }, false);
-    private static readonly Phase Alteon = new("alteon", "Ultra Alteon", "ultraalteon", "r10", "Left", new[] { "Ultra Chaos Alteon" }, false);
-    private static readonly Phase Escherion = new("escherion", "Escherion", "escherion", "Boss", "Left", new[] { "Escherion" }, false);
-    private static readonly Phase Tainted = new("tainted", "Tainted Elemental", "evilmarsh", "End", "Left", new[] { "Tainted Elemental" }, true);
+    // Players per room (Cap): the map caps of Army Farmer Joe, the ones SkuaSim has from the Collector (data\gamedata.json RoomCaps):
+    // hydrachallenge 6, ultraalteon 6, escherion 5. The balanced split gives 4 + 3 for 7 clients in all three.
+    private static readonly Phase Hydra = new("hydra", "Hydra", "hydrachallenge", "h90", "Left", new[] { "Hydra Head 90" }, false, 6);
+    private static readonly Phase Alteon = new("alteon", "Ultra Alteon", "ultraalteon", "r10", "Left", new[] { "Ultra Chaos Alteon" }, false, 6);
+    private static readonly Phase Escherion = new("escherion", "Escherion", "escherion", "Boss", "Left", new[] { "Escherion" }, false, 5);
+    private static readonly Phase Tainted = new("tainted", "Tainted Elemental", "evilmarsh", "End", "Left", new[] { "Tainted Elemental" }, true, 1);
     private static readonly Phase[] AllPhases = { Hydra, Alteon, Escherion, Tainted };
 
     private static Phase PhaseOf(string key) => AllPhases.First(p => p.Key == key);
@@ -302,10 +301,18 @@ public class SkuaSimRelicOfChaos
         if (!CoreBots.IsGenericClass(desired) && OwnedClass(desired) is { } item
             && !string.Equals(Bot.Player.CurrentClass?.Name, desired, StringComparison.OrdinalIgnoreCase))
         {
-            // By item ID first, as ArmyFarmerJoe does: a class named like a cosmetic armor would be equipped as the armor.
-            if (!Bot.Inventory.IsEquipped(item.ID))
+            // By item ID first, as ArmyFarmerJoe does (a class named like a cosmetic armor would be equipped as the armor): up to 3 tries, leaving
+            // combat before each, then by name before giving up.
+            for (var attempt = 0; attempt < 3 && !Bot.ShouldExit && !Bot.Inventory.IsEquipped(item.ID); attempt++)
             {
+                if (Bot.Player.InCombat)
+                    Core.JumpWait();
                 Core.Equip(item.ID);
+                Bot.Wait.ForTrue(() => Bot.Inventory.IsEquipped(item.ID), 20);
+            }
+            if (!Bot.Inventory.IsEquipped(item.ID) && !Bot.ShouldExit)
+            {
+                Core.Equip(desired);
                 Bot.Wait.ForTrue(() => Bot.Inventory.IsEquipped(item.ID), 20);
             }
             if (!Bot.Inventory.IsEquipped(item.ID))
@@ -355,7 +362,7 @@ public class SkuaSimRelicOfChaos
     private readonly string _clientId = Guid.NewGuid().ToString("N")[..12];
     private string _path = "";
     private int _order;
-    private int _armySize, _cap, _minutes, _rounds, _lead, _waitMinutes, _roomBaseOption;
+    private int _minutes, _rounds;
     private readonly List<Phase> _phases = new();
     private bool _giveUp;
     private readonly object _count = new();
@@ -398,32 +405,18 @@ public class SkuaSimRelicOfChaos
     private void ReadSettings()
     {
         var config = Bot.Config!;
-        _armySize = Math.Clamp(config.Get<int>("ArmySize"), 1, 7);
-        _cap = Math.Clamp(config.Get<int>("RoomCap"), 1, 7);
         _minutes = Math.Max(1, config.Get<int>("MinutesPerPhase"));
         _rounds = Math.Max(1, config.Get<int>("Rounds"));
-        _lead = Math.Clamp(config.Get<int>("LeadSeconds"), 10, 600);
-        _waitMinutes = Math.Max(1, config.Get<int>("WaitMinutes"));
-        _roomBaseOption = config.Get<int>("RoomBase");
-        foreach (var (option, phase) in new[] { ("HydraPhase", Hydra), ("AlteonPhase", Alteon), ("EscherionPhase", Escherion), ("TaintedPhase", Tainted) })
-            if (config.Get<bool>(option))
-                _phases.Add(phase);
-        _path = Environment.ExpandEnvironmentVariables((config.Get<string>("SharedPath") ?? "").Trim());
-        if (_path.Length == 0)
-            _path = Path.Combine(ClientFileSources.SkuaDIR, "SkuaSim", DefaultFile);
+        _phases.AddRange(new[] { Hydra, Alteon, Escherion });
+        if (config.Get<bool>("TaintedPhase"))
+            _phases.Add(Tainted);
+        var folder = Environment.GetEnvironmentVariable(TestDirVariable);
+        _path = Path.Combine(string.IsNullOrWhiteSpace(folder) ? Path.Combine(ClientFileSources.SkuaDIR, "SkuaSim") : folder, DefaultFile);
     }
 
     private void Run()
     {
-        var sizes = Split(_armySize, _cap);
-        Bot.Log($"[RelicTest] Version {Version}: army of {_armySize}, rooms of at most {_cap} in the boss phases = " +
-                $"{string.Join(" + ", sizes)} ({string.Join(", ", sizes.Select((s, g) => $"room {Letter(g)} {s} players"))}); " +
-                $"phases: {(_phases.Count == 0 ? "none" : string.Join(", ", _phases.Select(p => p.Title)))}; {_minutes} min each, {_rounds} round(s).");
-        if (_phases.Count == 0)
-        {
-            Bot.Log("[RelicTest] No phase is turned on: nothing to do.");
-            return;
-        }
+        Bot.Log($"[RelicTest] Version {Version}: {string.Join(", ", _phases.Select(p => p.Title))}; {_minutes} min each, {_rounds} round(s).");
         if (!Register())
             return;
         if (!MakePlan(out var plan))
@@ -434,11 +427,9 @@ public class SkuaSimRelicOfChaos
         var phases = plan["phases"]!.Select(t => PhaseOf((string)t!)).ToList();
         var minutes = (int)plan["minutes"]!;
         var rounds = (int)plan["rounds"]!;
-        var cap = (int)plan["cap"]!;
-        Bot.Log($"[RelicTest] I am player P{_order} of {size}; rooms {string.Join(" + ", Split(size, cap))}; room numbers from {roomBase}; " +
-                $"about {(rounds * phases.Count * (minutes + _lead / 60.0 + 2)):0} min for {rounds} round(s) x {phases.Count} phases of {minutes} min.");
-        if (_order != 1 && ((int)plan["minutes"]! != _minutes || (int)plan["rounds"]! != _rounds || (int)plan["cap"]! != _cap))
-            Bot.Log("[RelicTest] Player 1's plan (minutes, rounds, room cap, phases) is used, not the options of this client.");
+        Bot.Log($"[RelicTest] {size} clients; rooms of the boss farms: " +
+                string.Join(", ", phases.Where(p => !p.Solo).Select(p => $"{p.Title} {string.Join(" + ", Split(size, p.Cap))}")) +
+                $"; about {(rounds * phases.Count * (minutes + LeadSeconds / 60.0 + 2)):0} min for {rounds} round(s) x {phases.Count} phases of {minutes} min.");
 
         // Quest 2857 is turned in the whole run, so the Relic of Chaos never waits at its limit of 13.
         Core.AddDrop(Core.QuestRewards(SuppliesQuest).Concat(new[] { Relic }).Distinct().ToArray());
@@ -449,7 +440,7 @@ public class SkuaSimRelicOfChaos
             {
                 if (Bot.ShouldExit || _giveUp)
                     break;
-                RunPhase(round, phase, size, roomBase, cap, minutes);
+                RunPhase(round, phase, size, roomBase, minutes);
             }
         if (!Bot.ShouldExit)
             FinalReport();
@@ -478,12 +469,13 @@ public class SkuaSimRelicOfChaos
                         refused = "a run is already underway on this file (its clients are still alive)";
                         return;
                     }
-                    if (live.Count >= _armySize)
+                    if (live.Count >= MaxArmy)
                     {
-                        refused = $"the army is full ({live.Count} of {_armySize} clients registered)";
+                        refused = $"the army is full ({live.Count} of {MaxArmy} clients registered)";
                         return;
                     }
-                    _order = clients.Properties().Select(p => (int?)p.Value["order"] ?? 0).DefaultIfEmpty(0).Max() + 1;
+                    var taken = clients.Properties().Select(p => (int?)p.Value["order"] ?? 0).ToHashSet();
+                    _order = Enumerable.Range(1, MaxArmy + taken.Count + 1).First(n => !taken.Contains(n)); // the lowest free number
                     var me = Child(clients, _clientId);
                     me["order"] = _order;
                     me["utc"] = Utc(DateTime.UtcNow);
@@ -514,19 +506,25 @@ public class SkuaSimRelicOfChaos
     private bool MakePlan(out JObject plan)
     {
         plan = new JObject();
-        var deadline = DateTime.UtcNow.AddMinutes(_waitMinutes);
+        var deadline = DateTime.UtcNow.AddMinutes(WaitMinutes);
         if (_order == 1)
         {
-            Bot.Log($"[RelicTest] Waiting up to {_waitMinutes} min for {_armySize} clients to register...");
-            while (!Bot.ShouldExit && LiveClients(_view).Count < _armySize && DateTime.UtcNow < deadline)
+            // The army is whoever starts the script: wait until nobody new registered for QuietSeconds (or MaxArmy have).
+            var count = LiveClients(_view).Count;
+            var lastNew = DateTime.UtcNow;
+            while (!Bot.ShouldExit && count < MaxArmy && DateTime.UtcNow < deadline && (DateTime.UtcNow - lastNew).TotalSeconds < QuietSeconds)
             {
                 Bot.Sleep(2000);
                 Refresh();
                 Heartbeat();
+                var now = LiveClients(_view).Count;
+                if (now != count)
+                {
+                    count = now;
+                    lastNew = DateTime.UtcNow;
+                }
             }
-            var size = Math.Max(1, Math.Min(_armySize, LiveClients(_view).Count));
-            if (size < _armySize)
-                Bot.Log($"[RelicTest] Only {size} of {_armySize} clients registered: going on with {size}.");
+            var size = Math.Max(1, Math.Min(MaxArmy, LiveClients(_view).Count));
             var roomBase = ChooseRoomBase(size);
             if (roomBase == 0)
             {
@@ -537,12 +535,9 @@ public class SkuaSimRelicOfChaos
             {
                 ["sealed"] = true,
                 ["size"] = size,
-                ["cap"] = _cap,
-                ["minutes"] = _minutes,
+                                ["minutes"] = _minutes,
                 ["rounds"] = _rounds,
                 ["base"] = roomBase,
-                ["lead"] = _lead,
-                ["waitMinutes"] = _waitMinutes,
                 ["phases"] = new JArray(_phases.Select(p => p.Key)),
                 ["createdUtc"] = Utc(DateTime.UtcNow),
                 ["scriptVersion"] = Version,
@@ -577,19 +572,15 @@ public class SkuaSimRelicOfChaos
         return false;
     }
 
-    /// <summary>The first room number of the run: the option, else player 1's private room number, else a random one.</summary>
+    /// <summary>The first room number of the run: player 1's private room number, or a random one when that is CoreBots' default.</summary>
     private int ChooseRoomBase(int size)
     {
         var lastNeeded = SoloRoomOffset + size;
-        var number = _roomBaseOption;
-        if (number == 0)
+        var number = Core.PrivateRoomNumber;
+        if (number == 100000) // the CoreBots default: other players use it too
         {
-            number = Core.PrivateRoomNumber;
-            if (number == 100000) // the CoreBots default: other players use it too
-            {
-                number = _rng.Next(100_000, 990_000);
-                Bot.Log($"[RelicTest] Room numbers start at a random {number} (CoreBots' own 100000 is shared with other players).");
-            }
+            number = _rng.Next(100_000, 990_000);
+            Bot.Log($"[RelicTest] Room numbers start at a random {number} (CoreBots' own 100000 is shared with other players).");
         }
         if (number < FirstRoom || number + lastNeeded > LastRoom)
         {
@@ -607,12 +598,12 @@ public class SkuaSimRelicOfChaos
 
     // ------------------------------------------------------------------ one phase
 
-    private void RunPhase(int round, Phase phase, int size, int roomBase, int cap, int minutes)
+    private void RunPhase(int round, Phase phase, int size, int roomBase, int minutes)
     {
         var key = $"r{round}|{phase.Key}";
         _key = key;
         var player = _order - 1;
-        var room = phase.Solo ? player : RoomOf(player, size, cap);
+        var room = phase.Solo ? player : RoomOf(player, size, phase.Cap);
         var roomNumber = phase.Solo ? roomBase + SoloRoomOffset + player : roomBase + room;
         _roomLabel = phase.Solo ? $"P{_order}" : Letter(room);
         lock (_count)
@@ -621,7 +612,7 @@ public class SkuaSimRelicOfChaos
         }
         _windowStart = _windowEnd = 0;
         _targets = phase.Targets;
-        var sizes = Split(size, cap);
+        var sizes = Split(size, phase.Cap);
         var roomSize = phase.Solo ? 1 : sizes[room];
         var seat = phase.Solo ? 0 : player - sizes.Take(room).Sum();
 
@@ -670,12 +661,12 @@ public class SkuaSimRelicOfChaos
         if (stack >= RelicStack)
             Bot.Log($"[RelicTest] WARNING: the Relic of Chaos stack is at its limit ({stack}); quest {SuppliesQuest} is not being turned in (a reward item may be at its maximum). The numbers may be too low.");
         if (_order == 1)
-            ShowPhase(round, phase, key, size, cap, minutes);
+            ShowPhase(round, phase, key, size, minutes);
     }
 
     private DateTime? AnnounceStart(string key)
     {
-        var deadline = DateTime.UtcNow.AddMinutes(_waitMinutes);
+        var deadline = DateTime.UtcNow.AddMinutes(WaitMinutes);
         while (!Bot.ShouldExit)
         {
             Refresh();
@@ -686,21 +677,21 @@ public class SkuaSimRelicOfChaos
                 break;
             if (DateTime.UtcNow > deadline)
             {
-                Bot.Log($"[RelicTest] {key}: only {live.Count(ready.Contains)} of {live.Count} clients are ready after {_waitMinutes} min: going on with them.");
+                Bot.Log($"[RelicTest] {key}: only {live.Count(ready.Contains)} of {live.Count} clients are ready after {WaitMinutes} min: going on with them.");
                 break;
             }
             Bot.Sleep(2000);
         }
         if (Bot.ShouldExit)
             return null;
-        var start = DateTime.UtcNow.AddSeconds(_lead);
+        var start = DateTime.UtcNow.AddSeconds(LeadSeconds);
         Update(f => Child(f, "starts")[key] = Utc(start));
         return ParseUtc(Utc(start));
     }
 
     private DateTime? WaitForStart(string key)
     {
-        var deadline = DateTime.UtcNow.AddMinutes(_waitMinutes + 2);
+        var deadline = DateTime.UtcNow.AddMinutes(WaitMinutes + 2);
         while (!Bot.ShouldExit)
         {
             Refresh();
@@ -893,7 +884,7 @@ public class SkuaSimRelicOfChaos
     }
 
     /// <summary>The numbers of one phase from the shared file. A room's kills are what its players saw (the most any one of them saw: they share every kill).</summary>
-    private static PhaseRes Build(JObject file, int round, Phase phase, int size, int cap, int minutes)
+    private static PhaseRes Build(JObject file, int round, Phase phase, int size, int minutes)
     {
         var key = $"r{round}|{phase.Key}";
         var res = new PhaseRes { Key = phase.Key, Title = phase.Title, Round = round, Minutes = minutes, Solo = phase.Solo, Expected = size };
@@ -903,7 +894,7 @@ public class SkuaSimRelicOfChaos
                 byPlayer[n] = rec;
         for (var n = 1; n <= size; n++)
         {
-            var room = phase.Solo ? $"P{n}" : Letter(RoomOf(n - 1, size, cap));
+            var room = phase.Solo ? $"P{n}" : Letter(RoomOf(n - 1, size, phase.Cap));
             byPlayer.TryGetValue(n, out var rec);
             res.Players.Add(new PlayerRes
             {
@@ -967,7 +958,7 @@ public class SkuaSimRelicOfChaos
         }
     }
 
-    private void ShowPhase(int round, Phase phase, string key, int size, int cap, int minutes)
+    private void ShowPhase(int round, Phase phase, string key, int size, int minutes)
     {
         // Wait (at most 90 s) until every client that was ready has handed in its final numbers.
         var waited = 0;
@@ -981,7 +972,7 @@ public class SkuaSimRelicOfChaos
             Bot.Sleep(2000);
             waited += 2;
         }
-        var result = Build(_view, round, phase, size, cap, minutes);
+        var result = Build(_view, round, phase, size, minutes);
         foreach (var line in PhaseLines(result))
             Bot.Log(line);
         WriteResult(partial: true);
@@ -991,14 +982,13 @@ public class SkuaSimRelicOfChaos
     {
         var plan = (JObject)_view["plan"]!;
         var size = (int)plan["size"]!;
-        var cap = (int)plan["cap"]!;
         var minutes = (int)plan["minutes"]!;
         var rounds = (int)plan["rounds"]!;
         var list = new List<PhaseRes>();
         for (var round = 1; round <= rounds; round++)
             foreach (var phase in plan["phases"]!.Select(t => PhaseOf((string)t!)))
                 if (_view["counts"]?[$"r{round}|{phase.Key}"] != null)
-                    list.Add(Build(_view, round, phase, size, cap, minutes));
+                    list.Add(Build(_view, round, phase, size, minutes));
         return list;
     }
 
@@ -1092,7 +1082,7 @@ public class SkuaSimRelicOfChaos
             };
             File.WriteAllText(jsonPath, json.ToString(Formatting.Indented));
             var md = new StringBuilder("# Relic of Chaos test\n\n");
-            md.Append($"Army {(int)plan["size"]!}, rooms {string.Join(" + ", Split((int)plan["size"]!, (int)plan["cap"]!))}, {(int)plan["minutes"]!} min per phase, {(int)plan["rounds"]!} round(s)")
+            md.Append($"Army {(int)plan["size"]!}, rooms {string.Join(", ", plan["phases"]!.Select(t => PhaseOf((string)t!)).Where(p => !p.Solo).Select(p => $"{p.Title} {string.Join(" + ", Split((int)plan["size"]!, p.Cap))}"))}, {(int)plan["minutes"]!} min per phase, {(int)plan["rounds"]!} round(s)")
               .Append(partial ? " (not finished yet)\n\n" : "\n\n");
             foreach (var r in results)
                 md.Append("```\n").Append(string.Join("\n", PhaseLines(r).Select(l => l.Replace("[RelicTest] ", "")))).Append("\n```\n\n");

@@ -40,10 +40,15 @@ internal static class RelicOfChaosScriptTests
         TestClassPools();
     }
 
-    private static Scenario Make(string shared, params (string Name, object Value)[] options)
+    /// <summary>The shared file of a test: the script reads the folder from this variable, never the user's VibeSkua\SkuaSim folder.</summary>
+    private static string Shared(string name) => Path.Combine(At(name), "relic_test.json");
+
+    private static Scenario Make(string name, params (string Name, object Value)[] options)
     {
         MonsterSetup Mon(string name, string cell, int id, int hp = 4_000) =>
             new() { Name = name, Cell = cell, Id = id, Count = 1, MaxHP = hp, Level = 80, Drops = new(StringComparer.OrdinalIgnoreCase) { [Relic] = 0.5 } };
+        Directory.CreateDirectory(At(name));
+        Environment.SetEnvironmentVariable("SKUASIM_RELIC_TEST_DIR", At(name));
         var s = new Scenario
         {
             Name = "Relic of Chaos test",
@@ -64,9 +69,9 @@ internal static class RelicOfChaosScriptTests
             Options = new(StringComparer.OrdinalIgnoreCase),
             Limits = new LimitsSetup { MaxVirtualMinutes = 240, StallRealSeconds = 60 }
         };
-        var all = new (string, object)[] { ("ArmySize", 1), ("MinutesPerPhase", 1), ("LeadSeconds", 10), ("WaitMinutes", 1), ("RoomBase", 5000), ("SharedPath", shared) }.Concat(options);
-        foreach (var (name, value) in all)
-            s.Options[name] = System.Text.Json.JsonSerializer.SerializeToElement(value);
+        var all = new (string, object)[] { ("MinutesPerPhase", 1) }.Concat(options);
+        foreach (var (option, value) in all)
+            s.Options[option] = System.Text.Json.JsonSerializer.SerializeToElement(value);
         return s;
     }
 
@@ -86,19 +91,30 @@ internal static class RelicOfChaosScriptTests
 
     // ------------------------------------------------------------------ 86
 
-    /// <summary>The split of the room rule, from the plan line (no phase is turned on, so the run ends right after it).</summary>
+    private static string LiveClients(int first, int last) => string.Join(",", Enumerable.Range(first, last - first + 1)
+        .Select(n => $"\"cafe0000000{n}\":{{\"order\":{n},\"utc\":\"2026-01-01T12:00:00Z\"}}"));
+
+    /// <summary>
+    /// The split of the rooms from the caps of the phases (Hydra 6, Alteon 6, Escherion 5): the other clients are live records in the shared
+    /// file (they never get ready, so they are not waited for after 5 minutes); this client is player 1 and the army starts at once at 7.
+    /// </summary>
     private static void TestSplitRule()
     {
-        Console.WriteLine("86. Testing the Relic of Chaos script: the room split rule (7@6 = 4+3, 6@6 = 6, 5@6 = 5, 7@3 = 3+2+2)...");
-        foreach (var (army, cap, expected) in new[] { (7, 6, "= 4 + 3 (room A 4 players, room B 3 players)"), (6, 6, "= 6 (room A 6 players)"),
-                     (5, 6, "= 5 (room A 5 players)"), (7, 3, "= 3 + 2 + 2 (room A 3 players, room B 2 players, room C 2 players)"), (1, 6, "= 1 (room A 1 players)") })
+        Console.WriteLine("86. Testing the Relic of Chaos script: the room split rule (7 clients = 4+3 in all three boss farms; 6 = 6 and 3+3; 5; 3)...");
+        foreach (var (army, expected) in new[] { (7, "Hydra 4 + 3, Ultra Alteon 4 + 3, Escherion 4 + 3"), (6, "Hydra 6, Ultra Alteon 6, Escherion 3 + 3"),
+                     (5, "Hydra 5, Ultra Alteon 5, Escherion 5"), (3, "Hydra 3, Ultra Alteon 3, Escherion 3") })
         {
-            var s = Make(At("split.json"), ("ArmySize", army), ("RoomCap", cap), ("HydraPhase", false), ("AlteonPhase", false), ("EscherionPhase", false), ("TaintedPhase", false));
+            var name = $"split{army}";
+            var s = Make(name, ("TaintedPhase", false));
+            File.WriteAllText(Shared(name), "{\"clients\":{" + (army > 1 ? LiveClients(2, army) : "") + "}}");
             var (_, logs) = Done(s);
-            Assert(logs.Contains($"army of {army}, rooms of at most {cap} in the boss phases {expected};"), $"Split of {army} at {cap} must read '{expected}':\n{logs}");
-            Assert(logs.Contains("No phase is turned on"), "A run without phases ends at once:\n" + logs);
+            Assert(logs.Contains($"{army} clients; rooms of the boss farms: {expected};"), $"The split of {army} clients must read '{expected}':\n{logs}");
+            if (army == 7)
+            {
+                Assert(logs.Contains("Room A (P1-P4, 1 of 4 players reported)") && logs.Contains("Room B (P5-P7, 0 of 3 players reported)"), "Rooms of 4 and 3:\n" + logs);
+                Assert(logs.Contains("room A - room B"), "The two rooms are compared:\n" + logs);
+            }
         }
-        Assert(!File.Exists(At("split.json")), "A run without phases must not touch the shared file");
     }
 
     // ------------------------------------------------------------------ 87
@@ -112,13 +128,16 @@ internal static class RelicOfChaosScriptTests
     private static Full TestFullRun()
     {
         Console.WriteLine("87. Testing the Relic of Chaos script: a full run (4 phases, private rooms, counts = what the world dropped, result files, no name)...");
-        var shared = At("full.json");
+        var shared = Shared("full");
+        Directory.CreateDirectory(At("full"));
         // A file of an earlier run whose clients stopped long ago: the new run must start over, not join it.
-        File.WriteAllText(shared, """{"clients":{"deadbeef0000":{"order":1,"utc":"2025-12-31T10:00:00Z"}},"plan":{"sealed":true,"size":3,"cap":6,"minutes":10,"rounds":1,"base":7777,"phases":["hydra"]},"counts":{"r1|hydra":{"deadbeef0000":{"player":1,"room":"A","relics":99,"drops":99,"kills":99,"turnIns":99,"final":true}}}}""");
-        var (report, logs) = Done(Make(shared));
+        File.WriteAllText(shared, """{"clients":{"deadbeef0000":{"order":1,"utc":"2025-12-31T10:00:00Z"}},"plan":{"sealed":true,"size":3,"minutes":10,"rounds":1,"base":7777,"phases":["hydra"]},"counts":{"r1|hydra":{"deadbeef0000":{"player":1,"room":"A","relics":99,"drops":99,"kills":99,"turnIns":99,"final":true}}}}""");
+        var (report, logs) = Done(Make("full"));
 
         // Rooms: boss rooms are base + room index, the Tainted room base + 10 + player index.
-        foreach (var room in new[] { "hydrachallenge-5000", "ultraalteon-5000", "escherion-5000", "evilmarsh-5010" })
+        var roomBase = int.Parse(Regex.Match(logs, @"\(hydrachallenge-(\d+)\), starts").Groups[1].Value);
+        Assert(roomBase is >= 1001 and < 999_000, $"A valid room base: {roomBase}");
+        foreach (var room in new[] { $"hydrachallenge-{roomBase}", $"ultraalteon-{roomBase}", $"escherion-{roomBase}", $"evilmarsh-{roomBase + 10}" })
             Assert(Regex.IsMatch(logs, $@"\({room}\), starts"), $"The phase must join {room}:\n{logs}");
         foreach (var (title, mode, cls) in new[] { ("Hydra", "farm", "Pyromancer"), ("Ultra Alteon", "boss", "Rogue"), ("Escherion", "boss", "Rogue"), ("Tainted Elemental", "boss", "Rogue") })
         {
@@ -133,7 +152,7 @@ internal static class RelicOfChaosScriptTests
         Assert(!logs.Contains("99 Relic"), "The numbers of the stale earlier run must not be used:\n" + logs);
 
         // The numbers: what the script counted is what the simulated world dropped / killed / turned in.
-        var resultFile = Directory.GetFiles(_dir, "relic_test_result_*.json").Single(f => Path.GetFileName(f).StartsWith("relic_test_result_"));
+        var resultFile = Directory.GetFiles(At("full"), "relic_test_result_*.json").Single();
         var text = File.ReadAllText(resultFile);
         Assert(File.Exists(Path.ChangeExtension(resultFile, ".md")), "The markdown result is written next to the json");
         var result = JsonNode.Parse(text)!.AsObject();
@@ -160,7 +179,7 @@ internal static class RelicOfChaosScriptTests
         var file = JsonNode.Parse(File.ReadAllText(shared))!.AsObject();
         Assert(file["clients"]!.AsObject().Count == 0, "The client leaves the shared file at the end");
         Assert(file["counts"]!.AsObject().Count == 4, "The shared file holds the numbers of the 4 phases (and nothing of the stale run)");
-        Console.WriteLine($"   virtual duration of the run (army 1, 1-minute phases, 10 s lead): {report.VirtualDuration.TotalMinutes:0.0} min; relics {worldRelics}, turn-ins {turnIns}");
+        Console.WriteLine($"   virtual duration of the run (1 client, 1-minute phases, 45 s lead, 30 s wait for the army): {report.VirtualDuration.TotalMinutes:0.0} min; relics {worldRelics}, turn-ins {turnIns}");
         return new Full(report, logs, text);
     }
 
@@ -170,17 +189,14 @@ internal static class RelicOfChaosScriptTests
     private static void TestDeterminism(Full first)
     {
         Console.WriteLine("88. Testing the Relic of Chaos script: the same run twice gives the same result file...");
-        var shared = At("again.json");
-        foreach (var f in Directory.GetFiles(_dir, "relic_test_result_*")) File.Delete(f);
-        var (report, _) = Done(Make(shared));
-        var text = File.ReadAllText(Directory.GetFiles(_dir, "relic_test_result_*.json").Single());
+        var (report, _) = Done(Make("again"));
+        var text = File.ReadAllText(Directory.GetFiles(At("again"), "relic_test_result_*.json").Single());
         Assert(text == first.ResultJson, "Two runs with the same options must write the same result");
         Assert(report.VirtualDuration == first.Report.VirtualDuration, "...and last the same virtual time");
 
         // Rounds: the list of phases is repeated and the summary adds the rounds up.
-        foreach (var f in Directory.GetFiles(_dir, "relic_test_result_*")) File.Delete(f);
-        var (_, logs) = Done(Make(At("rounds.json"), ("Rounds", 2), ("HydraPhase", false), ("EscherionPhase", false), ("TaintedPhase", false)));
-        Assert(logs.Contains("Round 1: Ultra Alteon") && logs.Contains("Round 2: Ultra Alteon") && !logs.Contains("Round 3"), "Two rounds of the Alteon phase:\n" + logs);
+        var (_, logs) = Done(Make("rounds", ("Rounds", 2), ("TaintedPhase", false)));
+        Assert(logs.Contains("Round 1: Ultra Alteon") && logs.Contains("Round 2: Ultra Alteon") && !logs.Contains("Round 3"), "Two rounds of the phases:\n" + logs);
         Assert(Regex.IsMatch(logs, @"Ultra Alteon: \d+ Relic of Chaos in 2 min"), "The summary adds the 2 rounds up (2 min):\n" + logs);
     }
 
@@ -190,10 +206,11 @@ internal static class RelicOfChaosScriptTests
     private static void TestClassPools()
     {
         Console.WriteLine("90. Testing the Relic of Chaos script: class pools of Army Farmer Joe (first owned when none is rank 10, warning, no ranking)...");
-        var s = Make(At("pools.json"), ("AlteonPhase", true), ("HydraPhase", false), ("EscherionPhase", false), ("TaintedPhase", false));
+        var s = Make("pools", ("TaintedPhase", false));
         s.Inventory = new() { Cls("Mage", true, 100_000), Cls("Ninja", false, 100_000), Cls("Rogue", false, 50_000) };
         var (report, logs) = Done(s);
         Assert(logs.Contains("seat 0 of 1 in room A, boss composition, class Ninja."), "The first owned class of the Dps pool (Ninja) is used:\n" + logs);
+        Assert(logs.Contains("seat 0 of 1 in room A, farm composition, class Mage."), "The Hydra uses the farm pool (Mage, the only one owned):\n" + logs);
         Assert(logs.Contains("WARNING: Ninja is below rank 10"), "A class below rank 10 is warned about:\n" + logs);
         Assert(!logs.Contains("resolved ->") && !logs.Contains("RankUp"), "Nothing is ranked up (that is Army Farmer Joe's job):\n" + logs);
         // The pools are the ones of ArmyFarmerJoe: seat 1 of a room of 2 is the ArchPaladin pool, seat 1 otherwise StoneCrusher.
@@ -208,16 +225,17 @@ internal static class RelicOfChaosScriptTests
     private static void TestRefusedAndStaleFile()
     {
         Console.WriteLine("89. Testing the Relic of Chaos script: a run underway or a full army is refused, nothing is touched...");
-        var shared = At("underway.json");
+        var shared = Shared("underway");
+        Directory.CreateDirectory(At("underway"));
         // A live client "now" (the run starts at 2026-01-01 12:00 UTC) of a run whose plan is sealed.
-        var live = """{"clients":{"cafe00000001":{"order":1,"utc":"2026-01-01T12:00:00Z"}},"plan":{"sealed":true,"size":2,"cap":6,"minutes":10,"rounds":1,"base":7777,"phases":["hydra"]}}""";
+        var live = """{"clients":{"cafe00000001":{"order":1,"utc":"2026-01-01T12:00:00Z"}},"plan":{"sealed":true,"size":2,"minutes":10,"rounds":1,"base":7777,"phases":["hydra"]}}""";
         File.WriteAllText(shared, live);
-        var (_, logs) = Done(Make(shared, ("ArmySize", 2)));
+        var (_, logs) = Done(Make("underway"));
         Assert(logs.Contains("STOPPED: a run is already underway"), "A later client does not join a run that is underway:\n" + logs);
         Assert(File.ReadAllText(shared) == live, "A refused client changes nothing in the file");
 
-        File.WriteAllText(shared, """{"clients":{"cafe00000001":{"order":1,"utc":"2026-01-01T12:00:00Z"}}}""");
-        (_, logs) = Done(Make(shared, ("ArmySize", 1)));
-        Assert(logs.Contains("STOPPED: the army is full (1 of 1 clients registered)"), "A full army refuses another client:\n" + logs);
+        File.WriteAllText(shared, "{\"clients\":{" + LiveClients(1, 7) + "}}");
+        (_, logs) = Done(Make("underway"));
+        Assert(logs.Contains("STOPPED: the army is full (7 of 7 clients registered)"), "An eighth client is refused:\n" + logs);
     }
 }
