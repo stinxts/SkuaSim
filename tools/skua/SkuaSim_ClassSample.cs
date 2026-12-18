@@ -32,7 +32,7 @@ using Skua.Core.Options;
 /// </summary>
 public class SkuaSimClassSample
 {
-    public const string Version = "6.0";
+    public const string Version = "6.1";
     private const string Hall = "classhall", HallCell = "Enter", HallPad = "Spawn";
     /// <summary>The most time a phase may add to its own length for deaths, respawns and room changes.</summary>
     private const int ExtraSeconds = 120;
@@ -380,10 +380,11 @@ public class SkuaSimClassSample
     /// <summary>
     /// A record of another fight than this version's: against another target (version 5 first sent the classes with a Dragonkin
     /// bonus to the Testing Dummy, which doubled their damage) or with a boosted or random weapon. Such a phase is done again and
-    /// its record replaced. HP and mana return is the same in any room and with any weapon.
+    /// its record replaced. HP and mana return is the same in any room and with any weapon. The farm rooms of version 6.0 and older
+    /// waited for the respawn of a dead monster beside living ones (<see cref="AttackAny"/>), so their kills per minute are too low.
     /// </summary>
     private static bool Outdated(string unit, string phase, JToken? record) =>
-        phase != "regen" && ((string?)record?["target"] is { } target && target != TargetFor(phase, unit.Split('|')[0]).Target.Name
+        phase.StartsWith("farm-", StringComparison.Ordinal) && record != null && (string?)record["scriptVersion"] is null or "6.0" || phase != "regen" && ((string?)record?["target"] is { } target && target != TargetFor(phase, unit.Split('|')[0]).Target.Name
                              || (bool?)record?["weaponBoosted"] == true || (int?)record?["weaponRange"] > MaxRange);
 
     private bool HasWork(InventoryItem cls) => PhaseKeys().Any(p => !PhaseDone(Unit(cls), p));
@@ -722,9 +723,10 @@ public class SkuaSimClassSample
         return true;
     }
 
+    /// <summary>Attacks a living monster of the target. Skua's CurrentAvailableMonsters also holds the dead ones, so their HP is checked: up to 6.0 the script waited for the first one's respawn beside living monsters.</summary>
     private static bool AttackAny(Target target, int? last = null)
     {
-        var monster = Bot.Monsters.CurrentAvailableMonsters.Where(target.Has).OrderBy(m => m.MapID == last ? 1 : 0).ThenBy(m => m.MapID).FirstOrDefault();
+        var monster = Bot.Monsters.CurrentAvailableMonsters.Where(m => m.HP > 0 && target.Has(m)).OrderBy(m => m.MapID == last ? 1 : 0).ThenBy(m => m.MapID).FirstOrDefault();
         if (monster == null)
             return false;
         Bot.Combat.Attack(monster.MapID);
@@ -1105,8 +1107,10 @@ public class SkuaSimClassSample
         if (!GoToHall())
             return false;
         Core.Equip(id);
-        for (var i = 0; i < 12 && !Bot.ShouldExit && !Bot.Inventory.IsEquipped(id); i++)
-            Bot.Sleep(250);
+        // The restore runs from the stop handler, where ShouldExit is already true: it must still wait for the server's
+        // answer. On 2026-12-17 the armor was reported "could not put back" before the answer came, and went on seconds later.
+        for (var i = 0; i < 12 && (!Bot.ShouldExit || Volatile.Read(ref _restoring) == 1) && !Bot.Inventory.IsEquipped(id); i++)
+            Thread.Sleep(250);
         return Bot.Inventory.IsEquipped(id);
     }
 
@@ -1232,14 +1236,24 @@ public class SkuaSimClassSample
     private bool PutGearBack()
     {
         var order = _wornBefore.OrderBy(p => p.Key == "class" ? 1 : 0).ThenBy(p => p.Key, StringComparer.Ordinal).ToList();
-        foreach (var (slot, id) in order)
+        // Two passes: right after the fight the server refuses equips for a moment ("too soon after combat").
+        for (var pass = 1; pass <= 2; pass++)
         {
-            if (Bot.Inventory.IsEquipped(id))
-                continue;
-            if (!Bot.Inventory.Contains(id) && Bot.Bank.Contains(id) && Bot.Inventory.FreeSlots > 0)
-                Core.Unbank(id);
-            if (!WearItem(id))
-                Bot.Log($"[ClassSample] Could not put the {slot} (item #{id}) back on.");
+            if (pass == 2)
+            {
+                if (order.All(p => Bot.Inventory.IsEquipped(p.Value)))
+                    break;
+                Thread.Sleep(1500);
+            }
+            foreach (var (slot, id) in order)
+            {
+                if (Bot.Inventory.IsEquipped(id))
+                    continue;
+                if (!Bot.Inventory.Contains(id) && Bot.Bank.Contains(id) && Bot.Inventory.FreeSlots > 0)
+                    Core.Unbank(id);
+                if (!WearItem(id) && pass == 2)
+                    Bot.Log($"[ClassSample] Could not put the {slot} (item #{id}) back on.");
+            }
         }
         return order.All(p => Bot.Inventory.IsEquipped(p.Value));
     }
