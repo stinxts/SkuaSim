@@ -294,6 +294,9 @@ public class SkuaSimRelicOfChaos
         }
         if (!CoreBots.IsGenericClass(desired) && OwnedClass(desired) is { } owned && owned.Quantity < Rank10ClassPoints)
             Bot.Log($"[RelicTest] WARNING: {desired} is below rank 10 (this test does not rank classes up).");
+        // Leave the fight of the previous room the CoreBots way (JumpWait: to a cell without monsters, aggro off); Equip does not leave combat itself.
+        if (Bot.Player.InCombat)
+            Core.JumpWait();
         for (var i = 0; i < 40 && Bot.Player.InCombat && !Bot.ShouldExit; i++)
             Bot.Sleep(500);
         if (!CoreBots.IsGenericClass(desired) && OwnedClass(desired) is { } item
@@ -361,7 +364,7 @@ public class SkuaSimRelicOfChaos
     private string[] _targets = Array.Empty<string>();
     private string? _roomLabel;
     private string _key = "";
-    private bool _started;
+    private bool _started, _aggroBefore;
     /// <summary>The class, seat, room size and composition of the running phase (written with the numbers).</summary>
     private (string Class, int Seat, int RoomSize, string Mode) _info = ("", 0, 0, "");
 
@@ -374,12 +377,14 @@ public class SkuaSimRelicOfChaos
         Bot.Events.ItemDropped += OnDrop;
         Bot.Events.MonsterKilled += OnKill;
         Bot.Events.QuestTurnedIn += OnTurnIn;
+        _aggroBefore = Bot.Options.AggroMonsters;
         try
         {
             Run();
         }
         finally
         {
+            try { Bot.Options.AggroMonsters = _aggroBefore; } catch (Exception) { }
             Bot.Events.ItemDropped -= OnDrop;
             Bot.Events.MonsterKilled -= OnKill;
             Bot.Events.QuestTurnedIn -= OnTurnIn;
@@ -651,6 +656,8 @@ public class SkuaSimRelicOfChaos
             Bot.Log($"[RelicTest] r{round} {phase.Title}: could not join {phase.Map}-{roomNumber}; nothing counted.");
         _windowEnd = 0;
         try { Bot.Combat.CancelTarget(); } catch (Exception) { }
+        if (phase.Key == "escherion")
+            Bot.Options.AggroMonsters = _aggroBefore; // Fight turned it on, as CoreBots.KillEscherion does
         if (Bot.ShouldExit)
             return;
 

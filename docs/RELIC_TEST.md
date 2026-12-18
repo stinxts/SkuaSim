@@ -2,7 +2,7 @@
 
 `tools/skua/SkuaSim_RelicOfChaos.cs` measures in practice which Nation farm gives the most **Relic of Chaos**, the item of quest 2857
 "Supplies to Spin The Wheel of Chance". It is a standalone Skua script (it only calls CoreBots) meant for 1 to 7 clients on one PC.
-It is not installed by the repository: put it in the same Skua/VibeSkua scripts folder as the class sampler (the director installs it).
+It is not installed by the repository: install it in `%APPDATA%\VibeSkua\Scripts\SkuaSim\`, next to `SkuaSim_ClassSample.cs` (done by the maintainer, not by the repository).
 
 ## What it does
 
@@ -14,7 +14,7 @@ Four phases, each `MinutesPerPhase` long (default 10), all clients starting each
 4. **Tainted Elemental** (option): `/evilmarsh`, cell End. Every player is **alone in a private room of its own**. Composition: **Boss** (seat 0 of a room of 1).
 
 The boss farms use rooms of at most 6 players (option `RoomCap`): 7 players = **4 + 3** (P1-P4 in room A, P5-P7 in room B), the same balanced split as
-Army Farmer Joe. Rooms are private (`map-<number>`, numbers from `RoomBase`, a random base by default).
+Army Farmer Joe. Rooms are private (`map-<number>`, numbers from `RoomBase`). With `RoomBase` 0 the base is P1's CoreBots private room number (`PrivateRoomNr`); when that is still CoreBots' default 100000, which many other players use, a random base is used instead (logged), so strangers do not share your room and spoil the kill counts.
 
 **Classes** follow Army Farmer Joe exactly (pools copied from `ArmyFarmerJoeDoAll.cs`): the role depends on the **seat inside the room**
 (seat 0 DPS, 1 StoneCrusher, 2 ArchPaladin, 3 Lord of Order, 4 Verus, 5 Bard, 6 Shaman), the first pool class that is owned at rank 10, else the first owned.
