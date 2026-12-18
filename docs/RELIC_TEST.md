@@ -13,8 +13,10 @@ Four phases, each `MinutesPerPhase` long (default 10), all clients starting each
 3. **Escherion**: `/escherion`, cell Boss (the Staff of Inversion first, as CoreBots does). Composition: **Boss**.
 4. **Tainted Elemental** (option): `/evilmarsh`, cell End. Every player is **alone in a private room of its own**. Composition: **Boss** (seat 0 of a room of 1).
 
-The boss farms use rooms of at most 6 players (option `RoomCap`): 7 players = **4 + 3** (P1-P4 in room A, P5-P7 in room B), the same balanced split as
-Army Farmer Joe. Rooms are private (`map-<number>`, numbers from `RoomBase`). With `RoomBase` 0 the base is P1's CoreBots private room number (`PrivateRoomNr`); when that is still CoreBots' default 100000, which many other players use, a random base is used instead (logged), so strangers do not share your room and spoil the kill counts.
+The army is the clients that start the script. Rooms hold what Army Farmer Joe uses (SkuaSim has these map caps from the Collector, `RoomCaps` in
+`data\gamedata.json`): Hydra 6, Alteon 6, Escherion 5. The balanced split (bigger rooms first) gives **4 + 3** for 7 clients in all three. Rooms are private
+(`map-<number>`): the base number is P1's CoreBots private room number (`PrivateRoomNr`); when that is still CoreBots' default 100000, which many other players
+use, a random base is used instead (logged), so strangers do not share your room and spoil the kill counts.
 
 **Classes** follow Army Farmer Joe exactly (pools copied from `ArmyFarmerJoeDoAll.cs`): the role depends on the **seat inside the room**
 (seat 0 DPS, 1 StoneCrusher, 2 ArchPaladin, 3 Lord of Order, 4 Verus, 5 Bard, 6 Shaman), the first pool class that is owned at rank 10, else the first owned.
@@ -24,13 +26,11 @@ Quest 2857 is turned in the whole run, so the relics never stay at their limit o
 
 ## Starting it
 
-Start all clients (same options) within a few minutes. The first client that registers is **P1** and decides the plan (army size, minutes, rounds, phases);
-the others follow it. P1 waits up to `WaitMinutes` for `ArmySize` clients, then goes on with the ones that registered. A run that is underway is not joined by a
-late client. Player numbers are the order of registration (P1..Pn); no account or character name is ever written. Allow about 45 minutes for the defaults
-(4 phases x 10 min + 45 s of lead and joining per phase).
+Start all clients with the same options. The first client that registers (P1) waits until nobody new registered for 30 seconds (or 7 have), then writes the
+plan; the others follow it. A run that is underway is not joined by a late client. Player numbers (P1..Pn) are the order of registration; no account or
+character name is ever written. Allow about 45 minutes for the defaults (4 phases x 10 min + 45 s of lead and joining per phase).
 
-Options: `ArmySize` (1-7, default 7), `RoomCap` (6), `MinutesPerPhase` (10), `Rounds` (1; more rounds average out luck and server time), one switch per phase,
-`RoomBase` (0 = random), `LeadSeconds` (45), `WaitMinutes` (10), `SharedPath` (empty = `VibeSkua\SkuaSim\relic_test.json`).
+Options: `MinutesPerPhase` (10), `Rounds` (1; more rounds average out luck and server time), `TaintedPhase` (on). The shared file is `VibeSkua\SkuaSim\relic_test.json`.
 
 ## Reading the result
 
