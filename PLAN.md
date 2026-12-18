@@ -371,6 +371,19 @@ communities, and the 243 dangling / 25 self-loop edges from extraction.
   them (to design with the user). Quest prerequisites stay: a tool never forces a quest it cannot accept.
 - **Group class sampler (future, user):** several clients in one room in different party compositions, to measure how
   class effects combine. Needs Phase 4; design with the user first.
+- **Relic of Chaos army test (user 2026-12-18; Calamitas, Sonnet):** a Skua tool script `tools/skua/SkuaSim_RelicOfChaos.cs` that measures in the
+  game which Nation farm gives the most Relic of Chaos (item of quest 2857 "Supplies to Spin The Wheel of Chance", 1 per turn-in, stack 13).
+  Phases of 10 min: Hydra Head 90 (`hydrachallenge` h90), Ultra Chaos Alteon (`ultraalteon` r10), Escherion (`escherion`, Staff of Inversion first),
+  with 7 accounts in two private rooms of 4 and 3 (room cap 6, the balanced split of ArmyFarmerJoe's `GetSubgroupIndex`), and Tainted Elemental
+  (`evilmarsh` End), each account alone in its own room. Quest 2857 is turned in normally the whole time. The log shows the relics per room,
+  per phase and in total, and the differences between rooms and farms. User choices: standalone (the clients coordinate through their own shared
+  file like the class sampler, no account names; not CoreArmyFJ), Tainted Elemental solo, rounds as an option (default 1).
+  Installed next to the class sampler in `%APPDATA%\VibeSkua\Scripts\SkuaSim\` (user, 2026-12-18).
+  Classes: exactly Army Farmer Joe's composition (user: the result decides how AFJ farms the relics): roles by seat inside the room, AFJ's class
+  pools, Farm composition at Hydra h90 (ArchPaladin on seat 3), Boss composition at Ultra Alteon, Escherion and Tainted Elemental.
+  *Built by Calamitas, reviewed and merged 2026-12-18 (2749843; Core tests 86-90, `SKUASIM_CORE_ONLY=relic`; full Core suite passed; doc `docs/RELIC_TEST.md`);
+  installed in `%APPDATA%\VibeSkua\Scripts\SkuaSim\`. To confirm in the game: several clients in sync, `ItemDropped` quantity (the drop events are stored too),
+  the class swap after leaving combat. Players are numbered by start order, so the seat (and class) follows the order the clients are started.*
 - **Small limits:** house items are edited only in scenario JSON; the class rank is one value per character, not per class.
 
 ## 5. Phase 4 — Multi-client (Army), live loadouts, consumables, boss/aura scripts
