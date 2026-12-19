@@ -64,6 +64,8 @@ public sealed class SimContext
     public World.CapturePing CapturePing { get; set; } = new(null);
     /// <summary>Simulates the ping that the class was captured with instead of <c>world.pingMs</c> (class-accuracy).</summary>
     public bool PingAtCapture { get; set; }
+    /// <summary>With <see cref="PingAtCapture"/>: the ping the compared real room ran at, when its own round trips were measured. The captured pace keeps its own ping (<see cref="CapturePing"/>).</summary>
+    public int? RoomPingMs { get; set; }
     public string SkuaFlavor { get; }
     public ProxyHub Proxies { get; }
     public SimWorld World { get; }

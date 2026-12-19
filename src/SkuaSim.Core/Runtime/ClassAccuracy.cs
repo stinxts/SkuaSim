@@ -62,7 +62,7 @@ public static partial class ClassAccuracy
             string.IsNullOrWhiteSpace(text) ? new() : string.Equals(text, "capture", StringComparison.OrdinalIgnoreCase) ? new(AtCapture: true)
             : new(int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture));
 
-        internal string Describe(IReadOnlyList<CapturedPace?> paces)
+        internal string Describe(IReadOnlyList<CapturedPace?> paces, string what = "captured paces")
         {
             if (!AtCapture && Ms == null)
                 return "Ping: not simulated.";
@@ -71,7 +71,7 @@ public static partial class ClassAccuracy
             if (known.Count < paces.Count)
                 sources.Add($"{paces.Count - known.Count} not known");
             var range = known.Count == 0 ? "" : $"{string.Join("-", new[] { known.Min(p => p.PingMs), known.Max(p => p.PingMs) }.Distinct())} ms; ";
-            return (AtCapture ? "Ping: that of each captured room" : $"Ping: {Ms} ms") + $" (captured paces: {range}{string.Join(", ", sources)}).";
+            return (AtCapture ? "Ping: that of each captured room" : $"Ping: {Ms} ms") + $" ({what}: {range}{string.Join(", ", sources)}).";
         }
 
         internal static CapturedPace? Of(WorldSnapshot? state) => state is { CapturePingMs: { } ms, CapturePingSource: { } source } ? new(ms, source) : null;

@@ -36,6 +36,8 @@ public sealed class SimulationRunOptions
     public World.CapturePing? CapturePing { get; init; }
     /// <summary>Simulates the ping that the class was captured with; none when the data does not tell it.</summary>
     public bool PingAtCapture { get; init; }
+    /// <summary>With <see cref="PingAtCapture"/>: the measured ping of the real room being compared; the pace keeps the ping it was captured with.</summary>
+    public int? RoomPingMs { get; init; }
     /// <summary>
     /// Frozen data snapshot (name under data\snapshots\ or folder path); overrides the scenario's <c>dataSnapshot</c>
     /// and every data path above.
@@ -322,6 +324,7 @@ public sealed class SimulationRunner
         ctx.ClassCategories = ctx.ClassCatalog == null ? null : World.ClassCategoryIndex.FromCatalog(ctx.ClassCatalog);
         ctx.CapturePing = options.CapturePing ?? new World.CapturePing(catalog.Captured);
         ctx.PingAtCapture = options.PingAtCapture;
+        ctx.RoomPingMs = options.RoomPingMs;
         ctx.World.ReloadClassMechanics();
 
         // Server list: the scenario's, else the snapshot's copy (never the live file), else data\servers.json.

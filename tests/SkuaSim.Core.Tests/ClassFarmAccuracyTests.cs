@@ -8,7 +8,7 @@ using SkuaSim.Core.World;
 /// <summary>
 /// 69. <c>class-accuracy --farm</c> (Runtime/ClassAccuracy.Farm.cs) on an invented class with round numbers: the kills per minute of
 /// the captured farm room, the rooms that are left out, and the simulated fight. 70. DoT ticks never crit (official stats guide,
-/// https://www.aq.com/lore/guides/stats). 71. The auto attack's cooldown over target changes. 72. Its measured pace. <c>SKUASIM_CORE_ONLY=farm</c> runs these and the older DoT tests (37, 55).
+/// https://www.aq.com/lore/guides/stats). 71. The auto attack's cooldown over target changes. 72. Its measured pace. 91. A farm room runs at its own measured ping. <c>SKUASIM_CORE_ONLY=farm</c> runs these and the older DoT tests (37, 55).
 /// </summary>
 internal static class ClassFarmAccuracyTests
 {
@@ -22,6 +22,7 @@ internal static class ClassFarmAccuracyTests
         TestDotTicksNeverCrit(new SimulationRunner(installation), dir);
         TestAutoAttackCooldownOverTargets(new SimulationRunner(installation), dir);
         TestMeasuredAutoPace(new SimulationRunner(installation), dir);
+        TestFarmRoomPing(new SimulationRunner(installation), dir);
     }
 
     private static void TestFarm(SimulationRunner runner, string dir)
@@ -259,6 +260,46 @@ internal static class ClassFarmAccuracyTests
         double sound = Autos(2000, 2100, 500), plain = Autos(2000, 0, 0);
         Assert(sound == plain, $"A cooldown that its intervals confirm stays in use: {sound:0.0} and {plain:0.0} a minute");
         Console.WriteLine($"   OK: {measured:0} auto attacks a minute from the captured pace (cooldown alone: {thin:0}); a sound cooldown is unchanged at {sound:0}");
+    }
+
+    /// <summary>
+    /// 91. <c>--ping capture</c> in a farm comparison: the room runs at the ping its own round trips measured (100 or more of them), the ping
+    /// inside the captured pace (from the class's bucket) stays what it was, and a room with fewer round trips keeps the pace's ping.
+    /// </summary>
+    private static void TestFarmRoomPing(SimulationRunner runner, string dir)
+    {
+        Console.WriteLine("91. Testing the farm room's own ping with --ping capture...");
+        var rotations = Path.Combine(dir, "RoomPingAdvancedSkills.json");
+        File.WriteAllText(rotations, """
+            { "Farm Bencher": { "Farm": { "skillUseMode": "UseIfAvailable", "skillTimeout": 100, "skills": [ { "skillId": 1 } ] } } }
+            """);
+        // Real shapes: Collector 1.15.0 histograms of 20 ms bins. The bucket's ping is 200 ms, the room's 400 ms.
+        CapturedPing Ping(long samples, int ms)
+        {
+            var ping = new CapturedPing();
+            for (var i = 0; i < samples; i++)
+                ping.Record(ms);
+            return ping;
+        }
+        ClassAccuracy.FarmRow Row(long roomSamples)
+        {
+            var db = Database(1);
+            var cls = db.Classes["Farm Bencher"];
+            cls.SkillCombatByProfile[Gear + "|I991"].Ping = Ping(270, 200);
+            cls.BenchRooms!["icestormunder|r2|4019|w991"].Ping = Ping(roomSamples, 400);
+            return ClassAccuracy.CompareFarm(db, dir, runner, rotations: [rotations], ping: new(AtCapture: true)).Rows.Single();
+        }
+        var own = Row(150);
+        var thin = Row(CapturePing.MinSamples - 1);
+        Assert(CapturePing.Of(Ping(CapturePing.MinSamples - 1, 400)) == null && CapturePing.Of(null) == null, "Fewer than 100 round trips tell no room ping");
+        Assert(own.RoomPing is { Source: "room" } room && room.PingMs == 410, $"The room's own ping, the bin's middle: {own.RoomPing}");
+        Assert(thin.RoomPing == null, "Fewer room samples: the old source");
+        Assert(own.Pace is { Source: "measured", PingMs: 210 } && thin.Pace is { Source: "measured", PingMs: 210 }, $"The ping inside the pace is the bucket's, not the room's: {own.Pace} / {thin.Pace}");
+        Assert(own.Sim.Kpm != thin.Sim.Kpm || own.Uses[0] != thin.Uses[0], "The room ping must change the simulated fight");
+        var report = ClassAccuracy.FarmReport(new([own], []));
+        Assert(report.Contains("| 410 ms (room) |") && ClassAccuracy.FarmReport(new([thin], [])).Contains("| 210 ms (measured) |"), "The report names the simulated ping and its source");
+        Assert(Row(150).Sim == own.Sim, "Deterministic");
+        Console.WriteLine($"   OK: room {own.RoomPing!.PingMs} ms against pace {own.Pace!.PingMs} ms: {own.Sim.Kpm:0.0} KPM (thin room {thin.Sim.Kpm:0.0})");
     }
 
     private static void Assert(bool condition, string message)

@@ -60,11 +60,27 @@ public sealed class CapturePing(GameDatabase? database, int? fixedMs = null)
         var rest = weight - measured;
         share = (share + rest * IntervalShareMs(_estimate.Value)) / weight;
         ping = (ping + rest * (_estimate.Value ?? 0)) / weight;
-        var ms = (int)Math.Round(share >= 0.5 ? SimWorld.AutoAttackAnswerWindowMs + share : Math.Min(ping, SimWorld.AutoAttackAnswerWindowMs));
+        var ms = OnePing(share, ping);
         var percent = (int)Math.Round(100 * measured / weight);
         return rest < 1e-9 * weight ? new(ms, "measured")
             : _estimate.Value != null ? new(ms, $"mixed: {percent} % measured, the rest estimated")
             : new(ms, $"mixed: {percent} % measured, the rest not known", Incomplete: true);
+    }
+
+    /// <summary>The one ping with the given mean interval share (see the class summary): the same formula for a bucket and for a room.</summary>
+    private static int OnePing(double share, double mean) =>
+        (int)Math.Round(share >= 0.5 ? SimWorld.AutoAttackAnswerWindowMs + share : Math.Min(mean, SimWorld.AutoAttackAnswerWindowMs));
+
+    /// <summary>
+    /// The ping that one measured round-trip histogram stands for (a farm room's own ping, class-accuracy --farm); null with fewer than
+    /// <see cref="MinSamples"/> round trips.
+    /// </summary>
+    public static int? Of(CapturedPing? ping)
+    {
+        if (ping is not { Samples: >= MinSamples })
+            return null;
+        var (mean, share) = Averages(ping);
+        return OnePing(share, mean);
     }
 
     /// <summary>
