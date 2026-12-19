@@ -34,7 +34,7 @@ public sealed partial class SimWorld
     private long _sendEpoch;
 
     /// <summary>The simulated round trip in ms; null = no latency (the captured pace as it is).</summary>
-    public int? PingMs => _ctx.PingAtCapture ? PaceOfCapture?.PingMs : Rules.PingMs is { } ping ? Math.Clamp(ping, 0, 5000) : null;
+    public int? PingMs => _ctx.PingAtCapture ? _ctx.RoomPingMs ?? PaceOfCapture?.PingMs : Rules.PingMs is { } ping ? Math.Clamp(ping, 0, 5000) : null;
 
     /// <summary>The ping behind the current class's captured pace; null without a simulated ping or when the data does not tell.</summary>
     public int? CapturePingMs => CapturePace?.PingMs;

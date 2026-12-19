@@ -65,7 +65,7 @@ public static partial class ClassAccuracy
     /// One farm room. <see cref="Key"/> is the simulated character's bucket, <see cref="OtherKeys"/> how many other enhancement sets
     /// the class has with this weapon; <see cref="Uses"/> the simulated skill uses per minute (slots 0-4).
     /// </summary>
-    public sealed record FarmRow(string Class, int WeaponId, string Key, int OtherKeys, string Mode, FarmSpeed Real, FarmSpeed Sim, double[] Uses, double Deaths, CapturedPace? Pace = null)
+    public sealed record FarmRow(string Class, int WeaponId, string Key, int OtherKeys, string Mode, FarmSpeed Real, FarmSpeed Sim, double[] Uses, double Deaths, CapturedPace? Pace = null, CapturedPace? RoomPing = null)
     {
         public double Ratio => Sim.Kpm / Real.Kpm;
     }
@@ -78,7 +78,7 @@ public static partial class ClassAccuracy
     {
         var database = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(gameDataPath))!;
         var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout, ping: ping, waitsForRespawn: waitsForRespawn);
-        var text = FarmReport(result, holdout, (ping ?? new()).Describe([.. result.Rows.Select(r => r.Pace)]));
+        var text = FarmReport(result, holdout, (ping ?? new()).Describe([.. result.Rows.Select(r => r.RoomPing ?? r.Pace)], "simulated pings; \"room\" = the room's own measured ping"));
         if (outPath != null)
             File.WriteAllText(outPath, text);
         Console.WriteLine(string.Join(Environment.NewLine, text.Split('\n').Take(40)));
@@ -129,8 +129,10 @@ public static partial class ClassAccuracy
                     var mode = sets.HasMode(cls.Name, "Farm") ? "Farm" : "Base";
                     var seconds = fights.Windows * 10.0;
                     var real = new FarmSpeed(fights.Fights * 60 / seconds * StoredWindowShare, overkill, fights.WindowDamageSum / seconds, fights.WindowResults * 60 / seconds);
-                    var (sim, uses, deaths, pace) = FarmFight(database, cls, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture, waitsForRespawn);
-                    rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths, pace));
+                    // With --ping capture the room runs at its own measured ping; the ping inside the pace (CapturePing) stays what it was.
+                    var roomPing = ping.AtCapture && CapturePing.Of(room.Ping) is { } roomMs ? new CapturedPace(roomMs, "room") : null;
+                    var (sim, uses, deaths, pace) = FarmFight(database, cls, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture, waitsForRespawn, roomPing?.PingMs);
+                    rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths, pace, roomPing));
                 }
             }
         }
@@ -145,7 +147,7 @@ public static partial class ClassAccuracy
         Enumerable.Range(0, 5).Sum(i => bucket.ByActRef.TryGetValue(i == 0 ? "aa" : "a" + i, out var s) ? s.Uses : 0);
 
     private static (FarmSpeed Speed, double[] Uses, double Deaths, CapturedPace? Pace) FarmFight(GameDatabase database, CapturedClassProfile cls, Gear gear, string mode,
-        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture, bool waitsForRespawn)
+        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture, bool waitsForRespawn, int? roomPingMs = null)
     {
         var script = Path.Combine(dir, $"ClassAccuracyFarm{mode}.cs");
         if (!File.Exists(script))
@@ -180,7 +182,7 @@ public static partial class ClassAccuracy
             {
                 ScriptPath = script, Scenario = scenario, GameDataPath = data, SeedOverride = StableHash.Of(SimulationRunner.DefaultSeed + seed, cls.Name + gear.Key),
                 ClassSpecsPath = Path.Combine(dataFolder, "aqw_class_specs.json"), ClassCatalogPath = Path.Combine(dataFolder, "aqw_classes.json"),
-                AdvancedSkillsPaths = rotations, CapturePing = capture, PingAtCapture = ping.AtCapture
+                AdvancedSkillsPaths = rotations, CapturePing = capture, PingAtCapture = ping.AtCapture, RoomPingMs = roomPingMs
             });
             if (report.Outcome != SimulationOutcome.Completed)
                 throw new InvalidOperationException($"{cls.Name} {gear.Key}: the simulated farm ended as {report.Outcome} ({report.ExceptionText ?? report.StopReason}).");
@@ -219,14 +221,18 @@ public static partial class ClassAccuracy
         if (result.LeftOut.Count > 0)
             text.AppendLine(ci, $"Left out, {result.LeftOut.Count} rooms: {string.Join("; ", result.LeftOut)}.").AppendLine();
         text.AppendLine("\"+n\" after the gear: the class has n other enhancement sets with this weapon; the one with the most uses is taken. Attacks = results on monsters per minute; the game's also count each weapon proc.").AppendLine();
-        text.AppendLine("| Class | Gear bucket | Mode | Real KPM | Simulated KPM | Ratio | Overkill real / sim | Farm DPS real / sim | Attacks/min real / sim | Simulated uses/min (slots 0-4) |");
-        text.AppendLine("|---|---|---|---|---|---|---|---|---|---|");
+        text.AppendLine("| Class | Gear bucket | Mode | Real KPM | Simulated KPM | Ratio | Overkill real / sim | Farm DPS real / sim | Attacks/min real / sim | Simulated uses/min (slots 0-4) | Simulated ping (source) |");
+        text.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|");
         foreach (var r in rows)
             text.AppendLine(ci, $"| {r.Class} | {r.Key.Replace("|", " ")}{(r.OtherKeys > 0 ? $" +{r.OtherKeys}" : "")} | {r.Mode} | {r.Real.Kpm:0.0} | {r.Sim.Kpm:0.0} | {r.Ratio:0.00} | " +
                 $"{r.Real.Overkill:0.00} / {r.Sim.Overkill:0.00} | {r.Real.Dps:N0} / {r.Sim.Dps:N0} | {r.Real.Attacks:0} / {r.Sim.Attacks:0} | " +
-                $"{string.Join("/", r.Uses.Select(u => u.ToString("0", ci)))}{(r.Deaths > 0 ? string.Create(ci, $" ({r.Deaths:0.#} deaths)") : "")} |");
+                $"{string.Join("/", r.Uses.Select(u => u.ToString("0", ci)))}{(r.Deaths > 0 ? string.Create(ci, $" ({r.Deaths:0.#} deaths)") : "")} | {PingCell(r)} |");
         return text.ToString();
     }
+
+    /// <summary>The ping the simulated room ran at: the room's own, else the one of the pace; "none" without a simulated ping.</summary>
+    private static string PingCell(FarmRow r) =>
+        (r.RoomPing ?? r.Pace) is { } p ? string.Create(CultureInfo.InvariantCulture, $"{p.PingMs} ms ({p.Source.Split(':')[0]})") : "none";
 
     /// <summary>Spearman's rank correlation, equal values sharing their mean rank; 0 when either side has no spread.</summary>
     public static double Spearman(IReadOnlyList<double> a, IReadOnlyList<double> b)
