@@ -384,11 +384,26 @@ communities, and the 243 dangling / 25 self-loop edges from extraction.
   *Built by Calamitas, reviewed and merged 2026-12-18 (2749843; Core tests 86-90, `SKUASIM_CORE_ONLY=relic`; full Core suite passed; doc `docs/RELIC_TEST.md`);
   installed in `%APPDATA%\VibeSkua\Scripts\SkuaSim\`. To confirm in the game: several clients in sync, `ItemDropped` quantity (the drop events are stored too),
   the class swap after leaving combat. Players are numbered by start order, so the seat (and class) follows the order the clients are started.*
+  *First result 2026-12-18 (7 clients, 4 + 3, 10 min, 1 round): Escherion 160 relics per 10 min for the army, Hydra 125, Ultra Alteon 100, Tainted 0
+  (not a source). The relic is rolled once per kill for the whole room. Escherion is respawn-bound (about the same per player in rooms of 4 and 3),
+  Hydra and Alteon are damage-bound (the room of 4 gives more per player).*
+- **Relic test: split option (user 2026-12-18; Calamitas, Sonnet):** option `SplitTest` replaces the phases with two compared ones:
+  "Hydra 6 + solo Escherion" (the last player alone on Escherion in a private room of its own, the others in Hydra rooms of cap 6: 7 = 6 + 1)
+  and "Escherion" (all on Escherion, 4 + 3 as before); the order alternates per round. The solo player uses the best owned solo class: AFJ's
+  seat-0 DPS pool (first owned at rank 10), Boss/Solo composition (not AFJ's ArchPaladin-first pool for room-limit-1 maps: Escherion is
+  level 15, damage decides). Break-even from the first result: the Hydra room of 6 needs about 99 kills per 10 min (the room of 4 made 88).
+  *Built by Calamitas (branch worktree-agent-a5dcb46b78c8367bb, Core tests 91-93), installed 2026-12-18 22:30, merge waits for the user.
+  Result 2026-12-18 night (7 clients, 3 rounds of 10 min, `relic_test_result_20261219-013126.md`): Hydra 6 + solo Escherion 214 relics per 10 min
+  for the army (Hydra room of 6: 118-124 kills, 29-39 per player), all 7 on Escherion 151 (+42 % for the split). The solo (Dragon of Time) made only
+  8.7 per 10 min against 21.5 per player in the Escherion rooms (88-107 kills alone against 150-190 per room); Escherion room of 4 beat the room of 3
+  in every round (72.5 against 54 per player over 3 rounds), so Escherion is not fully respawn-bound.*
 - **Small limits:** house items are edited only in scenario JSON; the class rank is one value per character, not per class.
 
 ## 5. Phase 4 — Multi-client (Army), live loadouts, consumables, boss/aura scripts
 Starts after §3. **Open decision first:** a clock coordinator for up to 20 clients (today one script thread drives
 `SimClock`) and per-account RNG streams so multi-client runs stay deterministic; start with 2 clients.
+**Real multi-client data to use here:** the Relic of Chaos army test (§4, complete 2026-12-19): one drop roll per kill for the whole room,
+room caps, respawn-bound vs damage-bound rooms, rooms of 3/4/6 and a solo player (script version 2 with `SplitTest` on branch `worktree-agent-a5dcb46b78c8367bb`).
 
 1. **Shared room and coordinator (`ArmySimulationRunner`):** 1-20 clients in one `SimWorld` with one synchronized
    `SimClock`; shared monster HP, aggro, kill credit and one drop roll per kill shared by participants (user rule);
