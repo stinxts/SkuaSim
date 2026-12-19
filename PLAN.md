@@ -308,6 +308,27 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    - *Client slowdown as the cause (user's hypothesis, 2026-12-17), checked over 9 h of running: the pause is there in full in the first hour (2.86 s from the kill to
      the next auto attack) and grows to 3.00 s; ping 280 -> about 345 ms; the missing time per kill has no trend (1.31 s in the first hour). Running alone instead of
      with 7 clients does not shorten it (main account 2.96 and 2.99 s). So a slowdown adds about 0.1 s, not the 1.9 s. Not recorded: FPS and RAM, so a client that is slow from the start is not excluded.*
+   - *Farm KPM on the full 6.1 data (2026-12-19, `--living-only --ping capture`, frozen copy of gamedata.json, `data\reports\farm_accuracy_20261219_capture.md`):
+     114 rooms of 112 classes, median error 16.2 %, mean 34.3 %, 38 within 10 %, 13 more than 2x off, 88 too fast, Spearman 0.85. Ping is still estimated
+     in 106 rooms (1 measured). By weapon: I50051 47 rooms 17 %, I4712 26 rooms 20 %, I37238 39 rooms 60 %, I61926 2 rooms 125 % (+6/+11 enhancement sets).
+     Every room holds its own measured ping (1.15.0 `CapturedBenchRoom.Ping`, about 200 samples), but `CapturePing` reads the profile buckets (mostly
+     older data) and falls back to the 310 ms estimate. Measured room pings: I50051 median 296 ms, I4712 263, I37238 415 (255-1,161; the slow rooms),
+     so the farm comparison must take each room's own ping.*
+     *Done 2026-12-19 (MoonLord, merged 052da6e, Core test 91): with `--ping capture` a room with >= 100 round trips runs at its own ping
+     (`CapturePing.Of`, column "Simulated ping"); the ping inside the pace is unchanged. Effect is small: median 16.2 -> 16.3 %, mean 34.3 -> 33.5 %,
+     too fast 88 -> 83, >2x 13 -> 12; w37238 60 -> 56 %, so ping is not the main cause there. Paces still show "estimated" because `PaceSources`
+     only takes kill-free buckets (`MeasuredClassDamage.cs:324/373`), and the 1.15 pings sit in buckets with kills (solo and farm mixed);
+     the sampler separation below fixes that at the source.*
+   - *Group data mixed in (user, 2026-12-19):* most collected fights were made in groups, and nothing marks them. Bench rooms take any fight in the test
+     cells (no check for other players) and the per-skill damage the simulator uses (`SkillCombatByProfile`, key level|rank|enhancements|weapon) mixes solo
+     and group fights, other players' party buffs and monster debuffs included (28.8 % of own results since schema 7 had an ally aura active).
+     **User decision: solo data = the class sampler's data, nothing else** (the army helps each other; no other solo runs). Plan (Calamitas,
+     `docs/research/2026-12-19_sampler_data_separation.md` on branch `worktree-agent-a01d984b01a141508`, 45de6b7): the sampler sets a process
+     environment marker `SKUASIM_CLASS_SAMPLER` (phase, regen step, time; ~10 lines in the sampler); the Collector (same Skua process, one client per
+     process) files everything recorded under the marker also into `Classes[name].SamplerByPhase[phase]` (a full class profile: skills, mana, rooms,
+     vitals, auras) plus `SamplerInfo` (deaths, anomaly counters: other player, ally aura, public room); schema 11, old data unknown, never sampler.
+     Same batch (user): third-party auras on monsters for Phase 4, and sampler mana. Core: a `SamplerView` feeds `MeasuredClassDamage`,
+     `class-accuracy`, `class-kpm`; a class without sampler data falls back to the mixed data with a report line of its own.
    - To look at with the first data: in icestormunder Blaze Binder, StoneCrusher, Lord of Order and Dragon of Time explain only 25-42 % of the HP lost.
 
 20. **Ping simulation (asked by the user 2026-12-16; MoonLord, Opus).** The simulator has no network delay; the user plays with about 300 ms.
