@@ -329,6 +329,11 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      vitals, auras) plus `SamplerInfo` (deaths, anomaly counters: other player, ally aura, public room); schema 11, old data unknown, never sampler.
      Same batch (user): third-party auras on monsters for Phase 4, and sampler mana. Core: a `SamplerView` feeds `MeasuredClassDamage`,
      `class-accuracy`, `class-kpm`; a class without sampler data falls back to the mixed data with a report line of its own.
+     *Approved by the user 2026-12-19; P1-P5 (Collector 1.16.0, schema 11, sampler 6.2) handed to Calamitas (Opus); P6-P7 (Core) to MoonLord after
+     the data exists. After the install the user reruns ALL classes with the sampler's "Start over" option.*
+     *P1-P5 built by Calamitas, reviewed and merged 2026-12-19 (f8a274d): Collector 1.16.0 (schema 11, `SamplerByPhase`, `SamplerInfo`,
+     `ThirdPartyMonsterAuras`, key-only roster census; Collector tests 30-39), sampler 6.2 (Core test 92: marks at most 10 s apart). Phases are
+     solo, hard, regen and `farm-<map>`; rooms outside the bench maps go only to the sampler profile. Not installed yet (needs all clients closed).*
    - To look at with the first data: in icestormunder Blaze Binder, StoneCrusher, Lord of Order and Dragon of Time explain only 25-42 % of the HP lost.
 
 20. **Ping simulation (asked by the user 2026-12-16; MoonLord, Opus).** The simulator has no network delay; the user plays with about 300 ms.
