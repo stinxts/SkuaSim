@@ -17,7 +17,7 @@ internal sealed class LocalAppDataScope : IDisposable
 }
 
 /// <summary>
-/// 59-66 and 74-77. The class sampler v6 (tools/skua/SkuaSim_ClassSample.cs, PLAN §3.2 items 16 and 19), run for real in the simulator. The
+/// 59-66, 74-77 and 92. The class sampler v6 (tools/skua/SkuaSim_ClassSample.cs, PLAN §3.2 items 16 and 19), run for real in the simulator. The
 /// simulator runs one client at a time, so another client is a prepared record in the progress file, or (for the shared file
 /// itself) other processes. <c>SKUASIM_CORE_ONLY=sampler</c> runs only these.
 /// </summary>
@@ -89,6 +89,7 @@ internal static class ClassSampleTests
         TestStoppedFight();
         TestVersion5Progress();
         TestRedo();
+        TestCollectorMark();
     }
 
     // ------------------------------------------------------------------ helpers
@@ -211,7 +212,7 @@ internal static class ClassSampleTests
         var (report, logs) = Done(s, probe, trace);
         var file = Load(Progress(s));
         var phases = Phases(file);
-        Assert(logs.Contains("Version 6.1: 3 classes, 3 to do; 21 phases of 1 min left") && logs.Contains("[ClassSample] All classes sampled."),
+        Assert(logs.Contains("Version 6.2: 3 classes, 3 to do; 21 phases of 1 min left") && logs.Contains("[ClassSample] All classes sampled."),
             $"Plan and end are logged:\n{logs}");
         var expected = new[] { "Mage", "Rogue", "Warrior" }.SelectMany(c => Farms.Prepend("solo").Append("hard").Append("regen").Select(p => $"{c}|10|fixed/{p}")).ToList();
         Assert(phases.Count == 21 && expected.All(phases.ContainsKey), $"21 phase records (3 classes x 7): {string.Join(", ", phases.Keys)}");
@@ -847,5 +848,57 @@ internal static class ClassSampleTests
         Done(S(""));
         Assert(Claims(Done(S("Mage")).Logs).SequenceEqual(new[] { "Mage" }), "A name taken out and given again counts again");
         Console.WriteLine("   OK: named classes once, unknown name logged, shared by the accounts, asked again after a start without it");
+    }
+
+    // ------------------------------------------------------------------ 92
+
+    /// <summary>
+    /// The mark the SkuaSim Collector reads (PLAN §3.2 item 19): phase, regen step and time only, at least every 10 s of a
+    /// phase (the Collector ends a mark older than 30 s), and none after the run.
+    /// </summary>
+    private static void TestCollectorMark()
+    {
+        Console.WriteLine("92. Testing the class sampler's Collector mark (phase, regen step, time; every 10 s; cleared at the end)...");
+        var variable = SkuaSim.Collector.Models.SamplerMark.EnvironmentVariable;
+        var source = File.ReadAllText(Script).Replace("\r\n", "\n");
+        const string sets = "Environment.SetEnvironmentVariable(SamplerMark,", markLine = "    private void Mark() => ";
+        Assert(source.Contains($"private const string SamplerMark = \"{variable}\";") && Regex.Matches(source, Regex.Escape(sets)).Count == 1 && source.Contains(markLine),
+            "The script writes the Collector's variable in one place");
+        var probe = At("MarkProbe.cs");
+        File.WriteAllText(probe, source.Replace(sets, "ProbeMark(SamplerMark,").Replace(markLine,
+            "    private void ProbeMark(string name, string? value) { Environment.SetEnvironmentVariable(name, value); Bot.Log($\"MARK {value ?? \"null\"}\"); }\n" + markLine)
+            .Replace("\n", "\r\n"));
+
+        var s = Make(At("mark.json"), 240, ("FarmPhase", false), ("HardPhase", false));
+        var (_, logs) = Done(s, probe);
+        var values = logs.Split('\n').Where(l => l.StartsWith("MARK ", StringComparison.Ordinal)).Select(l => l["MARK ".Length..].Trim()).ToList();
+        Assert(values.Count > 10 && values[^1] == "null", $"Marks are written and the last one clears it ({values.Count}):\n{logs}");
+        Assert(Environment.GetEnvironmentVariable(variable) == null, "Nothing is left in the process after the run");
+        foreach (var value in values)
+            Assert(!value.Contains(User, StringComparison.OrdinalIgnoreCase) && !value.Contains("Mage", StringComparison.OrdinalIgnoreCase), $"No name in a mark: {value}");
+
+        var parsed = new List<(string Phase, string Step, DateTime Stamp)>();
+        string? previousPhase = null;
+        DateTime? previousStamp = null;
+        foreach (var value in values)
+        {
+            if (value == "null")
+            {
+                previousPhase = null;
+                continue;
+            }
+            Assert(SkuaSim.Collector.Models.SamplerMark.TryParse(value, out var phase, out var step, out var stamp), $"The Collector accepts every mark: {value}");
+            if (previousPhase == phase && previousStamp is { } before)
+                Assert(stamp >= before && (stamp - before).TotalMilliseconds <= 10_000, $"At most 10 s between two marks of a phase: {before:O} -> {stamp:O} ({phase}/{step})");
+            parsed.Add((phase, step, stamp));
+            previousPhase = phase;
+            previousStamp = stamp;
+        }
+        var phases = parsed.Select(p => p.Phase).Distinct().ToList();
+        Assert(phases.SequenceEqual(new[] { "solo", "regen" }), $"Solo then regen: {string.Join(",", phases)}");
+        var steps = parsed.Where(p => p.Phase == "regen" && p.Step.Length > 0).Select(p => p.Step).Distinct().ToList();
+        Assert(steps.SequenceEqual(new[] { "autoOnly", "combatNoAttack", "idle", "manualRest", "restPackets" }), $"Each regen step marks in order: {string.Join(",", steps)}");
+        Assert(parsed.Where(p => p.Phase == "solo").All(p => p.Step.Length == 0), "No step outside regen");
+        Console.WriteLine($"   OK: {values.Count} marks, solo and regen, 5 regen steps, at most 10 s apart, cleared at the end");
     }
 }

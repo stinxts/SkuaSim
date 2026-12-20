@@ -126,8 +126,10 @@ public sealed partial class PacketCollectorEngine
             FinalizeDueCreditedKillsLocked(PacketTimeUtc);
             CommitDueSharedKillsLocked(PresenceClockUtc());
             CloseTurnInsLocked(PacketTimeUtc);
+            SamplerHousekeepingLocked(PacketTimeUtc);
             var snapshot = _delta;
             _delta = new GameDatabase();
+            FlushSamplerSinksLocked(snapshot); // schema 11: the sampler sinks go into the totals and SamplerByPhase
             snapshot.CollectorVersions[CollectorInfo.Version] = 1; // one flush by this build
             return snapshot;
         }
@@ -141,7 +143,8 @@ public sealed partial class PacketCollectorEngine
             FinalizeDueCreditedKillsLocked(PacketTimeUtc);
             CommitDueSharedKillsLocked(PresenceClockUtc());
             CloseTurnInsLocked(PacketTimeUtc);
-            return _delta.Maps.Count > 0
+            return _samplerSinks.Count > 0
+                || _delta.Maps.Count > 0
                 || _delta.DropAttribution.Count > 0
                 || _delta.Monsters.Count > 0
                 || _delta.Items.Count > 0
@@ -222,6 +225,8 @@ public sealed partial class PacketCollectorEngine
                 SchemaSampler.CountCommand(strName);
                 lock (_sync)
                 {
+                    SamplerHousekeepingLocked(PacketTimeUtc);
+                    SchemaSampler.CountStringPacketShape(strParts, _selfUsername);
                     SchemaSampler.ObserveFields(Protocol.PacketDirection.Inbound, strName,
                         Diagnostics.PacketSchemaSampler.ArgumentObject(strParts[0]!.ToString(), strParts.Skip(2)));
                     NotePlayersOfStringPacketLocked(strParts);
@@ -254,12 +259,15 @@ public sealed partial class PacketCollectorEngine
         lock (_sync)
         {
             SessionPacketsProcessed++;
+            SamplerHousekeepingLocked(PacketTimeUtc);
             NotePlayersOfPacketLocked(cmd, dataObj);
             SchemaSampler.CountCommand(Protocol.ProtocolNames.Safe(cmd));
             SchemaSampler.ObserveFields(Protocol.PacketDirection.Inbound, cmd, dataObj);
             SchemaSampler.CountKeySet(cmd, dataObj);
             if (cmd == Diagnostics.PacketSchemaSampler.UserUpdateCommand)
                 SchemaSampler.CountUserUpdateKeySet(dataObj, _selfUsername);
+            if (cmd == "moveToArea")
+                SchemaSampler.CountRosterKeys(dataObj, _selfUsername);
             CommitEndedPvpMatchIfDueLocked();
             FinalizeDueCreditedKillsLocked(PacketTimeUtc);
             HandleJsonMessageLocked(cmd, dataObj);
@@ -279,6 +287,8 @@ public sealed partial class PacketCollectorEngine
                     var procsRecordedThisTick = new HashSet<int>();
                     HandleCombatTick(dataObj, procsRecordedThisTick);
                     HandlePlayerCombatTick(dataObj, procsRecordedThisTick);
+                    if (CollectCombatDetails)
+                        NoteForeignActsOnTargetsLocked(dataObj); // schema 11: after the packet's own results opened their fights
                     NotePingAnswersLocked(cmd, dataObj);
                     // v7: the packet's own results were filed with the auras before it; now its aura changes and deaths.
                     TrackAurasFromCombatTickLocked(dataObj);

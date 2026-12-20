@@ -32,7 +32,7 @@ using Skua.Core.Options;
 /// </summary>
 public class SkuaSimClassSample
 {
-    public const string Version = "6.1";
+    public const string Version = "6.2";
     private const string Hall = "classhall", HallCell = "Enter", HallPad = "Spawn";
     /// <summary>The most time a phase may add to its own length for deaths, respawns and room changes.</summary>
     private const int ExtraSeconds = 120;
@@ -192,6 +192,14 @@ public class SkuaSimClassSample
     private bool _ownsGhostClass;
     /// <summary>What this client claims now (class|rank) and the phase it runs, for the other clients.</summary>
     private string? _unit, _phase;
+    /// <summary>The SkuaSim Collector in this Skua process reads this variable: the phase, regen step and time, never a name.</summary>
+    private const string SamplerMark = "SKUASIM_CLASS_SAMPLER";
+    /// <summary>The regen step running now (null outside <see cref="Step"/>).</summary>
+    private string? _step;
+
+    /// <summary>Tells the SkuaSim Collector in this process which phase runs (phase, regen step, time); null when none.</summary>
+    private void Mark() => Environment.SetEnvironmentVariable(SamplerMark,
+        _phase == null ? null : $"1|{_phase}|{_step}|{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
     /// <summary>Worn before the run: slot -> item ID (the class too). Put back by <see cref="Restore"/>.</summary>
     private Dictionary<string, int> _wornBefore = new();
     /// <summary>Per slot what the unboosted swap did; copied into every phase record.</summary>
@@ -459,6 +467,7 @@ public class SkuaSimClassSample
                 if (Bot.ShouldExit)
                     return;
                 _phase = phase;
+                Mark();
                 if (phase == "regen")
                     RegenPhase(cls);
                 else
@@ -468,6 +477,8 @@ public class SkuaSimClassSample
         finally
         {
             _phase = null;
+            _step = null;
+            Mark();
             if (!Bot.ShouldExit)
                 LeaveFight();
         }
@@ -779,6 +790,7 @@ public class SkuaSimClassSample
                 for (var w = 0; w < 40 && (Bot.Map.RoomNumber != room || !Bot.Map.Loaded) && !Bot.ShouldExit; w++)
                     Bot.Sleep(250);
             }
+            Mark(); // a join and its wait can take longer than the 10 s between marks
             Bot.Sleep(1000);
             if (InRoom(map))
             {
@@ -922,6 +934,8 @@ public class SkuaSimClassSample
         var (cell, pad) = inCombat ? (RegenDummy.Cell, RegenDummy.Pad) : (HallCell, HallPad);
         if (!inCombat)
             seconds = Math.Min(seconds, MaxIdleStepSeconds);
+        _step = key;
+        Mark();
         var step = new JObject
         {
             ["hpStart"] = Bot.Player.Health, ["mpStart"] = Bot.Player.Mana, ["hpMax"] = Bot.Player.MaxHealth, ["mpMax"] = Bot.Player.MaxMana,
@@ -981,6 +995,8 @@ public class SkuaSimClassSample
             Bot.Sleep(250);
         }
         run.Counted.Stop();
+        _step = null;
+        Mark();
         total.Before += run.Seconds;
         total.Deaths += run.Deaths;
         if (!Bot.ShouldExit)
@@ -1323,6 +1339,7 @@ public class SkuaSimClassSample
 
     private void Heartbeat()
     {
+        Mark();
         if (!_sinceUpdate.IsRunning || _sinceUpdate.Elapsed.TotalSeconds >= HeartbeatSeconds)
             Update();
     }
