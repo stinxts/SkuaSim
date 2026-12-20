@@ -118,6 +118,7 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
             catch (Exception ex) { Log($"[SkuaSim Collector] Saved database not read at start: {ex.GetType().Name}"); }
         });
         _flushTimerTask = Task.Run(() => PeriodicFlushLoopAsync(_cts.Token));
+        StartSamplerMarkReader(_cts.Token);
         StartUpdater(_cts.Token);
 
         if (_bot?.Flash != null)

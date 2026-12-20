@@ -83,7 +83,25 @@ public static class GameDatabaseMigrations
             lines.Add(MigrateToV9(db));
         if (db.SchemaVersion < 10)
             lines.Add(MigrateToV10(db));
+        if (db.SchemaVersion < 11)
+            lines.Add(MigrateToV11(db));
         return lines;
+    }
+
+    /// <summary>
+    /// v10 → v11. Deletes nothing, changes no value and infers nothing: the class sampler profiles
+    /// (<see cref="CapturedClassProfile.SamplerByPhase"/>) and the third-party monster auras are new members that start empty.
+    /// Data kept in v10 is "unknown": it is never taken as sampler data, not even the test-map rooms of the sampler's maps
+    /// (normal play in the same cells with the same weapon shares their keys).
+    /// </summary>
+    public static string MigrateToV11(GameDatabase db)
+    {
+        if (db.SchemaVersion >= 11)
+            return "already v11";
+        db.SchemaVersion = 11;
+        var summary = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z v10->v11: no records changed; class sampler profiles and third-party monster auras start empty (older data is not sampler data).";
+        db.MigrationLog.Add(summary);
+        return summary;
     }
 
     /// <summary>

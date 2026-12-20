@@ -93,6 +93,32 @@ public sealed class CapturedClassProfile
     [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
     public CapturedPairing? Pairing { get; set; }
 
+    /// <summary>
+    /// Schema 11 (Phase 4): other players' auras on monsters the class was fighting, by aura name, bounded to
+    /// <see cref="MaxThirdPartyAuraKeys"/> (applications past the cap in <see cref="ThirdPartyMonsterAurasOverflow"/>). Null
+    /// in older files and for a class with none.
+    /// </summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public Dictionary<string, CapturedThirdPartyAura>? ThirdPartyMonsterAuras { get; set; }
+
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public long ThirdPartyMonsterAurasOverflow { get; set; }
+
+    public const int MaxThirdPartyAuraKeys = 64;
+
+    /// <summary>
+    /// Schema 11: what the class sampler recorded, per phase (<see cref="SamplerMark.IsPhase"/>: <c>solo</c>,
+    /// <c>farm-&lt;map&gt;</c>, <c>hard</c>, <c>regen</c>). Each value is an ordinary profile filled only while the sampler's mark
+    /// was accepted, with its <see cref="SamplerInfo"/>; it is also counted in this profile's totals (a subset: never add
+    /// the two). Null means no sampler data (every file before schema 11). A nested profile never has its own.
+    /// </summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public Dictionary<string, CapturedClassProfile>? SamplerByPhase { get; set; }
+
+    /// <summary>Schema 11: the phase's counters; set only on the profiles inside <see cref="SamplerByPhase"/>.</summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public CapturedSamplerPhaseInfo? SamplerInfo { get; set; }
+
     /// <summary>Distinct own-aura keys kept per class.</summary>
     public const int MaxOwnAuraKeys = 96;
 

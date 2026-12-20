@@ -121,6 +121,12 @@ public sealed partial class PacketCollectorEngine
         public DateTime Start;
         public DateTime? End;
         public string ClassName = string.Empty;
+
+        /// <summary>Schema 11: the sampler phase its current segment is filed under (null: the totals).</summary>
+        public string? Route;
+
+        /// <summary>Schema 11: cast by another player, decided from the outer cInf first (<see cref="IsForeignCaster"/>).</summary>
+        public bool Foreign;
     }
 
     private sealed class MonsterAuraEntry
@@ -220,10 +226,12 @@ public sealed partial class PacketCollectorEngine
                 if (onSelf)
                 {
                     NoteOwnAuraEventLocked('+', name, stk, now);
-                    ApplyOwnAuraLocked(name, kind, stk, end, dur, now);
+                    ApplyOwnAuraLocked(name, kind, stk, end, dur, now, IsForeignCaster(outerCaster, kind));
                 }
                 else if (kind == AuraCasterKinds.Self)
                     ApplyMonsterAuraLocked(monMapId, name, end);
+                else if (IsForeignCaster(outerCaster, kind))
+                    ApplyForeignMonsterAuraLocked(monMapId, name, end, now);
             }
         }
     }
@@ -245,11 +253,12 @@ public sealed partial class PacketCollectorEngine
         }
     }
 
-    private CapturedOwnAuraStat? OwnAuraTimelineFor(string className, string key)
+    /// <summary>The own aura's record in the profile of <paramref name="route"/> (schema 11: a sampler phase, or null for the totals).</summary>
+    private CapturedOwnAuraStat? OwnAuraTimelineFor(string className, string key, string? route)
     {
         if (string.IsNullOrWhiteSpace(className))
             return null;
-        var cls = GetOrCreateClassDelta(className);
+        var cls = ProfileForRoute(route, className);
         cls.OwnAuras ??= new Dictionary<string, CapturedOwnAuraStat>(StringComparer.Ordinal);
         if (!cls.OwnAuras.TryGetValue(key, out var stat))
         {
@@ -260,7 +269,7 @@ public sealed partial class PacketCollectorEngine
         return stat;
     }
 
-    private void ApplyOwnAuraLocked(string name, string kind, int? stk, DateTime? end, double dur, DateTime now)
+    private void ApplyOwnAuraLocked(string name, string kind, int? stk, DateTime? end, double dur, DateTime now, bool foreign)
     {
         PurgeExpiredAurasLocked(now);
         var entry = _ownAuras.FirstOrDefault(e => e.Name == name && e.Kind == kind);
@@ -269,15 +278,16 @@ public sealed partial class PacketCollectorEngine
         {
             if (_ownAuras.Count >= MaxTrackedAuras)
                 return;
-            entry = new OwnAuraEntry { Name = name, Kind = kind, Start = now, ClassName = className };
+            entry = new OwnAuraEntry { Name = name, Kind = kind, Start = now, ClassName = className, Route = CurrentSamplerRouteLocked(PacketTimeUtc) };
             _ownAuras.Add(entry);
-            if (OwnAuraTimelineFor(className, name + "@" + kind) is { } stat)
+            if (OwnAuraTimelineFor(className, name + "@" + kind, entry.Route) is { } stat)
                 stat.Applied++;
         }
         entry.End = end;
+        entry.Foreign = foreign;
         if (stk is > 0)
             entry.Stacks = stk.Value;
-        if (OwnAuraTimelineFor(entry.ClassName, name + "@" + kind) is { } t)
+        if (OwnAuraTimelineFor(entry.ClassName, name + "@" + kind, entry.Route) is { } t)
         {
             t.MaxDurationSent = Math.Max(t.MaxDurationSent, dur);
             t.MaxStacks = Math.Max(t.MaxStacks, entry.Stacks);
@@ -287,14 +297,14 @@ public sealed partial class PacketCollectorEngine
     private void SetStacksLocked(OwnAuraEntry e, int stacks)
     {
         e.Stacks = stacks;
-        if (OwnAuraTimelineFor(e.ClassName, e.Name + "@" + e.Kind) is { } t)
+        if (OwnAuraTimelineFor(e.ClassName, e.Name + "@" + e.Kind, e.Route) is { } t)
             t.MaxStacks = Math.Max(t.MaxStacks, stacks);
     }
 
     private void EndOwnAuraLocked(OwnAuraEntry e, DateTime at)
     {
         _ownAuras.Remove(e);
-        if (OwnAuraTimelineFor(e.ClassName, e.Name + "@" + e.Kind) is { } t)
+        if (OwnAuraTimelineFor(e.ClassName, e.Name + "@" + e.Kind, e.Route) is { } t)
         {
             t.Ended++;
             t.ActiveMsSum += Math.Max(0, (long)(at - e.Start).TotalMilliseconds);
@@ -324,6 +334,8 @@ public sealed partial class PacketCollectorEngine
             EndOwnAuraLocked(e, e.End!.Value);
         foreach (var list in _monsterOwnAuras.Values)
             list.RemoveAll(e => e.End.HasValue && now > e.End.Value + AuraExpiryGrace);
+        foreach (var list in _monsterForeignAuras.Values)
+            list.RemoveAll(e => e.End.HasValue && now > e.End.Value + AuraExpiryGrace);
     }
 
     private void ApplyMonsterAuraLocked(int monMapId, string name, DateTime? end)
@@ -344,10 +356,20 @@ public sealed partial class PacketCollectorEngine
         entry.End = end;
     }
 
+    /// <summary>
+    /// <c>aura-</c> names no caster. Schema 11: with the name both among the own and another player's auras on the monster,
+    /// the one due to end first goes (the server removes an aura when its time is up); else the one there is.
+    /// </summary>
     private void RemoveMonsterAuraLocked(int monMapId, string name)
     {
-        if (_monsterOwnAuras.TryGetValue(monMapId, out var list))
-            list.RemoveAll(e => e.Name == name);
+        var own = _monsterOwnAuras.TryGetValue(monMapId, out var list) ? list.FirstOrDefault(e => e.Name == name) : null;
+        var foreign = _monsterForeignAuras.TryGetValue(monMapId, out var others) ? others.FirstOrDefault(e => e.Name == name) : null;
+        if (own != null && foreign != null && (foreign.End ?? DateTime.MaxValue) < (own.End ?? DateTime.MaxValue))
+            own = null;
+        if (own != null)
+            list!.RemoveAll(e => e.Name == name);
+        else if (foreign != null)
+            others!.RemoveAll(e => e.Name == name);
     }
 
     /// <summary>The own aura signature now (see <see cref="OwnAuraSignatures"/>).</summary>
@@ -392,6 +414,9 @@ public sealed partial class PacketCollectorEngine
         public DateTime Last;
         public long Damage;
         public string ClassName = string.Empty;
+
+        /// <summary>Schema 11: another player acted on the target during this fight (counted once).</summary>
+        public bool ForeignActed;
     }
 
     private readonly Dictionary<int, FightState> _fights = new();
@@ -475,6 +500,7 @@ public sealed partial class PacketCollectorEngine
     {
         _endedFights.Add((monMapId, at));
         _monsterOwnAuras.Remove(monMapId);
+        _monsterForeignAuras.Remove(monMapId);
     }
 
     private void CloseEndedFightsLocked()
@@ -509,6 +535,7 @@ public sealed partial class PacketCollectorEngine
         _fights.Clear();
         _endedFights.Clear();
         _monsterOwnAuras.Clear();
+        _monsterForeignAuras.Clear();
         _benchLives.Clear();
         _benchLastUse.Clear();
         _windowStart = null;

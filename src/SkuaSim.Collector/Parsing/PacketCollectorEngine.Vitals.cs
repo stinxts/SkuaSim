@@ -296,11 +296,15 @@ public sealed partial class PacketCollectorEngine
     private DateTime _benchWindowStart;
     private long _benchWindowDamage, _benchWindowResults;
 
-    /// <summary>The bench room of a monster of the current map; null outside the test maps.</summary>
+    /// <summary>
+    /// The bench room of a monster of the current map; null outside the test maps. Schema 11: in a class sampler profile
+    /// (<see cref="CapturedClassProfile.SamplerInfo"/> set) on any map, so a new sampler target needs no Collector change.
+    /// </summary>
     private CapturedBenchRoom? BenchRoomFor(CapturedClassProfile cls, int monMapId, out string key)
     {
         key = string.Empty;
-        if (!CapturedBenchRoom.BenchMaps.Contains(_currentMapName) || !_mapMonsters.TryGetValue(monMapId, out var mon) ||
+        if (cls.SamplerInfo == null && !CapturedBenchRoom.BenchMaps.Contains(_currentMapName) ||
+            string.IsNullOrEmpty(_currentMapName) || !_mapMonsters.TryGetValue(monMapId, out var mon) ||
             mon.MonsterID <= 0 || string.IsNullOrWhiteSpace(mon.Cell))
             return null;
         key = CapturedBenchRoom.RoomKey(_currentMapName, mon.Cell, mon.MonsterID, _weaponItemId);

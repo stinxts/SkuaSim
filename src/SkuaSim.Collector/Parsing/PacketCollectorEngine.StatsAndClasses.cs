@@ -642,6 +642,7 @@ public sealed partial class PacketCollectorEngine
             }
 
             var cls = GetOrCreateClassDelta(_currentClassName);
+            NoteSamplerBoundaryResultsLocked(dataObj);
             var level = Math.Max(1, _currentLevel);
             var now = PacketTimeUtc;
             // The tick updates the class aggregate; what changed is also added to the level/rank/gear profile below.
@@ -842,7 +843,10 @@ public sealed partial class PacketCollectorEngine
                     {
                         var landed = resultType is "hit" or "crit" && resultHp > 0;
                         if (landed)
+                        {
                             aggregate.RecordCrit(resultType == "crit", critChance, auraSignature);
+                            NoteOwnLandedResultContextLocked(cls, resultMon, now);
+                        }
                         if (landed || IsAvoidedType(resultType))
                         {
                             NoteOwnResultOnMonsterLocked(cls, resultMon, landed ? resultHp : 0, now);
@@ -1107,7 +1111,15 @@ public sealed partial class PacketCollectorEngine
         return 0;
     }
 
-    private CapturedClassProfile GetOrCreateClassDelta(string className)
+    /// <summary>
+    /// The one place class profiles are made. Schema 11: while the class sampler's mark is accepted (and its boundary has
+    /// passed) the profile comes from that phase's sink (<see cref="ProfileForRoute"/>), so every field the engine records
+    /// gets its sampler copy; otherwise the delta's totals, as before.
+    /// </summary>
+    private CapturedClassProfile GetOrCreateClassDelta(string className) =>
+        ProfileForRoute(CurrentSamplerRouteLocked(PacketTimeUtc), className);
+
+    private CapturedClassProfile TotalsProfileFor(string className)
     {
         if (!_delta.Classes.TryGetValue(className, out var cls))
         {

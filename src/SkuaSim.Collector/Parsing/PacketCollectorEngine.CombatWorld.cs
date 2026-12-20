@@ -340,6 +340,7 @@ public sealed partial class PacketCollectorEngine
         {
             CharacterState.Deaths.Add(key);
             _ownDeathUtc ??= now;
+            NoteSamplerOwnDeathLocked(now);
         }
         else
             RecordRoomFactLocked(RoomFact.Alone, () => CharacterState.Deaths.Add(key));

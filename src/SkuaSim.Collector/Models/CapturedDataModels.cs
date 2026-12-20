@@ -56,8 +56,14 @@ public sealed class GameDatabase
     /// aura, hits taken by own aura state, stun gaps, aura timeline, summon casters, window damage and cooldown events. All
     /// new members start empty; the migration changes no record.
     /// </para>
+    /// <para>
+    /// v11 (2026-12-19, collector 1.16.0): the class sampler's data apart (<see cref="CapturedClassProfile.SamplerByPhase"/>
+    /// with <see cref="CapturedSamplerPhaseInfo"/>) and other players' auras on fought monsters
+    /// (<see cref="CapturedClassProfile.ThirdPartyMonsterAuras"/>). Additive, but bumped so an older collector, which would
+    /// drop the new members when it saves the shared file, refuses to write it. Older data is "unknown", never sampler data.
+    /// </para>
     /// </summary>
-    public const int CurrentSchemaVersion = 10;
+    public const int CurrentSchemaVersion = 11;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public DateTime LastUpdatedUtc { get; set; } = DateTime.UtcNow;
