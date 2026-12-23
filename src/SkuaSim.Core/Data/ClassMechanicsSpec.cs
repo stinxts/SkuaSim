@@ -70,6 +70,11 @@ public static class SpecTarget
     public const string Party = "party";
     /// <summary>Party members other than the caster.</summary>
     public const string Allies = "allies";
+    /// <summary>
+    /// The sentence does not say who (round 2 only). Never a default: the simulator must treat it as unknown, and the
+    /// sentence stays <see cref="SpecStatus.Partial"/> until a source tells.
+    /// </summary>
+    public const string Unstated = "unstated";
 }
 
 /// <summary>Stat tokens an aura can change (closed list; anything else goes to <see cref="Unmodelled"/>).</summary>
@@ -186,6 +191,8 @@ public sealed class ClassSpec
     public List<SkillSpec> Skills { get; set; } = new();
     /// <summary>Class-wide effects (Special Effects, class Notes) that belong to no single skill.</summary>
     public List<SpecEffect> Effects { get; set; } = new();
+    /// <summary>Round 2 (A3) readings, not simulated yet: see <see cref="SkillSpec.PendingEffects"/>.</summary>
+    public List<SpecEffect> PendingEffects { get; set; } = new();
     /// <summary>Class-level source text: page Description, Special Effects, Notes.</summary>
     public List<SpecSentence> Sentences { get; set; } = new();
 }
@@ -231,6 +238,14 @@ public sealed class SkillSpec
     /// </summary>
     public Magnitude? WeaponDamagePercent { get; set; }
     public List<SpecEffect> Effects { get; set; } = new();
+    /// <summary>
+    /// What round 2 (A3) read, in page order: conditions, consumption, procs, summons, lifesteal, hit rules, stated damage.
+    /// Kept apart from <see cref="Effects"/> on purpose: the simulator runs Effects and does not read this list, so the
+    /// parser never changes a combat result by itself. Several entries may describe the same thing: every
+    /// <see cref="DirectDamage"/> here describes the skill's own hit (not an extra hit), and an <see cref="AuraDetail"/>
+    /// completes the aura of that name (never a second aura).
+    /// </summary>
+    public List<SpecEffect> PendingEffects { get; set; } = new();
     public List<SpecSentence> Sentences { get; set; } = new();
 }
 
@@ -268,6 +283,8 @@ public sealed class SpecSentence
 [JsonDerivedType(typeof(ResourceChange), "resource")]
 [JsonDerivedType(typeof(Summon), "summon")]
 [JsonDerivedType(typeof(Conditional), "conditional")]
+[JsonDerivedType(typeof(HitRule), "hitRule")]
+[JsonDerivedType(typeof(AuraDetail), "auraDetail")]
 [JsonDerivedType(typeof(Unmodelled), "unmodelled")]
 public abstract record SpecEffect
 {
@@ -281,14 +298,41 @@ public sealed record DirectDamage : SpecEffect
     public Magnitude? Percent { get; init; }
     /// <summary>"physical", "magical", "true" or null when the text does not say.</summary>
     public string? DamageType { get; init; }
+    /// <summary>What <see cref="Percent"/> or the damage is measured on, a <see cref="SpecBasis"/> token; null when the text does not say.</summary>
+    public string? Basis { get; init; }
+    /// <summary>The aura the damage depends on ("dealing damage based on your X stacks"); the curve is not stated.</summary>
+    public string? ScalesWithAura { get; init; }
+    /// <summary>The most targets the hit reaches, when the sentence states it.</summary>
+    public Magnitude? MaxTargets { get; init; }
     public Magnitude? Hits { get; init; }
     public bool RollsInWeaponRange { get; init; } = true;
+}
+
+/// <summary>What a damage or heal amount is measured on (closed list).</summary>
+public static class SpecBasis
+{
+    public const string WeaponDamage = "weaponDamage";
+    /// <summary>The wiki's "X% Spell Damage".</summary>
+    public const string SpellDamage = "spellDamage";
+    public const string HybridDamage = "hybridDamage";
+    public const string AttackPower = "attackPower";
+    public const string SpellPower = "spellPower";
+    public const string AttackAndSpellPower = "attackAndSpellPower";
+    public const string MaxHp = "maxHp";
+    public const string CurrentHp = "currentHp";
+    public const string MissingHp = "missingHp";
+    public const string CurrentMana = "currentMana";
+    public const string MissingMana = "missingMana";
 }
 
 public sealed record DirectHeal : SpecEffect
 {
     public string Target { get; init; } = SpecTarget.Self;
     public Magnitude? Percent { get; init; }
+    /// <summary>A <see cref="SpecBasis"/> token; null when the text does not say.</summary>
+    public string? Basis { get; init; }
+    /// <summary>The most allies it reaches besides the caster, when stated.</summary>
+    public Magnitude? MaxAllies { get; init; }
     public bool RollsInWeaponRange { get; init; } = true;
 }
 
@@ -311,11 +355,13 @@ public sealed record ApplyAura : SpecEffect
     public Magnitude? MaxStacks { get; init; }
     /// <summary>Stacks added per application (null = 1 unless a source says otherwise).</summary>
     public Magnitude? StacksPerApplication { get; init; }
+    /// <summary>The most allies it reaches besides the caster ("you and up to 6 allies"), when stated.</summary>
+    public Magnitude? MaxAllies { get; init; }
     public List<StatMod> StatMods { get; init; } = new();
     /// <summary>Seconds between <see cref="OnTick"/> runs; null when the aura does not tick.</summary>
     public Magnitude? TickInterval { get; init; }
     public List<SpecEffect> OnTick { get; init; } = new();
-    /// <summary>Control/state tokens the aura carries: "stun", "immobilize", "silence", "immune", "cleanse"…</summary>
+    /// <summary>Control/state tokens the aura carries: "stun", "immobilize", "silence", "immune", "cleanse"…; round 2 adds "noHealingExceptLifesteal", "taunt", "nextHitZero".</summary>
     public List<string> Flags { get; init; } = new();
 }
 
@@ -326,6 +372,8 @@ public sealed record OverTime : SpecEffect
     public string Kind { get; init; } = "dot";
     public string? AuraName { get; init; }
     public string Target { get; init; } = SpecTarget.Target;
+    /// <summary>The most allies it reaches besides the caster, when stated.</summary>
+    public Magnitude? MaxAllies { get; init; }
     /// <summary>Per tick, % of weapon damage (null = unknown; Tier keeps "light"/"heavy").</summary>
     public Magnitude? PerTick { get; init; }
     public Magnitude? TickInterval { get; init; }
@@ -384,8 +432,40 @@ public sealed record ManaChange : SpecEffect
 
 public sealed record Lifesteal : SpecEffect
 {
-    /// <summary>% of the damage dealt returned as HP.</summary>
+    /// <summary>% of the damage dealt returned as HP (value null = "a portion", kept in Tier).</summary>
     public Magnitude? Percent { get; init; }
+}
+
+/// <summary>
+/// How the skill's own hit resolves (round 2): null members are not stated. Inside a <see cref="Conditional"/> the rule
+/// holds only while its predicate does.
+/// </summary>
+public sealed record HitRule : SpecEffect
+{
+    /// <summary>False: "cannot miss" / "always hits" / "unavoidable". True: "can miss".</summary>
+    public bool? CanMiss { get; init; }
+    /// <summary>"always", "never" or "can".</summary>
+    public string? Crit { get; init; }
+    /// <summary>% added to the skill's own damage ("deals double damage" = 100, "25% increased damage" = 25).</summary>
+    public Magnitude? DamageBonus { get; init; }
+}
+
+/// <summary>
+/// A sentence that states properties of auras applied elsewhere ("Dragonburn lasts 8 seconds.", "Both effects stack to 5").
+/// It completes the auras of these names; it never applies one.
+/// </summary>
+public sealed record AuraDetail : SpecEffect
+{
+    public List<string> AuraNames { get; init; } = new();
+    /// <summary>Who the <see cref="StatMods"/> change, when the sentence says so; null = the aura's holder.</summary>
+    public string? Target { get; init; }
+    public Magnitude? Duration { get; init; }
+    public Magnitude? MaxStacks { get; init; }
+    public List<StatMod> StatMods { get; init; } = new();
+    /// <summary>Applying it again restarts its duration (null = not stated).</summary>
+    public bool? Refreshes { get; init; }
+    /// <summary>False: "does not stack" (null = not stated).</summary>
+    public bool? Stacks { get; init; }
 }
 
 /// <summary>HP paid by the caster: % of max/current HP, or a multiple of a stat (SSoT Silhouette: 380 % AP).</summary>
@@ -394,6 +474,9 @@ public sealed record HpCost : SpecEffect
     public Magnitude? Amount { get; init; }
     /// <summary>"maxHp", "currentHp", "attackPower", "spellPower".</summary>
     public string Basis { get; init; } = "maxHp";
+    /// <summary>True when the price is paid once per target hit.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PerTarget { get; init; }
 }
 
 /// <summary>
@@ -455,6 +538,9 @@ public sealed record Summon : SpecEffect
 /// <summary>Runs <see cref="Then"/> when <see cref="When"/> holds, else <see cref="Else"/>.</summary>
 public sealed record Conditional : SpecEffect
 {
+    /// <summary>True when the text says "instead": <see cref="Then"/> replaces what the skill does otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Instead { get; init; }
     public SpecPredicate When { get; init; } = new AlwaysTrue();
     public List<SpecEffect> Then { get; init; } = new();
     public List<SpecEffect> Else { get; init; } = new();
@@ -483,6 +569,7 @@ public sealed record Unmodelled : SpecEffect
 [JsonDerivedType(typeof(AllOf), "allOf")]
 [JsonDerivedType(typeof(AnyOf), "anyOf")]
 [JsonDerivedType(typeof(NotPredicate), "not")]
+[JsonDerivedType(typeof(TargetRace), "targetRace")]
 public abstract record SpecPredicate;
 
 public sealed record AlwaysTrue : SpecPredicate;
@@ -553,4 +640,10 @@ public sealed record AnyOf : SpecPredicate
 public sealed record NotPredicate : SpecPredicate
 {
     public SpecPredicate Item { get; init; } = new AlwaysTrue();
+}
+
+/// <summary>The target monster is of this race ("Undead", "Dragonkin"), as the wiki writes it.</summary>
+public sealed record TargetRace : SpecPredicate
+{
+    public string Race { get; init; } = "";
 }

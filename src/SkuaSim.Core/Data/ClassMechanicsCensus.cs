@@ -27,6 +27,10 @@ public sealed class ClassSpecCensus
     public SortedDictionary<string, int> MappedByKind { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Partial entries per parser kind (some clauses read, the rest kept in an Unmodelled effect).</summary>
     public SortedDictionary<string, int> PartialByKind { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Entries round 2 (A3) mapped, per kind it produced; <see cref="MappedByKind"/> keeps round 1's counts.</summary>
+    public SortedDictionary<string, int> Round2MappedByKind { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Entries round 2 (A3) read in part, per kind.</summary>
+    public SortedDictionary<string, int> Round2PartialByKind { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Linked pages whose skill lists differ: split into one set per signature, listed for review.</summary>
     public List<SkillSetMismatch> Mismatches { get; set; } = new();
     /// <summary>Pages with an identical skill signature but no "same skills as" link between them (review hint only).</summary>
@@ -397,6 +401,16 @@ public static class ClassMechanicsCensus
             sb.AppendLine("|---|---|---|");
             foreach (var k in c.MappedByKind.Keys.Union(c.PartialByKind.Keys).OrderBy(k => k, StringComparer.Ordinal))
                 sb.AppendLine($"| {k} | {c.MappedByKind.GetValueOrDefault(k)} | {c.PartialByKind.GetValueOrDefault(k)} |");
+            if (c.Round2MappedByKind.Count + c.Round2PartialByKind.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"Read by {ClassMechanicsParser.Round2} (kept in `PendingEffects`, not simulated yet):");
+                sb.AppendLine();
+                sb.AppendLine("| Kind | Mapped | Partial |");
+                sb.AppendLine("|---|---|---|");
+                foreach (var k in c.Round2MappedByKind.Keys.Union(c.Round2PartialByKind.Keys).OrderBy(k => k, StringComparer.Ordinal))
+                    sb.AppendLine($"| {k} | {c.Round2MappedByKind.GetValueOrDefault(k)} | {c.Round2PartialByKind.GetValueOrDefault(k)} |");
+            }
             sb.AppendLine();
             sb.AppendLine("## Mana sentences per skill set");
             sb.AppendLine();

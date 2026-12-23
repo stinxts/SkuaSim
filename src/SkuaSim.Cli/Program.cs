@@ -267,7 +267,7 @@ internal static class CliEntry
     {
         if (args.Length == 0 || !string.Equals(args[0], "census", StringComparison.OrdinalIgnoreCase))
         {
-            Console.Error.WriteLine("Usage: skuasim class-specs census [--classes <path>] [--out <path>] [--coverage <file.md>] [--no-parse]");
+            Console.Error.WriteLine("Usage: skuasim class-specs census [--classes <path>] [--out <path>] [--coverage <file.md>] [--no-parse] [--captured <names.txt> [--a4-queue <file.md>]]");
             return 1;
         }
         string DataDir() => Path.GetDirectoryName(Path.GetFullPath(new SimulationRunner(installation).FindDefaultCalendarPath()))!;
@@ -284,9 +284,21 @@ internal static class CliEntry
         }
         var specs = ClassMechanicsCensus.Build(catalog);
         if (!args.Any(a => string.Equals(a, "--no-parse", StringComparison.OrdinalIgnoreCase)))
+        {
             ClassMechanicsParser.Apply(specs, catalog);
+            ClassMechanicsParser.ApplyRound2(specs, catalog);
+        }
         specs.Save(outPath);
-        File.WriteAllText(coveragePath, ClassMechanicsCensus.CoverageMarkdown(specs));
+        var coverage = ClassMechanicsCensus.CoverageMarkdown(specs);
+        if (GetOption(args, "--captured") is { } capturedPath)
+        {
+            // One class name per line (the Classes with SamplerByPhase of a gamedata.json).
+            var captured = File.ReadAllLines(capturedPath).Select(l => l.Trim()).Where(l => l.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+            coverage += ClassMechanicsCoverage.CapturedMarkdown(specs, catalog, captured);
+            if (GetOption(args, "--a4-queue") is { } queuePath)
+                File.WriteAllText(queuePath, ClassMechanicsCoverage.A4QueueMarkdown(specs, catalog, captured));
+        }
+        File.WriteAllText(coveragePath, coverage);
         var c = specs.Census;
         Console.WriteLine($"Class pages: {c.ClassRecords}. Skill sets: {c.SkillSets} ({c.Mismatches.Count} signature mismatches). " +
                           $"Actives: {c.ActiveSkills}, passives: {c.Passives}.");
@@ -296,6 +308,10 @@ internal static class CliEntry
             Console.WriteLine($"Parsed ({c.ParsedBy}), mapped/partial per kind: " +
                               string.Join(", ", c.MappedByKind.Keys.Union(c.PartialByKind.Keys).OrderBy(k => k, StringComparer.Ordinal)
                                   .Select(k => $"{k} {c.MappedByKind.GetValueOrDefault(k)}/{c.PartialByKind.GetValueOrDefault(k)}")) + ".");
+        if (c.Round2MappedByKind.Count > 0)
+            Console.WriteLine("Round 2 (PendingEffects), mapped/partial per kind: " +
+                              string.Join(", ", c.Round2MappedByKind.Keys.Union(c.Round2PartialByKind.Keys).OrderBy(k => k, StringComparer.Ordinal)
+                                  .Select(k => $"{k} {c.Round2MappedByKind.GetValueOrDefault(k)}/{c.Round2PartialByKind.GetValueOrDefault(k)}")) + ".");
         Console.WriteLine($"Specs: {outPath}");
         Console.WriteLine($"Coverage: {coveragePath}");
         if (c.SentencesIn != c.SentencesOut || c.RejoinFailures.Count > 0)
@@ -945,7 +961,7 @@ internal static class CliEntry
         Console.WriteLine("                         [--offline] [--no-captured] [--classes <path>] [--cache <dir>] [--coverage <file.md>]");
         Console.WriteLine("                                 Build data\\aqw_classes.json from AQW Wiki class pages (captured classes by default;");
         Console.WriteLine("                                 polite, cached, resumable; simulations stay offline)");
-        Console.WriteLine("  skuasim class-specs census [--classes <path>] [--out <path>] [--coverage <file.md>] [--no-parse]");
+        Console.WriteLine("  skuasim class-specs census [--classes <path>] [--out <path>] [--coverage <file.md>] [--no-parse] [--captured <names.txt> [--a4-queue <file.md>]]");
         Console.WriteLine("                                 List every class-page sentence by skill set in data\\aqw_class_specs.json (offline)");
         Console.WriteLine("  skuasim whatif <script.cs> --add \"Item\" [--add ...] [--scenario <file.json>] [--max-virtual-min <num>]   Compare a run with and without items (quest pets...)");
         Console.WriteLine("  skuasim import-data <share.zip|gamedata.json> [...] [--gamedata <path>]   Add testers' shared data (data\\contrib\\, merged when simulating)");
