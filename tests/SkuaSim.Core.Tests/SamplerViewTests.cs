@@ -144,6 +144,7 @@ internal static class SamplerViewTests
                 public void ScriptMain(IScriptInterface bot)
                 {
                     bot.Skills.LoadAdvanced("1 | 2 | 3 | 4", 250, SkillUseMode.UseIfAvailable);
+                    bot.Skills.Start();
                     bot.Combat.Attack("Dummy");
                     bot.Sleep(60000);
                 }
@@ -178,9 +179,11 @@ internal static class SamplerViewTests
             Assert(report.FinalState is { TotalDamageDealt: > 0 }, $"The fight must deal damage: {report.ExceptionText}");
             return report;
         }
+        var skillsUsed = 0L;
         static ClassDataLine Line(SimulationReport r) => r.ClassData.Single();
 
         var sampled = Fight(data);
+        Assert((skillsUsed = sampled.FinalState.SkillUses.Skip(1).Sum(u => (long)u)) > 0, "The rotation must run");
         Assert(Line(sampled) is { FromSampler: true } s && s.Class == name && s.Description.Contains("solo"), $"The report names the sampler data: {Line(sampled)}");
 
         // Ten times larger hits in the totals only: a view that read or added them would deal more.
@@ -210,7 +213,7 @@ internal static class SamplerViewTests
         cls.SkillCombatByProfile[key.Replace("|R10|", "|R5|")] = cls.SkillCombatByProfile[key];
         cls.StatsByProfile[stat.Replace("|R10|", "|R5|")] = cls.StatsByProfile[stat];
         Assert(Line(Fight(low, rank: 5)) is { FromSampler: false } r5 && r5.Description.StartsWith("no class sampler data that fits this character"), "Rank 5 falls back");
-        Console.WriteLine($"   OK: {sampled.FinalState.TotalDamageDealt:N0} damage from the sampler's data; {Line(group).Description}");
+        Console.WriteLine($"   OK: {sampled.FinalState.TotalDamageDealt:N0} damage with {skillsUsed} skill uses from the sampler's data; {Line(group).Description}");
     }
 
     private static void TestReports(SimulationRunner runner, GameDatabase data, string name, string dir)
