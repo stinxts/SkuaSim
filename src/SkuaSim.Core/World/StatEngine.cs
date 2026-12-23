@@ -450,7 +450,7 @@ public static class StatEngine
         var skills = BuildSkills(normalizedClass, rank, archetype, skillSource);
 
         // The damage the class's skills really dealt replaces the invented class DPS. The class sampler's fights only when they fit this
-        // character (it samples at rank 10), else all captured fights, which also hold group play. Never both together.
+        // character (compatible class rank, gear with known stats), else all captured fights, which also hold group play. Never both together.
         var magic = category.Category is ClassCategory.C1 or ClassCategory.C2 or ClassCategory.C3;
         MeasuredClassDamage? Measured(CapturedClassProfile? source) => MeasuredClassDamage.Find(source, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
             MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, gearBoosts.DamageAllMultiplier), critMult, derived.Haste, category.Category, skills, catalog);
@@ -461,7 +461,7 @@ public static class StatEngine
         if (measured != null)
             dataSource = new(true, $"class sampler data, phases {string.Join(", ", sampler!.Phases)} ({SamplerView.Results(sampler.Profile):N0} results)");
         else if ((measured = Measured(skillSource)) != null)
-            dataSource = new(false, $"no class sampler data{(sampler == null ? "" : $" for class rank {rank}")}, damage from group data ({SamplerView.Results(skillSource!):N0} results)");
+            dataSource = new(false, $"no {(sampler == null ? "class sampler data" : "class sampler data that fits this character (other class rank, or gear with unknown stats)")}, damage from group data ({SamplerView.Results(skillSource!):N0} results)");
         if (measured != null)
             effectiveDps = ExpectedDps(measured, skills, CoreStatRatings.HasteCooldownCoefficient(measured.Haste ?? haste));
 

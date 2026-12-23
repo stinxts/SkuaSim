@@ -209,7 +209,7 @@ internal static class SamplerViewTests
         var (key, stat) = (Gear(cls), ClassProfileKeys.StatKeyOfSkillKey(Gear(cls)));
         cls.SkillCombatByProfile[key.Replace("|R10|", "|R5|")] = cls.SkillCombatByProfile[key];
         cls.StatsByProfile[stat.Replace("|R10|", "|R5|")] = cls.StatsByProfile[stat];
-        Assert(Line(Fight(low, rank: 5)) is { FromSampler: false } r5 && r5.Description.StartsWith("no class sampler data for class rank 5, damage from group data"), "Rank 5 falls back");
+        Assert(Line(Fight(low, rank: 5)) is { FromSampler: false } r5 && r5.Description.StartsWith("no class sampler data that fits this character"), "Rank 5 falls back");
         Console.WriteLine($"   OK: {sampled.FinalState.TotalDamageDealt:N0} damage from the sampler's data; {Line(group).Description}");
     }
 

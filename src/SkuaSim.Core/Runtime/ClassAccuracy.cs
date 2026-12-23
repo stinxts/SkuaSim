@@ -299,7 +299,7 @@ public static partial class ClassAccuracy
         }
         text.Append(gaps.Text("solo"));
         if (rows.Any(r => !r.FromSampler))
-            text.AppendLine(ci, $"Not simulated from sampler data, {rows.Count(r => !r.FromSampler)} fights (marked *): {(holdout ? "the sampler used no other weapon" : "the sampler's fights do not fit the character")}. " +
+            text.AppendLine(ci, $"Not simulated from sampler data, {rows.Count(r => !r.FromSampler)} fights (marked *): {(holdout ? "the sampler used no other weapon" : "the stats of the sampler's gear are unknown")}. " +
                 $"{SplitErrors(rows)}").AppendLine();
         if (mixed.Count > 0)
             text.AppendLine(ci, $"Left out, {mixed.Count} buckets mixed with uses recorded without 10-second windows: {string.Join("; ", mixed)}.").AppendLine();

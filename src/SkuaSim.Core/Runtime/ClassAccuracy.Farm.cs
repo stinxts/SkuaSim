@@ -265,7 +265,7 @@ public static partial class ClassAccuracy
         }
         text.Append(result.Gaps?.Text("farm"));
         if (!result.LegacyRooms && rows.Any(r => !r.FromSampler))
-            text.AppendLine(ci, $"Not simulated from sampler data ({string.Join(", ", rows.Where(r => !r.FromSampler).Select(r => r.DataFrom).Distinct().Order(StringComparer.Ordinal))}), {rows.Count(r => !r.FromSampler)} rooms (marked *): {(holdout ? "the sampler used no other weapon" : "the sampler's fights do not fit the character")}.").AppendLine();
+            text.AppendLine(ci, $"Not simulated from sampler data ({string.Join(", ", rows.Where(r => !r.FromSampler).Select(r => r.DataFrom).Distinct().Order(StringComparer.Ordinal))}), {rows.Count(r => !r.FromSampler)} rooms (marked *): {(holdout ? "the sampler used no other weapon" : "the stats of the sampler's gear are unknown")}.").AppendLine();
         if (result.LeftOut.Count > 0)
             text.AppendLine(ci, $"Left out, {result.LeftOut.Count} rooms: {string.Join("; ", result.LeftOut)}.").AppendLine();
         text.AppendLine("\"+n\" after the gear: the class has n other enhancement sets with this weapon; the one with the most uses is taken. Attacks = results on monsters per minute; the game's also count each weapon proc.").AppendLine();
