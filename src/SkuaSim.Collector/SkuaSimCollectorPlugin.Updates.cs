@@ -2,7 +2,7 @@ using SkuaSim.Collector.Updating;
 
 namespace SkuaSim.Collector;
 
-/// <summary>The plugin's side of the updater: the daily check, the question to the user and the result.</summary>
+/// <summary>The plugin's side of the updater: the regular check, the question to the user and the result.</summary>
 public sealed partial class SkuaSimCollectorPlugin
 {
     private const string UpdateTitle = "SkuaSim Collector — Update";
@@ -34,7 +34,7 @@ public sealed partial class SkuaSimCollectorPlugin
             await Task.Delay(TimeSpan.FromSeconds(20), token).ConfigureAwait(false); // the client starts first
             while (true)
             {
-                if (GetBoolOption(OptCheckUpdates, true) && updater.TakeDailyCheck(DateTime.UtcNow))
+                if (GetBoolOption(OptCheckUpdates, true) && updater.TakeCheck(DateTime.UtcNow))
                     await CheckForUpdateAsync(updater, token).ConfigureAwait(false);
                 await Task.Delay(TimeSpan.FromHours(1), token).ConfigureAwait(false);
             }

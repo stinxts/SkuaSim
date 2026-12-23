@@ -49,11 +49,14 @@ public static class SamplerMark
         return true;
     }
 
-    /// <summary>A room the sampler joined: <c>&lt;map&gt;-&lt;6 digits&gt;</c> (its private rooms are 100000-999999).</summary>
+    /// <summary>
+    /// A private room: number 90000-99999 or any 6 digits. The sampler asks for <c>&lt;map&gt;-&lt;6 digits&gt;</c>, but the
+    /// server put it in 90000-99999 every time (1,000 logged joins, 2026-12-22/23, e.g. <c>classhall-97291</c>).
+    /// </summary>
     public static bool IsPrivateRoom(string? room) =>
         room != null && PrivateRoom.IsMatch(room);
 
-    private static readonly Regex PrivateRoom = new(@"^[a-z0-9_]+-[1-9][0-9]{5}\z", RegexOptions.CultureInvariant);
+    private static readonly Regex PrivateRoom = new(@"^[a-z0-9_]+-(?:9[0-9]{4}|[1-9][0-9]{5})\z", RegexOptions.CultureInvariant);
 }
 
 /// <summary>
@@ -73,7 +76,10 @@ public sealed class CapturedSamplerPhaseInfo
     /// <summary>Accepted mark reads (about one a second): the denominator of the per-read checks below.</summary>
     public long MarkedReads { get; set; }
 
-    /// <summary>Own deaths (<c>playerDeath</c> with the own entity ID) while the mark was accepted.</summary>
+    /// <summary>
+    /// Own deaths (the own HP fell to 0) while the mark was accepted. Collector 1.16.0 never counted one, so a phase
+    /// it recorded has too few here and in the two first-death counters.
+    /// </summary>
     public long Deaths { get; set; }
 
     /// <summary>Runs with a death, and the time from each such run's start to its first death, summed.</summary>
@@ -111,7 +117,10 @@ public sealed class CapturedSamplerPhaseInfo
     /// <summary>Accepted reads with Skua's Map.PlayerCount above 1 (it counts the own player).</summary>
     public long PlayerCountAboveOne { get; set; }
 
-    /// <summary>Accepted reads in a room that is not <c>&lt;map&gt;-&lt;6 digits&gt;</c>.</summary>
+    /// <summary>
+    /// Accepted reads in a room that is not private (<see cref="SamplerMark.IsPrivateRoom"/>). Collector 1.16.0 counted
+    /// every read, because it did not know the server's 5-digit private rooms.
+    /// </summary>
     public long NonPrivateRoomReads { get; set; }
 
     public void AddStep(string step, long ms)

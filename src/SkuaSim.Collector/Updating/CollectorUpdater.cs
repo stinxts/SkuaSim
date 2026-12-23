@@ -32,7 +32,7 @@ public sealed class CollectorUpdater : IDisposable
     private const int MaxDownloadBytes = 20 * 1024 * 1024;
 
     /// <summary>How often the clients of this PC look for a release, all together.</summary>
-    public static readonly TimeSpan CheckInterval = TimeSpan.FromHours(24);
+    public static readonly TimeSpan CheckInterval = TimeSpan.FromHours(4);
 
     private readonly HttpClient _http;
     private readonly string _publicKey;
@@ -72,7 +72,7 @@ public sealed class CollectorUpdater : IDisposable
     public Version? Installed => VersionOf(TargetPath);
 
     /// <summary>True for one client per interval; it notes the time first, so a failing check is not repeated by every client.</summary>
-    public bool TakeDailyCheck(DateTime nowUtc)
+    public bool TakeCheck(DateTime nowUtc)
     {
         return Exclusive(() =>
         {

@@ -126,15 +126,15 @@ internal static class UpdaterTests
         assert(Directory.GetFiles(dir, "*.dll").Length == 1, "Skua must find one plugin file only");
         assert(!first.InstallAsync(found!).GetAwaiter().GetResult(), "A second client must not install it again");
 
-        // One check per day and one question per version for all clients of the PC.
+        // One check per 4 hours and one question per version for all clients of the PC.
         using var second = Updater(github);
         var now = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
-        assert(first.TakeDailyCheck(now) && !second.TakeDailyCheck(now.AddHours(23)) && second.TakeDailyCheck(now.AddHours(24)), "One check per day");
-        assert(second.TakeDailyCheck(now.AddDays(-30)), "A clock set back must not stop the checks");
+        assert(first.TakeCheck(now) && !second.TakeCheck(now.AddHours(4).AddSeconds(-1)) && second.TakeCheck(now.AddHours(4)) && !first.TakeCheck(now.AddHours(5)), "One check per 4 hours, shared");
+        assert(second.TakeCheck(now.AddDays(-30)), "A clock set back must not stop the checks");
         assert(first.TakeAnnouncement(found!.Version) && !second.TakeAnnouncement(found.Version) && second.TakeAnnouncement(new Version(2, 0, 0)), "One question per version");
         context.Unload();
 
         assert(ReleaseKey.Public.Length > 100 && !ReleaseKey.Verify(good, ReleaseKey.Sign(good, pem), ReleaseKey.Public), "The real key must be set and refuse other keys");
-        Console.WriteLine("   OK: newest signed release, 5 refusals without a trace, loaded file replaced, one check per day, one question per version");
+        Console.WriteLine("   OK: newest signed release, 5 refusals without a trace, loaded file replaced, one check per 4 hours, one question per version");
     }
 }

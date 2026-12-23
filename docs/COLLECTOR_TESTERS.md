@@ -26,7 +26,7 @@ The collector was built and tested on VibeSkua. It should also work on official 
 
 From 1.13.0 on, the collector can update itself; that version is the last one you copy by hand.
 
-- Once a day (one client for all of them) it looks at the project's GitHub page. When there is a new version it asks you once; later you find the **Update** button in the **SkuaSim Collector** window.
+- Every 4 hours (one client for all of them) it looks at the project's GitHub page. When there is a new version it asks you once; later you find the **Update** button in the **SkuaSim Collector** window.
 - You do not have to close the clients to install it, but the new version is only used after a restart. **Restart all clients**: an older one can stop saving once a newer one has moved the data to a new format.
 - It installs only files signed with the SkuaSim key. Anything else is refused and nothing changes.
 - It only downloads. Nothing about you, your character or the game is sent; like any website, GitHub sees your IP address. Turn "Check for Updates" off if you do not want this.
@@ -162,7 +162,7 @@ Send a new export whenever you like. The newest one always replaces the previous
 | Mirror File Path | empty | An extra copy of the data file. Testers leave it empty |
 | Packet Schema Sampler | On | Anonymized packet samples that help verify new game data |
 | Raw Packet Archive | On | The local `archive` folder (256 MB at most, never shared) |
-| Check for Updates | On | Looks for a new Collector on GitHub once a day and tells you |
+| Check for Updates | On | Looks for a new Collector on GitHub every 4 hours and tells you |
 | Install Updates Automatically | Off | Installs a new Collector without asking; it is used from the next client start |
 
 ## Uninstall
