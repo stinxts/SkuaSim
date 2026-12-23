@@ -76,6 +76,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "samplerview") // the class sampler's data in the simulator only (93-95)
+            {
+                SamplerViewTests.Run(installation, runner, tempDir);
+                return 0;
+            }
+
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
             TestSessionPauseResumeAndLiveSnapshot(runner, tempDir);
@@ -135,6 +141,7 @@ internal static class CoreTests
             SkillRangeScriptTests.Run(installation, runner, tempDir);
             PingTests.Run(installation, tempDir);
             RelicOfChaosScriptTests.Run(installation, runner, tempDir);
+            SamplerViewTests.Run(installation, runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;

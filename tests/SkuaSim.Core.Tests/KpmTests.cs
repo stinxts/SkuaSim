@@ -181,7 +181,7 @@ internal static class KpmTests
         // Charlie: shared kill (others did the damage) in the 6 x 4,000 room, and too few windows in the 3 x 4,000 room.
         Cls("Charlie", new() { ["r4e|5139"] = Room(4000, 40, 20, 0.5), ["r4d|5139"] = Room(4000, 40, 9, 1.5), ["classhall|r4|4494|w1"] = Room(100_000_000, 0, 5, 0) });
 
-        var r = ClassKpmTable.Build(db);
+        var r = ClassKpmTable.Build(db, legacyRooms: true);
         var col6 = r.Columns.Single(c => c.Monsters == 6 && c.Hp == 4000);
         var col15 = r.Columns.Single(c => c.Monsters == 15 && c.Hp == 4300);
         var col3 = r.Columns.Single(c => c.Monsters == 3 && c.Hp == 4000);

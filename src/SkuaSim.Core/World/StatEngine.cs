@@ -129,6 +129,8 @@ public sealed class ComputedCombatProfile
     public bool UsesCapturedClassData { get; init; }
     /// <summary>The wiki clone whose captured skill data stands in for this class's own (none captured); null when the class's own is used.</summary>
     public string? CapturedDataFromClone { get; init; }
+    /// <summary>Which captured fights the damage, mana and sustain were read from; null when no captured skill damage is used.</summary>
+    public ClassDataSource? ClassData { get; init; }
     public int CapturedSkillCount { get; init; }
     public long CapturedSamples { get; init; }
     /// <summary>The invented archetype values the profile used (see <see cref="StatEngine.ResolveArchetype(string, CapturedClassProfile?, out string)"/>).</summary>
@@ -362,7 +364,8 @@ public static class StatEngine
         var enhSig = ClassProfileKeys.EnhancementSignature(
             weapon?.EnhancementPatternID ?? 0, weapon?.EnhancementLevel ?? 0, clsItem?.EnhancementPatternID ?? 0, clsItem?.EnhancementLevel ?? 0,
             helm?.EnhancementPatternID ?? 0, helm?.EnhancementLevel ?? 0, cape?.EnhancementPatternID ?? 0, cape?.EnhancementLevel ?? 0);
-        var observedMatch = ClassCombatProfileMatch.Find(capturedClass, lvl, rank, enhSig);
+        var observedMatch = ClassCombatProfileMatch.Find(catalog.SamplerFights(capturedClass)?.Profile, lvl, rank, enhSig) ??
+                            ClassCombatProfileMatch.Find(capturedClass, lvl, rank, enhSig);
         var observed = observedMatch?.Stats;
         double? observedCrit = observed is { } oc && oc.Hits + oc.Crits >= 20 ? oc.ObservedCritRate : null;
         double? observedDodge = observed is { } od && od.AttacksTaken >= 20 ? od.ObservedDodgeRate : null;
@@ -446,16 +449,25 @@ public static class StatEngine
 
         var skills = BuildSkills(normalizedClass, rank, archetype, skillSource);
 
-        // The damage the class's skills really dealt replaces the invented class DPS.
+        // The damage the class's skills really dealt replaces the invented class DPS. The class sampler's fights only when they fit this
+        // character (it samples at rank 10), else all captured fights, which also hold group play. Never both together.
         var magic = category.Category is ClassCategory.C1 or ClassCategory.C2 or ClassCategory.C3;
-        var measured = MeasuredClassDamage.Find(skillSource, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
+        MeasuredClassDamage? Measured(CapturedClassProfile? source) => MeasuredClassDamage.Find(source, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
             MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, gearBoosts.DamageAllMultiplier), critMult, derived.Haste, category.Category, skills, catalog);
+        var sampler = catalog.SamplerFights(skillSource);
+        var measured = Measured(sampler?.Profile);
+        var classData = measured != null ? sampler!.Profile : skillSource; // damage, mana, sustain and damage reduction: one source for all
+        ClassDataSource? dataSource = null;
+        if (measured != null)
+            dataSource = new(true, $"class sampler data, phases {string.Join(", ", sampler!.Phases)} ({SamplerView.Results(sampler.Profile):N0} results)");
+        else if ((measured = Measured(skillSource)) != null)
+            dataSource = new(false, $"no class sampler data{(sampler == null ? "" : $" for class rank {rank}")}, damage from group data ({SamplerView.Results(skillSource!):N0} results)");
         if (measured != null)
             effectiveDps = ExpectedDps(measured, skills, CoreStatRatings.HasteCooldownCoefficient(measured.Haste ?? haste));
 
         // Damage reduction: the class's own captured one, else (captured damage only) what its passives in the class catalog say,
         // else the invented archetype's. The server adds the cape's and the auras' parts to it and stops at 80 % (SimWorld).
-        var restingTaken = MeasuredClassDamage.RestingDamageTaken(skillSource, rank);
+        var restingTaken = MeasuredClassDamage.RestingDamageTaken(classData, rank);
         var totalDr = (restingTaken is { } taken ? 1 - taken : measured != null ? 0 : archetype.DamageReduction) + forgeDrBonus;
 
         // Captured Health Vamp procs heal one by one instead of as a share of all damage.
@@ -504,7 +516,7 @@ public static class StatEngine
             ObservedDodgeRate = observedDodge,
             DamageKind = archetype.DamageKind,
             MeasuredDamage = measured,
-            MeasuredMana = MeasuredClassMana.Find(skillSource, lvl, rank, enhSig),
+            MeasuredMana = MeasuredClassMana.Find(classData, lvl, rank, enhSig),
             Skills = skills,
             SkillTargetKinds = Enumerable.Range(0, 6)
                 .Select(i => skillSource?.Skills.FirstOrDefault(s => s.Slot == i)?.TargetType ?? "")
@@ -513,6 +525,7 @@ public static class StatEngine
             GearBoosts = gearBoosts,
             UsesCapturedClassData = capturedClass != null,
             CapturedDataFromClone = cloneName,
+            ClassData = dataSource,
             CapturedSkillCount = capturedClass?.Skills.Count ?? 0,
             CapturedSamples = capturedClass?.SamplesObserved ?? 0,
             Archetype = archetype,

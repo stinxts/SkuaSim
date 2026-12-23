@@ -404,7 +404,7 @@ public sealed partial class MeasuredClassDamage
         return sum;
     }
 
-    private static long DirectUses(CapturedSkillCombat combat)
+    internal static long DirectUses(CapturedSkillCombat combat)
     {
         long sum = 0;
         for (var i = 0; i < Slots; i++)

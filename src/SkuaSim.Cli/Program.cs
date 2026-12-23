@@ -414,9 +414,12 @@ internal static class CliEntry
             return 1;
         }
         var ping = ClassAccuracy.AccuracyPing.Parse(pingText);
+        var legacyRooms = args.Contains("--legacy-rooms");
+        if (args.Contains("--living-only") && !legacyRooms)
+            Console.Error.WriteLine("--living-only only applies to --legacy-rooms: every room of the sampler's own data was fought that way.");
         return args.Contains("--farm")
             ? ClassAccuracy.RunFarm(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping,
-                waitsForRespawn: !args.Contains("--living-only"))
+                legacyRooms, waitsForRespawn: !args.Contains("--living-only"))
             : ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping);
     }
 
@@ -431,7 +434,7 @@ internal static class CliEntry
             Console.Error.WriteLine("No gamedata.json found (use --gamedata).");
             return 1;
         }
-        return ClassKpmTable.Run(gameData, GetOption(args, "--class"), GetOption(args, "--out"));
+        return ClassKpmTable.Run(gameData, GetOption(args, "--class"), GetOption(args, "--out"), args.Contains("--legacy-rooms"));
     }
 
     private static int RunDbStats(string[] args, SkuaInstallation installation)
@@ -952,9 +955,10 @@ internal static class CliEntry
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");
         Console.WriteLine("                                 data, QuestData.json, AE calendar, server list, AQW Wiki class catalog and specs) in data\\snapshots\\<name> (default name: today's UTC date)");
         Console.WriteLine("  skuasim snapshot list [--gamedata <path>]   List snapshots and check their files");
-        Console.WriteLine("  skuasim class-accuracy [--farm [--living-only]] [--class \"Name\"] [--holdout] [--ping <ms|capture>] [--out <file.md>] [--gamedata <path>]   Compare each captured class's simulated damage and skill");
-        Console.WriteLine("                                 uses with its real fights (--holdout hides the tested weapon's data from the simulator)");
-        Console.WriteLine("  skuasim class-kpm [--class \"Name\"] [--gamedata <path>] [--out <file.md>]   Kills per minute of every captured class against the sampler's packs (offline, no simulation)");
+        Console.WriteLine("  skuasim class-accuracy [--farm [--legacy-rooms [--living-only]]] [--class \"Name\"] [--holdout] [--ping <ms|capture>] [--out <file.md>] [--gamedata <path>]   Compare each class's simulated damage and skill");
+        Console.WriteLine("                                 uses with the class sampler's real fights: solo, or with --farm the farm rooms in kills per minute (--holdout hides the tested weapon's data from the simulator)");
+        Console.WriteLine("                                 --legacy-rooms: the Frost Spirit rooms of the class totals, group play included; --living-only when sampler 6.1 recorded them");
+        Console.WriteLine("  skuasim class-kpm [--class \"Name\"] [--legacy-rooms] [--gamedata <path>] [--out <file.md>]   Kills per minute of every class in the class sampler's farm rooms (offline, no simulation; --legacy-rooms: the class totals' rooms, group play included)");
         Console.WriteLine("  skuasim bug-report <diagnostic.json> [<script.cs>] [--out <file.md>] [--data <snapshot>]   Run a diagnostic made in Skua by");
         Console.WriteLine("                                 tools\\skua\\SkuaSim_Diagnostic.cs and write the filled bug report (default: <diagnostic>.bugreport.md)");
         Console.WriteLine();

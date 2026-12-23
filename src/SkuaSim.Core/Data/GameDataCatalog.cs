@@ -405,6 +405,12 @@ public sealed class GameDataCatalog
             ? cls
             : null;
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<CapturedClassProfile, World.SamplerView?> _samplerViews = new();
+
+    /// <summary>The class sampler's fights of a captured class (<see cref="World.SamplerView.OfFights"/>), merged once; null without sampler data.</summary>
+    public World.SamplerView? SamplerFights(CapturedClassProfile? cls) =>
+        cls?.SamplerByPhase == null ? null : _samplerViews.GetOrAdd(cls, static c => World.SamplerView.OfFights(c));
+
     public CapturedEnhancementProfile? FindEnhancementProfile(int patternId) =>
         patternId > 0 && Captured.Enhancements != null &&
         Captured.Enhancements.TryGetValue(patternId, out var enh)
