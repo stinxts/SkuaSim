@@ -304,7 +304,7 @@ public sealed partial class PacketCollectorEngine
 
     // ---- self-checks (counters only) ----
 
-    /// <summary>An own death (playerDeath with the own entity ID) while the mark is accepted.</summary>
+    /// <summary>An own death (the own HP fell to 0, called once per death) while the mark is accepted.</summary>
     private void NoteSamplerOwnDeathLocked(DateTime now)
     {
         if (_samplerPhase == null || SamplerInfoLocked(_samplerPhase) is not { } info)

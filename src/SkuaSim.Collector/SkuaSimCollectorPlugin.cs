@@ -43,7 +43,7 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
         new Option<string>(OptMirrorFile, "Mirror File Path (Optional)", "Extra file path to mirror gamedata.json (e.g., a SkuaSim workspace data folder). Empty by default; more paths can be listed in mirror_paths.txt in the data folder.", string.Empty),
         new Option<bool>(OptPacketSchemas, "Packet Schema Sampler", "Accumulates strictly anonymized sample payloads per combat/boss/event packet type into packet_schemas.json across sessions (zero personal data).", true),
         new Option<bool>(OptRawArchive, "Raw Packet Archive", "Keeps a local, anonymized copy of quest, item, shop and drop packets (folder \"archive\", 256 MB at most) so new Collector versions can read them again. Never shared.", true),
-        new Option<bool>(OptCheckUpdates, "Check for Updates", "Looks for a new Collector on the project's GitHub page once a day and tells you. Nothing about you or the game is sent.", true),
+        new Option<bool>(OptCheckUpdates, "Check for Updates", "Looks for a new Collector on the project's GitHub page every 4 hours and tells you. Nothing about you or the game is sent.", true),
         new Option<bool>(OptAutoUpdate, "Install Updates Automatically", "Installs a new, signed Collector without asking. It is used from the next client start.", false)
     };
 
