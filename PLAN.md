@@ -334,6 +334,9 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      *P1-P5 built by Calamitas, reviewed and merged 2026-12-19 (f8a274d): Collector 1.16.0 (schema 11, `SamplerByPhase`, `SamplerInfo`,
      `ThirdPartyMonsterAuras`, key-only roster census; Collector tests 30-39), sampler 6.2 (Core test 92: marks at most 10 s apart). Phases are
      solo, hard, regen and `farm-<map>`; rooms outside the bench maps go only to the sampler profile. Installed 2026-12-19 (all clients closed); next: the user reruns all classes with "Start over".*
+     *Rerun checked 2026-12-23: 108 of 119 classes have all 7 phases, ShadowStalker of Time only about 2 min of solo, 10 classes none; no other
+     player or ally aura in any phase. P6-P7 handed to MoonLord (Opus) the same day. The death and private-room counters of 1.16.0 are wrong
+     (always 0 and always 100 %), fixed in 1.16.1; for the deaths of this run use `class_sample_progress.json` (20 classes died in `hard`).*
    - To look at with the first data: in icestormunder Blaze Binder, StoneCrusher, Lord of Order and Dragon of Time explain only 25-42 % of the HP lost.
 
 20. **Ping simulation (asked by the user 2026-12-16; MoonLord, Opus).** The simulator has no network delay; the user plays with about 300 ms.
@@ -380,9 +383,11 @@ Not fixes (graphify artifacts): the 2,191 weakly connected nodes (DTO properties
 communities, and the 243 dangling / 25 self-loop edges from extraction.
 
 ## 4. Data and collection backlog
-- **Next Collector batch:** the update check runs once per 24 h shared by all clients, so a release right after a check
-  is offered up to a day later (1.14.0, 2026-12-14, had to be installed by hand). Check more often (every few hours) or when
-  the Collector menu opens.
+- **Collector 1.16.1 (Calamitas, merged 2026-12-23; not installed or released):** own deaths counted by the fall of the own HP to 0
+  (`playerDeath.userID` is never the own entity ID), the server's 5-digit private rooms (90000-99999) recognized, update check every
+  4 hours instead of once a day. Collector tests 40-41. To confirm in the game: a sampler phase with a death.
+- **Next Collector batch:** `CharacterState.Deaths` files own deaths as `other`; find what `playerDeath.userID` is by recording only its
+  relation to the own character ID, never the ID.
 - **Data merger (proposal, to agree with the user):** accept raw `gamedata.json` and class-only files in `import-data`
   (ID-less file → content-hash contributor ID), a `skuasim data merge` report per file, newer exports of a contributor
   replace older ones. Open: the same kill seen by two testers on different PCs counts twice (the kill journal is per PC).
