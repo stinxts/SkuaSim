@@ -6,7 +6,7 @@ using SkuaSim.Collector.Parsing;
 using SkuaSim.Collector.Storage;
 
 /// <summary>
-/// 30-40. Collector 1.16.0 / schema 11 (PLAN §3.2 item 19): the class sampler's data apart. Every combat packet is a real
+/// 30-41. Collector 1.16.0 and 1.16.1 / schema 11 (PLAN §3.2 item 19): the class sampler's data apart. Every combat packet is a real
 /// anonymized sample of packet_schemas.json (category, map and capture time quoted); its placeholders are replaced by fixed
 /// test identities: &lt;SELF&gt; = entity 4242 / name "selfname", &lt;ALLY_n&gt; = entity 77700n / name "allyn",
 /// &lt;SELF_ID&gt; = 4242, &lt;REDACTED_ID&gt; = 777999, &lt;ALLY_1_ID&gt; = 777101. The moveToArea packets have the real key shape
@@ -50,6 +50,25 @@ internal static class SamplerTests
 
     // ct_aura_monster, icestormarena, 2026-11-19T03:56:43: own a1 hit 89 on m:13, own mana 79, own "Viper's Kiss" on m:13.
     private const string OwnCastA1 = """{"cmd":"ct","sarsa":[{"iRes":1,"cInf":"p:<SELF>","actID":4,"a":[{"actRef":"a1","tInf":"m:13","hp":89,"type":"hit"}]}],"anims":[{"tInf":"m:13","animStr":"Attack4","cInf":"p:<SELF>","fx":"m","strFrame":"r7"}],"p":{"<SELF>":{"intMP":79}},"m":{"13":{"intHP":748}},"a":[{"tInf":"m:13","cmd":"aura+","auras":[{"nam":"Viper's Kiss","passive":false,"casterType":"p","dur":7,"icon":"isp1","casterId":"<SELF_ID>","isNew":true,"ts":1795060603102,"t":"s"}],"cInf":"p:<SELF>"}]}""";
+
+    // ct_aura_monster, arcangrove, 2026-11-21T05:06:35.48: a monster's crit 109 on the own player, whose HP is 1064 after it.
+    private const string OwnHurt = """{"cmd":"ct","p":{"<SELF>":{"intHP":1064}},"sara":[{"actionResult":{"cInf":"m:9","type":"crit","tInf":"p:<SELF>","hp":109},"iRes":1}],"anims":[{"strFrame":"LeftBack","tInf":"p:<SELF>","fx":"m","animStr":"Attack1,Attack2","cInf":"m:9"}],"a":[{"cmd":"aura-","tInf":"m:9","aura":{"nam":"Scorched"}}]}""";
+
+    // DERIVED, not a sample: no ct with an own death was kept, so this is OwnHurt with only intHP changed to 0. That a ct tells
+    // it is counted (States "ct:2>0" + "ct:1>0" = 6,862 for 6,857 returns "uotls:0>1", gamedata.json 2026-12-23).
+    private static readonly string OwnFallInTick = OwnHurt.Replace("1064", "0");
+
+    // proto_uotls_self, ultradage, 2026-12-11T12:45:52: a real own death (unm redacted in the sample).
+    private const string OwnDeadUotls = """{"unm":"<SELF>","cmd":"uotls","o":{"intHP":0,"intState":0}}""";
+
+    // proto_uotls_self, frozenlair, 2026-12-11T03:30:57: the own respawn.
+    private const string OwnRespawn = """{"unm":"<SELF>","o":{"intState":1,"strPad":"Spawn","intHP":2658,"strFrame":"Enter","intMP":100,"intSP":100},"cmd":"uotls"}""";
+
+    // proto_uotls, bosschallenge, 2026-12-14T20:31:46: another player's death.
+    private const string AllyDeadUotls = """{"cmd":"uotls","o":{"intState":0,"intHP":0},"unm":"<ALLY_1>"}""";
+
+    // ct_sarsa_sample, eridanipast, 2026-11-19T03:55:42: an own crit kills m:4.
+    private const string MonsterDies = """{"sarsa":[{"cInf":"p:<SELF>","actID":-1,"iRes":1,"a":[{"hp":1496,"type":"crit","tInf":"m:4","actRef":"p3"}]}],"p":{"<SELF>":{}},"m":{"4":{"intHP":0,"targets":["<SELF>"],"intState":0,"intMP":0}},"anims":[{"cInf":"p:<SELF>","fx":"w","strl":"sp_ef2","tInf":"m:4","strFrame":"r3"}],"cmd":"ct"}""";
 
     // proto_playerDeath, icestormunder, 2026-12-14T04:44:50 (userID redacted in the sample: here the own entity).
     private const string OwnDeath = """{"monPad":2,"entType":"m","cmd":"playerDeath","userID":4242,"did":8}""";
@@ -148,6 +167,8 @@ internal static class SamplerTests
         Privacy(assert);
         Determinism(assert);
         Census(assert, tempDir);
+        OwnDeaths(assert);
+        PrivateRooms(assert);
     }
 
     // ------------------------------------------------------------------ 30
@@ -209,7 +230,7 @@ internal static class SamplerTests
             assert(!SamplerMark.TryParse(raw, out _, out _, out _), $"Not a sampler mark: {raw}");
         assert(SamplerMark.IsPrivateRoom("classhall-123456") && SamplerMark.IsPrivateRoom("towerofdoom10-999999") && !SamplerMark.IsPrivateRoom("ultradage-12345") &&
                !SamplerMark.IsPrivateRoom("classhall-012345") && !SamplerMark.IsPrivateRoom("") && !SamplerMark.IsPrivateRoom("battleon-1"),
-            "Private rooms are <map>-<6 digits>, 100000-999999");
+            "Private rooms are <map>-<90000-99999 or 6 digits>");
 
         var r = new Rig();
         r.At(0, Join("icestormunder-123456"));
@@ -319,7 +340,7 @@ internal static class SamplerTests
 
     private static void SelfChecks(Action<bool, string> assert)
     {
-        Console.WriteLine("34. Testing the self-check counters: third-party auras on self and target, another player acting, players, rooms, deaths...");
+        Console.WriteLine("34. Testing the self-check counters: third-party auras on self and target, another player acting, players, rooms...");
         var r = new Rig();
         r.At(0, Join("icestormunder-12345"));     // a public-looking room (5 digits)
         r.Mark(1, "hard", players: 2);            // t = 1 s: run start; 2 players, not a private room
@@ -329,8 +350,6 @@ internal static class SamplerTests
         r.At(0.5, OwnHitM2);                      // own fight on m:2
         r.At(0.5, AllyBlazeM123);                 // another player on m:1, m:3, m:2 (only m:2 is fought)
         r.Mark(0.5, "hard", players: 1);
-        r.At(1, OwnDeath);                        // t = 7.5 s: the first death, 6.5 s after the run start
-        r.At(1, OwnDeath);
         r.At(10, AllyRainOnSelf);                 // another player's "Refreshing Rain" on the own player
         r.Mark(0, "hard");
         r.At(0.5, OwnHitM6);                      // an own hit under it: counted, and still filed
@@ -339,7 +358,6 @@ internal static class SamplerTests
         var info = hard.SamplerInfo!;
         assert(info is { ResultsUnderThirdPartyAuraOnTarget: 1, ResultsUnderAllyAuraOnSelf: 1, FightsWithForeignAction: 2, PlayerCountAboveOne: 1, NonPrivateRoomReads: 3, MarkedReads: 3 },
             $"Self-checks: {JsonConvert.SerializeObject(info)}");
-        assert(info is { Deaths: 2, FirstDeaths: 1, FirstDeathMsSum: 6500 }, $"Deaths and the first death's delay: {JsonConvert.SerializeObject(info)}");
         assert(Hits(hard) == 3 && Hits(hard, "p3") == 1 && Hits(hard, "p10") == 1 && hard.SkillCombat.ByActRef.ContainsKey("aa"),
             $"The checked results are still filed in the phase (the mark is the definition): aa {Hits(hard)} p3 {Hits(hard, "p3")} p10 {Hits(hard, "p10")} keys {string.Join(",", hard.SkillCombat.ByActRef.Keys)}");
         var auras = hard.ThirdPartyMonsterAuras!;
@@ -347,7 +365,7 @@ internal static class SamplerTests
                !auras.ContainsKey("Madness") && !auras.ContainsKey("Refreshing Rain") && !auras.ContainsKey("Arcana's Concerto"),
             $"Third-party monster auras by name: {JsonConvert.SerializeObject(auras)}");
         assert(db.Classes[ClassName].ThirdPartyMonsterAuras?["Viper's Kiss"].OwnResultsUnder == 1, "The totals get them too");
-        Console.WriteLine("   OK: aura on target 1, ally aura on self 1, foreign fights 2, players 1, rooms 3, deaths 2 (first after 6.5 s)");
+        Console.WriteLine("   OK: aura on target 1, ally aura on self 1, foreign fights 2, players 1, rooms 3");
     }
 
     // ------------------------------------------------------------------ 35
@@ -483,7 +501,7 @@ internal static class SamplerTests
         r.At(0.5, OwnProcM9);
         r.Mark(1, "regen", "autoOnly");
         r.At(3, OwnHitM6);
-        r.At(1, OwnDeath);
+        r.At(1, OwnFallInTick);
         r.Mark(1, null);
         return JsonConvert.SerializeObject(r.Take().Classes);
     }
@@ -534,6 +552,98 @@ internal static class SamplerTests
         assert(!names.Contains("allyone") && !names.Contains("allytwo") && !names.Contains("777001") && !names.Contains("3670"),
             "The census holds key names only: no name, ID or value");
         Console.WriteLine("   OK: uoBranch and arg1 key sets counted, malformed lines <unparsed>, exitArea shape, no values");
+    }
+
+    // ------------------------------------------------------------------ 40
+
+    private static void OwnDeaths(Action<bool, string> assert)
+    {
+        Console.WriteLine("40. Testing the sampler's own deaths: one per fall of the own HP to 0, armed again by HP above 0...");
+        CapturedSamplerPhaseInfo Info(Rig r, string phase = "hard") => Phase(Keep(r.Take()), phase)!.SamplerInfo!;
+        Rig Started()
+        {
+            var r = new Rig();
+            r.At(0, Join("icestormunder-97291"));
+            r.Mark(1, "hard");
+            r.At(3, OwnHurt);
+            return r;
+        }
+
+        // One death, told four times: the fatal tick, the uotls after it, playerDeath and the uotls again.
+        var once = Started();
+        once.At(3.5, OwnFallInTick);              // 6.5 s after the run start
+        once.At(0.1, OwnDeadUotls);
+        once.At(0.1, OwnDeath);
+        once.At(0.1, """{"cmd":"ct","p":{"<SELF>":{"intMP":70}}}""");  // no HP in it: still the same death (own entry as in OwnCastA1)
+        once.At(0.1, OwnDeadUotls);
+        var info = Info(once);
+        assert(info is { Deaths: 1, FirstDeaths: 1, FirstDeathMsSum: 6500 }, $"One death counts once, 6.5 s after the start: {JsonConvert.SerializeObject(info)}");
+
+        // The real uotls alone, playerDeath before it.
+        var alone = Started();
+        alone.At(1, OwnDeath);
+        alone.At(0.1, OwnDeadUotls);
+        info = Info(alone);
+        assert(info is { Deaths: 1, FirstDeaths: 1, FirstDeathMsSum: 4100 }, $"A death first seen in uotls: {JsonConvert.SerializeObject(info)}");
+
+        // Two deaths with the respawn between them; then the next phase is a run of its own.
+        var twice = Started();
+        twice.At(1, OwnFallInTick);               // 4 s after the start
+        twice.At(0.1, OwnDeadUotls);
+        twice.At(9.9, OwnRespawn);
+        twice.At(5, OwnFallInTick);
+        twice.Mark(1, "solo");
+        twice.At(0.1, OwnDeadUotls);              // the old death told again inside the new phase
+        twice.At(9, OwnRespawn);
+        twice.At(0.9, OwnFallInTick);             // 10 s after the new phase's start
+        var db = Keep(twice.Take());
+        assert(Phase(db, "hard")!.SamplerInfo is { Deaths: 2, FirstDeaths: 1, FirstDeathMsSum: 4000 }, $"Two deaths, one first death: {JsonConvert.SerializeObject(Phase(db, "hard")!.SamplerInfo)}");
+        assert(Phase(db, "solo")!.SamplerInfo is { Deaths: 1, FirstDeaths: 1, FirstDeathMsSum: 10000 }, $"The next phase counts from its own start: {JsonConvert.SerializeObject(Phase(db, "solo")!.SamplerInfo)}");
+
+        // Not an own death: a monster's, another player's, and playerDeath by itself.
+        var others = Started();
+        others.At(1, MonsterDies);
+        others.At(1, AllyDeadUotls);
+        others.At(1, OwnFallInTick.Replace("\"<SELF>\"", "\"<ALLY_1>\"").Replace("p:<SELF>", "p:<ALLY_1>"));
+        others.At(1, OwnDeath.Replace("4242", "777001"));
+        info = Info(others);
+        assert(info is { Deaths: 0, FirstDeaths: 0, FirstDeathMsSum: 0 }, $"Only the own HP counts: {JsonConvert.SerializeObject(info)}");
+
+        // No mark: nothing is counted, and a death before the mark is not counted when it is told again under it.
+        var before = new Rig();
+        before.At(0, Join("icestormunder-97291"));
+        before.At(1, OwnHurt);
+        before.At(1, OwnFallInTick);
+        assert(Keep(before.Take()).Classes.Values.All(c => c.SamplerByPhase == null), "A death without a mark makes no sampler data");
+        before.Mark(1, "hard");
+        before.At(0.1, OwnDeadUotls);
+        info = Info(before);
+        assert(info is { Deaths: 0, FirstDeaths: 0 }, $"A death from before the mark: {JsonConvert.SerializeObject(info)}");
+
+        foreach (var text in Serialized.Select(TestText.WithoutTimes))
+            foreach (var forbidden in ForbiddenTexts.Append("4242"))
+                assert(!text.Contains(forbidden, StringComparison.OrdinalIgnoreCase), $"A delta holds \"{forbidden}\"");
+        Console.WriteLine("   OK: once per death, two with a respawn between, first-death delays, none for others or without a mark, no identity kept");
+    }
+
+    // ------------------------------------------------------------------ 41
+
+    private static void PrivateRooms(Action<bool, string> assert)
+    {
+        Console.WriteLine("41. Testing the private room numbers: the server's 90000-99999 and 6 digits...");
+        foreach (var room in new[] { "classhall-97291", "trygve-95954", "classhall-90000", "towerofdoom10-99999", "classhall-100000", "towerofdoom10-999999" })
+            assert(SamplerMark.IsPrivateRoom(room), $"Private: {room}");
+        foreach (var room in new[] { "battleon-1", "classhall-9999", "classhall-89999", "ultradage-12345", "classhall-097291", "classhall-1000000", "classhall-97291x", "classhall-97291\n", "classhall", "97291", "", null })
+            assert(!SamplerMark.IsPrivateRoom(room), $"Not private: {room}");
+        var r = new Rig();
+        r.At(0, Join("icestormunder-97291"));
+        r.Mark(1, "hard");
+        r.Mark(1, "hard");
+        r.At(0.5, Join("icestormunder-1"));
+        r.Mark(0.5, "hard");
+        var info = Phase(Keep(r.Take()), "hard")!.SamplerInfo!;
+        assert(info is { MarkedReads: 3, NonPrivateRoomReads: 1 }, $"Only the read in the public room counts: {JsonConvert.SerializeObject(info)}");
+        Console.WriteLine("   OK: 6 private and 12 other names; 1 of 3 reads outside a private room");
     }
 
     private const string PacketSchemaSamplerUnparsed = SkuaSim.Collector.Diagnostics.PacketSchemaSampler.Unparsed;

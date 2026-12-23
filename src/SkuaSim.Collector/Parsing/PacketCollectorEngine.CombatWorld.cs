@@ -14,6 +14,7 @@ public sealed partial class PacketCollectorEngine
     private int _worldSelfState = -1;
     private int _worldSelfMp = -1;
     private DateTime? _ownDeathUtc, _lastMoveUtc, _lastOwnActionUtc;
+    private bool _ownDead; // from the fall to 0 HP until the own HP is above 0 again
     private string _worldPosition = string.Empty;
     private readonly HashSet<string> _activeBoosts = new(StringComparer.Ordinal);
 
@@ -184,6 +185,7 @@ public sealed partial class PacketCollectorEngine
     {
         _worldSelfState = _worldSelfMp = -1;
         _ownDeathUtc = _lastMoveUtc = _lastOwnActionUtc = null;
+        _ownDead = false;
         _activeBoosts.Clear();
         _heldClassPackets.Clear();
         _heldOwnPassives.Clear();
@@ -284,10 +286,21 @@ public sealed partial class PacketCollectorEngine
         if (stamina is >= 0 and <= 1000)
             CharacterState.Stamina.Add(stamina);
         var state = ParseInt(self["intState"], -1);
-        if (state == 0 || self["intHP"] != null && ParseInt(self["intHP"], -1) == 0)
+        var hp = ParseInt(self["intHP"], -1);
+        if (state == 0 || hp == 0)
+        {
             _ownDeathUtc ??= now;
-        else if (state == 2)
-            _ownDeathUtc = null; // fighting again: its return was missed
+            if (!_ownDead) // the ct with the fall to 0 is followed by a uotls that repeats it
+                NoteSamplerOwnDeathLocked(now);
+            _ownDead = true;
+        }
+        else
+        {
+            if (state == 2)
+                _ownDeathUtc = null; // fighting again: its return was missed
+            if (hp > 0)
+                _ownDead = false;
+        }
         if (state is < 0 or > 9 || state == _worldSelfState)
             return;
         if (_worldSelfState >= 0)
@@ -318,6 +331,8 @@ public sealed partial class PacketCollectorEngine
     /// <summary>
     /// <c>playerDeath</c> { entType, did, kid, monPad, userID }: only names and types are known (two skeletons), and an ID
     /// can be a player's. Kept: what each ID turned out to be. The relation tells later which one names the killer.
+    /// <c>userID</c> was never the own entity ID in 6,856 own deaths that ended with a return (2026-12-23), so an
+    /// own death is read from the own HP (<see cref="NoteOwnStateLocked"/>), and the client (Game4000r9) only hands this packet to the map.
     /// </summary>
     private void HandlePlayerDeathLocked(JObject dataObj, DateTime now)
     {
@@ -340,7 +355,6 @@ public sealed partial class PacketCollectorEngine
         {
             CharacterState.Deaths.Add(key);
             _ownDeathUtc ??= now;
-            NoteSamplerOwnDeathLocked(now);
         }
         else
             RecordRoomFactLocked(RoomFact.Alone, () => CharacterState.Deaths.Add(key));
