@@ -128,9 +128,11 @@ internal static class CoreTests
                 return 0;
             }
 
-            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "solomonsters") // solo monster data before the mixed totals only (109)
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "solomonsters") // solo monster data before the mixed totals (109), with the older tests of monster attacks
             {
                 SoloMonsterDataTests.Run(installation, tempDir);
+                TestEventDrivenCombat(runner, tempDir);
+                MeasuredSustainTests.Run(installation, tempDir);
                 return 0;
             }
 
