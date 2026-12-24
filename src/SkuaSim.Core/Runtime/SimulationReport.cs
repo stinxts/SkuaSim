@@ -43,6 +43,9 @@ public sealed class SimulationReport
     public List<string> SynthesizedMaps { get; init; } = new();
     public Dictionary<string, int> KillsByMonster { get; init; } = new();
 
+    /// <summary>Per class that dealt captured damage: the class sampler's data or, without it, group data.</summary>
+    public List<ClassDataLine> ClassData { get; init; } = new();
+
     /// <summary>Virtual time the player spent in combat (SimWorld.InCombat); the denominator of <see cref="FightingKpm"/>.</summary>
     public TimeSpan CombatDuration { get; init; }
 
@@ -179,6 +182,8 @@ public sealed class SimulationReport
         sb.AppendLine($"| Combat (Crits / Dodges / Healed) | {FinalState.PlayerCrits:N0} crits / {FinalState.PlayerDodges:N0} dodges / {FinalState.TotalHealingDone:N0} HP healed |");
         sb.AppendLine($"| Skill uses (slot 0-5) | {string.Join(" / ", FinalState.SkillUses.Select(u => u.ToString("N0")))}" +
                       (FinalState.SkillsRefusedForMana > 0 ? $"; {FinalState.SkillsRefusedForMana:N0} refused for mana" : "") + " |");
+        foreach (var line in ClassData)
+            sb.AppendLine($"| Class data | class {line.Class}: {line.Description} |");
         sb.AppendLine(FinalState.PingMs is { } ping
             ? $"| Network ping | {ping} ms round trip; {(FinalState.CapturePingMs is { } captured ? $"{captured} ms taken out of the captured attack pace ({FinalState.CapturePingSource})" : "ping of the captured attack pace not known, none taken out")}; " +
               $"{FinalState.ActionsSent:N0} actions sent, {FinalState.ActionsTooLate:N0} arrived after the monster's death |"
@@ -317,3 +322,6 @@ public sealed class SimulationReport
     private static string FormatVirtual(TimeSpan t) =>
         $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}.{t.Milliseconds:000}";
 }
+
+/// <summary>Where the simulated damage of one class came from (<see cref="World.ClassDataSource"/>).</summary>
+public sealed record ClassDataLine(string Class, bool FromSampler, string Description);

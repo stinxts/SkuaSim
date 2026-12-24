@@ -48,8 +48,9 @@ public sealed partial class SimWorld
     {
         get
         {
-            if (!_paceOfCapture.Known || !ReferenceEquals(_paceOfCapture.Damage, MeasuredDamage))
-                _paceOfCapture = (MeasuredDamage, _ctx.CapturePing.For(MeasuredDamage), true);
+            var damage = MeasuredDamage == null ? null : CombatProfile!.MeasuredDamage; // every sampler phase has the same pace
+            if (!_paceOfCapture.Known || !ReferenceEquals(_paceOfCapture.Damage, damage))
+                _paceOfCapture = (damage, _ctx.CapturePing.For(damage), true);
             return _paceOfCapture.Pace;
         }
     }

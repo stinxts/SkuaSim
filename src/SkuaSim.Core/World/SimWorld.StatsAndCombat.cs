@@ -134,9 +134,12 @@ public sealed partial class SimWorld
         ReportInventedArchetype(className, CombatProfile);
         if (CombatProfile.CapturedDataFromClone is { } cloneName)
             Trace.Synthesize($"class-clone-data:{className.Trim().ToLowerInvariant()}",
-                $"Class '{className.Trim()}' has no captured skill damage of its own: it uses the captured damage, mana and sustain of its wiki clone '{cloneName}' (same skills per the AQW Wiki), scaled to this character's gear.");
+                $"Class '{className.Trim()}' has {(CombatProfile.ClassData is { FromSampler: true } ? "no usable class sampler data" : "no captured skill damage")} of its own: it uses the captured damage, mana and sustain of its wiki clone '{cloneName}' (same skills per the AQW Wiki), scaled to this character's gear.");
         if (_scenarioInitialized)
+        {
             ReportStatModel(className, CombatProfile);
+            ReportClassData(className, CombatProfile);
+        }
 
         if (!_ctx.Scenario.Player.MaxHealth.HasValue)
         {
@@ -150,6 +153,20 @@ public sealed partial class SimWorld
                     Health = Math.Min(MaxHealth, Math.Max(1, Health));
             }
         }
+    }
+
+    /// <summary>One line per class and source: whether its damage comes from the class sampler or from group data (for the report). Real data both, so never <c>Trace.Synthesize</c>.</summary>
+    public List<(string Class, ClassDataSource Source)> ClassDataLog { get; } = new();
+
+    private void ReportClassData(string className, ComputedCombatProfile profile)
+    {
+        if (MeasuredDamage == null || profile.ClassData is not { } source)
+            return;
+        var name = profile.CapturedDataFromClone is { } clone ? $"{className.Trim()} (clone data of {clone})" : className.Trim();
+        if (ClassDataLog.Any(l => l.Class == name && l.Source.Description == source.Description))
+            return;
+        ClassDataLog.Add((name, source));
+        Trace.World($"Class {name}: {source.Description}.");
     }
 
     /// <summary>

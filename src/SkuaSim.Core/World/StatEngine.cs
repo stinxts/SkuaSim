@@ -82,6 +82,14 @@ public sealed class ScenarioStatsPreview
     public GearBoostProfile GearBoosts { get; init; } = new();
 }
 
+/// <summary>
+/// One phase of the class sampler scaled to the character: its damage and healing. <paramref name="MonsterHp"/>: the HP of the monsters it was
+/// measured on. The mana comes from all phases together (<see cref="ComputedCombatProfile.MeasuredMana"/>): a gain is stored against the hit's
+/// damage, so it does not depend on the fight, and one phase of five minutes is too short for it (with it 25 of 105 classes used less than
+/// 80 % of their real skills against the dummy, with all phases 16).
+/// </summary>
+public sealed record MeasuredFight(string Phase, MeasuredClassDamage Damage, double MonsterHp);
+
 public sealed class ComputedCombatProfile
 {
     public required PlayerStats Stats { get; init; }
@@ -116,6 +124,18 @@ public sealed class ComputedCombatProfile
     public required ClassDamageKind DamageKind { get; init; }
     /// <summary>The captured damage per skill scaled to this character; null when the class has none (then <see cref="EffectiveDps"/> is the invented estimate).</summary>
     public MeasuredClassDamage? MeasuredDamage { get; init; }
+    /// <summary>The class sampler's phases on their own, scaled to this character; empty for group data. See <see cref="FightAgainst"/>.</summary>
+    public IReadOnlyList<MeasuredFight> Fights { get; init; } = [];
+
+    /// <summary>
+    /// The sampler phase that shows how the class hits a monster with this max HP: the one with the closest fight length. The length decides
+    /// because most classes build up damage on a monster and lose it when it dies: against the dummy, a hit was worth 0.89 on monsters of
+    /// 4,000 HP, 0.94 at 20,000, 0.96 at 31,000 and 0.97 at 201,000 (medians of 108 classes, 2026-12-23). The number of targets does not
+    /// explain it: the first three are all packs.
+    /// A character that hits half as hard fights twice as long, so the captured HP is scaled by its damage. Null without sampler phases.
+    /// </summary>
+    public MeasuredFight? FightAgainst(double monsterMaxHp) => // the first of equals, and Fights is in ordinal order
+        Fights.Count == 0 ? null : Fights.MinBy(f => Math.Abs(Math.Log(Math.Max(1, monsterMaxHp) / (f.MonsterHp * f.Damage.PowerScale))));
     /// <summary>The captured mana gains and costs of the class; null when they were not captured.</summary>
     public MeasuredClassMana? MeasuredMana { get; init; }
     public required IReadOnlyList<SkillInfo> Skills { get; init; }
@@ -127,8 +147,13 @@ public sealed class ComputedCombatProfile
     public string EnhancementSummary { get; init; } = string.Empty;
     public GearBoostProfile GearBoosts { get; init; } = new();
     public bool UsesCapturedClassData { get; init; }
-    /// <summary>The wiki clone whose captured skill data stands in for this class's own (none captured); null when the class's own is used.</summary>
+    /// <summary>
+    /// The wiki clone whose captured skill data stands in for this class's own (no captured damage, or only group data while the clone has
+    /// class sampler data); null when the class's own is used.
+    /// </summary>
     public string? CapturedDataFromClone { get; init; }
+    /// <summary>Which captured fights the damage, mana and sustain were read from; null when no captured skill damage is used.</summary>
+    public ClassDataSource? ClassData { get; init; }
     public int CapturedSkillCount { get; init; }
     public long CapturedSamples { get; init; }
     /// <summary>The invented archetype values the profile used (see <see cref="StatEngine.ResolveArchetype(string, CapturedClassProfile?, out string)"/>).</summary>
@@ -362,7 +387,8 @@ public static class StatEngine
         var enhSig = ClassProfileKeys.EnhancementSignature(
             weapon?.EnhancementPatternID ?? 0, weapon?.EnhancementLevel ?? 0, clsItem?.EnhancementPatternID ?? 0, clsItem?.EnhancementLevel ?? 0,
             helm?.EnhancementPatternID ?? 0, helm?.EnhancementLevel ?? 0, cape?.EnhancementPatternID ?? 0, cape?.EnhancementLevel ?? 0);
-        var observedMatch = ClassCombatProfileMatch.Find(capturedClass, lvl, rank, enhSig);
+        var observedMatch = ClassCombatProfileMatch.Find(catalog.SamplerFights(capturedClass)?.Profile, lvl, rank, enhSig) ??
+                            ClassCombatProfileMatch.Find(capturedClass, lvl, rank, enhSig);
         var observed = observedMatch?.Stats;
         double? observedCrit = observed is { } oc && oc.Hits + oc.Crits >= 20 ? oc.ObservedCritRate : null;
         double? observedDodge = observed is { } od && od.AttacksTaken >= 20 ? od.ObservedDodgeRate : null;
@@ -446,16 +472,42 @@ public static class StatEngine
 
         var skills = BuildSkills(normalizedClass, rank, archetype, skillSource);
 
-        // The damage the class's skills really dealt replaces the invented class DPS.
+        // The damage the class's skills really dealt replaces the invented class DPS. The class sampler's fights only when they fit this
+        // character (compatible class rank, gear with known stats), else all captured fights, which also hold group play. Never both together.
         var magic = category.Category is ClassCategory.C1 or ClassCategory.C2 or ClassCategory.C3;
-        var measured = MeasuredClassDamage.Find(skillSource, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
-            MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, gearBoosts.DamageAllMultiplier), critMult, derived.Haste, category.Category, skills, catalog);
+        MeasuredClassDamage? Measured(CapturedClassProfile? source, CapturedClassProfile? wider = null, CapturedClassProfile? steady = null) => MeasuredClassDamage.Find(source, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
+            MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, gearBoosts.DamageAllMultiplier), critMult, derived.Haste, category.Category, skills, catalog, wider, steady);
+        var sampler = catalog.SamplerFights(skillSource);
+        var measured = Measured(sampler?.Profile, null, sampler?.Steady);
+        // A clone has the same skills, and the sampler's data is only the class: better than the class's own group data (user decision).
+        if (measured == null)
+            foreach (var name in ClassClones.OthersOf(classCatalog, normalizedClass))
+                if (catalog.SamplerFights(catalog.FindClassProfile(name)) is { } clone && (measured = Measured(clone.Profile, null, clone.Steady)) != null)
+                {
+                    (sampler, cloneName) = (clone, name);
+                    break;
+                }
+        var fights = new List<MeasuredFight>();
+        if (measured != null)
+        {
+            foreach (var (phase, profile, hp) in sampler!.Fights)
+                if (Measured(profile, sampler.Profile, sampler.Steady) is { } damage)
+                    fights.Add(new(phase, damage, hp));
+            // The longest fight stands for the class outside a fight (DPS estimate, attack pace).
+            measured = fights.MaxBy(f => f.MonsterHp)?.Damage ?? measured;
+        }
+        var classData = measured != null ? sampler!.Profile : skillSource; // damage, mana, sustain and damage reduction: one source for all
+        ClassDataSource? dataSource = null;
+        if (measured != null)
+            dataSource = new(true, $"class sampler data, phases {string.Join(", ", sampler!.Phases)} ({SamplerView.Results(sampler.Profile):N0} results)" + (fights.Count > 1 ? "; each monster takes the hits of the phase with the closest fight length" : ""));
+        else if ((measured = Measured(skillSource)) != null)
+            dataSource = new(false, $"no {(sampler == null ? "class sampler data" : "class sampler data that fits this character (other class rank, or gear with unknown stats)")}, damage from group data ({SamplerView.Results(skillSource!):N0} results)");
         if (measured != null)
             effectiveDps = ExpectedDps(measured, skills, CoreStatRatings.HasteCooldownCoefficient(measured.Haste ?? haste));
 
         // Damage reduction: the class's own captured one, else (captured damage only) what its passives in the class catalog say,
         // else the invented archetype's. The server adds the cape's and the auras' parts to it and stops at 80 % (SimWorld).
-        var restingTaken = MeasuredClassDamage.RestingDamageTaken(skillSource, rank);
+        var restingTaken = MeasuredClassDamage.RestingDamageTaken(classData, rank);
         var totalDr = (restingTaken is { } taken ? 1 - taken : measured != null ? 0 : archetype.DamageReduction) + forgeDrBonus;
 
         // Captured Health Vamp procs heal one by one instead of as a share of all damage.
@@ -504,7 +556,8 @@ public static class StatEngine
             ObservedDodgeRate = observedDodge,
             DamageKind = archetype.DamageKind,
             MeasuredDamage = measured,
-            MeasuredMana = MeasuredClassMana.Find(skillSource, lvl, rank, enhSig),
+            Fights = fights,
+            MeasuredMana = MeasuredClassMana.Find(classData, lvl, rank, enhSig),
             Skills = skills,
             SkillTargetKinds = Enumerable.Range(0, 6)
                 .Select(i => skillSource?.Skills.FirstOrDefault(s => s.Slot == i)?.TargetType ?? "")
@@ -513,6 +566,7 @@ public static class StatEngine
             GearBoosts = gearBoosts,
             UsesCapturedClassData = capturedClass != null,
             CapturedDataFromClone = cloneName,
+            ClassData = dataSource,
             CapturedSkillCount = capturedClass?.Skills.Count ?? 0,
             CapturedSamples = capturedClass?.SamplesObserved ?? 0,
             Archetype = archetype,

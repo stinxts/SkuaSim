@@ -557,6 +557,7 @@ public sealed class SimulationRunner
                     : $"enabled but not found ({ctx.CalendarPath})"
                 : null,
             CalendarBoosts = ctx.World.CalendarBoostLog.ToList(),
+            ClassData = [.. ctx.World.ClassDataLog.Select(l => new ClassDataLine(l.Class, l.Source.FromSampler, l.Source.Description))],
             ServersInfo = ctx.ServersUsed ? ctx.ServersInfo : null
         };
     }

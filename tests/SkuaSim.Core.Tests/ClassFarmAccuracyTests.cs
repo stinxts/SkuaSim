@@ -33,7 +33,7 @@ internal static class ClassFarmAccuracyTests
             { "Farm Bencher": { "Base": { "skillUseMode": "UseIfAvailable", "skillTimeout": 100, "skills": [ { "skillId": 2 } ] },
                                 "Farm": { "skillUseMode": "UseIfAvailable", "skillTimeout": 100, "skills": [ { "skillId": 1 } ] } } }
             """);
-        ClassAccuracy.FarmResult Compare(int maxTargets) => ClassAccuracy.CompareFarm(Database(maxTargets), dir, runner, rotations: [rotations]);
+        ClassAccuracy.FarmResult Compare(int maxTargets) => ClassAccuracy.CompareFarm(Database(maxTargets), dir, runner, rotations: [rotations], legacyRooms: true);
 
         var single = Compare(1);
         Assert(single.Rows.Count == 1 && single.Rows[0].WeaponId == 991, $"Only the clean room counts: {string.Join("; ", single.Rows.Select(r => r.WeaponId))}");
@@ -250,7 +250,7 @@ internal static class ClassFarmAccuracyTests
         Console.WriteLine("72. Testing the measured auto attack pace when the captured cooldown contradicts it...");
         var rotations = Path.Combine(dir, "UserAdvancedSkills.json");
         double Autos(int cooldown, int interval, int count) =>
-            ClassAccuracy.CompareFarm(Database(1, cooldown, interval, count), dir, runner, rotations: [rotations], waitsForRespawn: false).Rows[0].Uses[0];
+            ClassAccuracy.CompareFarm(Database(1, cooldown, interval, count), dir, runner, rotations: [rotations], legacyRooms: true, waitsForRespawn: false).Rows[0].Uses[0];
 
         // The kill-free buckets hold 330 auto attacks in 72 windows: one per 2,182 ms, 27.5 a minute.
         var measured = Autos(200, 2000, 100);
@@ -287,7 +287,7 @@ internal static class ClassFarmAccuracyTests
             var cls = db.Classes["Farm Bencher"];
             cls.SkillCombatByProfile[Gear + "|I991"].Ping = Ping(270, 200);
             cls.BenchRooms!["icestormunder|r2|4019|w991"].Ping = Ping(roomSamples, 400);
-            return ClassAccuracy.CompareFarm(db, dir, runner, rotations: [rotations], ping: new(AtCapture: true)).Rows.Single();
+            return ClassAccuracy.CompareFarm(db, dir, runner, rotations: [rotations], legacyRooms: true, ping: new(AtCapture: true)).Rows.Single();
         }
         var own = Row(150);
         var thin = Row(CapturePing.MinSamples - 1);

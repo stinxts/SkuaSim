@@ -2,12 +2,15 @@ using System.Globalization;
 using System.Text;
 using Newtonsoft.Json;
 using SkuaSim.Collector.Models;
+using SkuaSim.Core.World;
 
 namespace SkuaSim.Core.Runtime;
 
 /// <summary>
 /// <c>skuasim class-kpm</c>: kills per minute of every captured class against the packs of the class sampler's test rooms
-/// (docs/research/2026-12-16_kpm_and_guides.md section 0), straight from <c>Classes[name].BenchRooms</c>; no simulation runs.
+/// (docs/research/2026-12-16_kpm_and_guides.md section 0), straight from the rooms of the sampler's own phases
+/// (<see cref="CapturedClassProfile.SamplerByPhase"/>: <c>farm-*</c> for the packs, <c>solo</c> for the DPS); no simulation runs. A class
+/// without sampler data is only listed. <c>--legacy-rooms</c> reads <c>Classes[name].BenchRooms</c> instead: anybody's fights in those cells.
 /// A column is a pack: monster max HP x monsters in the cell (counted from the captured map, not from constants).
 /// </summary>
 public static class ClassKpmTable
@@ -15,7 +18,7 @@ public static class ClassKpmTable
     /// <summary>Entries with fewer 10-second windows are left out (too short to trust).</summary>
     public const int MinWindows = 10;
 
-    /// <summary>An entry whose own damage is under this multiple of the monsters' HP is a shared kill (others did the damage).</summary>
+    /// <summary>A legacy entry whose own damage is under this multiple of the monsters' HP is a shared kill (others did the damage); the sampler fights alone.</summary>
     public const double MinOverkill = 1.0;
 
     /// <summary>The last, unfinished window of a phase is never stored (17 of 18), so windows x 10 s overstate the time by 180/170.</summary>
@@ -51,6 +54,15 @@ public static class ClassKpmTable
         /// <summary>Bench entries with kills in a cell of fewer than <see cref="MinPackMonsters"/> monsters: not a pack, no column.</summary>
         public int ExcludedSingleTarget { get; set; }
         public int Classes => Rows.Count;
+
+        /// <summary>The rooms came from the class totals (<c>--legacy-rooms</c>).</summary>
+        public bool LegacyRooms { get; init; }
+
+        /// <summary>Classes without any sampler data.</summary>
+        public List<string> NoSamplerData { get; init; } = new();
+
+        /// <summary>Sampler phases where the character only auto attacked (<see cref="SamplerView.StoppedPhases"/>): shown, but no measure of the class.</summary>
+        public List<string> StoppedPhases { get; init; } = new();
     }
 
     private sealed record Entry(string Class, string Map, string Cell, int MonId, int Weapon, CapturedBenchRoom Room);
@@ -65,10 +77,13 @@ public static class ClassKpmTable
         return null;
     }
 
-    public static Result Build(GameDatabase db)
+    public static Result Build(GameDatabase db, bool legacyRooms = false)
     {
+        // A sampler phase also holds the room the character came from, without a result.
+        static IEnumerable<KeyValuePair<string, CapturedBenchRoom>> SamplerRooms(CapturedClassProfile cls) => SamplerView.PhasesWithData(cls)
+            .Where(p => p.Key == SamplerView.SoloPhase || SamplerView.IsFarmPhase(p.Key)).SelectMany(p => p.Value.BenchRooms ?? new()).Where(r => r.Value.Hits > 0);
         var entries = db.Classes
-            .SelectMany(c => (c.Value.BenchRooms ?? new()).Select(r => Parse(c.Key, r.Key, r.Value)))
+            .SelectMany(c => (legacyRooms ? c.Value.BenchRooms ?? new() : SamplerRooms(c.Value)).Select(r => Parse(c.Key, r.Key, r.Value)))
             .Where(e => e != null).Select(e => e!).ToList();
 
         var excluded = new Dictionary<Column, (int, int)>();
@@ -89,7 +104,7 @@ public static class ClassKpmTable
                 else dps.GetOrAdd(e.Class).Add(f.WindowDamageSum / (f.Windows * 10.0));
                 continue;
             }
-            if (f.Fights <= 0 || e.Room.MonsterMaxHP <= 0)
+            if (f.Fights <= 0 && (legacyRooms || f.Windows == 0) || e.Room.MonsterMaxHP <= 0) // alone in the room, no kill is a result: 0 KPM
                 continue;
             if (cellMonsters.Count == 0)
             {
@@ -107,7 +122,7 @@ public static class ClassKpmTable
             excluded[key] = (few, shared);
             if (f.Windows < MinWindows) { excluded[key] = (few + 1, shared); continue; }
             var overkill = f.HpMaxSum > 0 ? (f.HpMaxKnown == f.Fights ? f.OwnDamageSum : f.OwnDamageOnKnownHpMax) / (double)f.HpMaxSum : 0;
-            if (overkill < MinOverkill) { excluded[key] = (few, shared + 1); continue; }
+            if (legacyRooms && overkill < MinOverkill) { excluded[key] = (few, shared + 1); continue; }
             if (!perColumn.TryGetValue(key, out var byClass))
                 perColumn[key] = byClass = new(StringComparer.OrdinalIgnoreCase);
             byClass.GetOrAdd(e.Class).Add((f.Fights * 60.0 / (f.Windows * 10.0) * WindowTimeFactor, overkill));
@@ -141,6 +156,9 @@ public static class ClassKpmTable
         return new Result
         {
             Columns = columns,
+            LegacyRooms = legacyRooms,
+            NoSamplerData = legacyRooms ? [] : [.. db.Classes.Where(c => SamplerView.PhasesWithData(c.Value).Count == 0).Select(c => c.Key).Order(StringComparer.Ordinal)],
+            StoppedPhases = legacyRooms ? [] : [.. db.Classes.OrderBy(c => c.Key, StringComparer.Ordinal).SelectMany(c => SamplerView.StoppedPhases(c.Value).Select(p => $"{c.Key} {p}"))],
             Rows = rows,
             Correlation = correlation,
             Excluded = columns.ToDictionary(c => c, c => excluded.GetValueOrDefault(c)),
@@ -220,12 +238,17 @@ public static class ClassKpmTable
         var sb = new StringBuilder();
         sb.AppendLine("# Class kills per minute (KPM) from captured data");
         sb.AppendLine();
-        sb.AppendLine($"Source: `Classes[name].BenchRooms` of {dataLabel}; no simulation. {r.Classes} classes.");
+        sb.AppendLine($"Source: {(r.LegacyRooms ? "legacy rooms, `Classes[name].BenchRooms`" : "the class sampler's phases, `Classes[name].SamplerByPhase[solo, farm-*].BenchRooms`")} of {dataLabel}; no simulation. {r.Classes} classes.");
         sb.AppendLine();
+        if (r.NoSamplerData.Count > 0)
+            sb.AppendLine($"No sampler data, {r.NoSamplerData.Count} classes (left out, never taken from group data): {string.Join(", ", r.NoSamplerData)}.").AppendLine();
+        if (r.StoppedPhases.Count > 0)
+            sb.AppendLine($"Unusable, {r.StoppedPhases.Count} phases: the character only auto attacked in the game, its skills did not run, so the value below is too low. Sample them again: {string.Join("; ", r.StoppedPhases)}.").AppendLine();
         sb.AppendLine("- KPM = fights x 60 / (windows x 10 s) x 170/180 (the last, unfinished window of a phase is never stored). DPS = window damage / (windows x 10 s). Overkill = own damage / HP of the dead monsters.");
-        sb.AppendLine($"- Left out, and counted per column below: entries with fewer than {MinWindows} windows, and entries with overkill under {MinOverkill.ToString("0.0", ci)} (shared kills: others did the damage). With several weapons the median is shown and `n` is their number.");
+        sb.AppendLine($"- Left out, and counted per column below: entries with fewer than {MinWindows} windows{(r.LegacyRooms ? $", and entries with overkill under {MinOverkill.ToString("0.0", ci)} (shared kills: others did the damage)" : "; the sampler fights alone, so there are no shared kills and a room without a kill counts as 0 KPM")}. With several weapons the median is shown and `n` is their number.");
         sb.AppendLine("- Monsters per column, race and respawn come from the captured map (`Maps`), not from constants.");
-        sb.AppendLine("- The old /classhall rooms (`r4e`, `r4d`, `r4f`, `r4g`) mix weapons and did not remove boosts; the new rooms (`icestormunder`, sampler v5) have no boosts and race None.");
+        if (r.LegacyRooms)
+            sb.AppendLine("- The old /classhall rooms (`r4e`, `r4d`, `r4f`, `r4g`) mix weapons and did not remove boosts; the new rooms (`icestormunder`, sampler v5) have no boosts and race None.");
         sb.AppendLine("- Race bonuses: Chaos Slayer classes against the Chaos packs and Dragonslayers against the Dragonkin Testing Dummy (single-target DPS) may be inflated.");
         sb.AppendLine("- A class that stalls (pauses of 10 s or more are not in the windows) looks better than it is.");
         sb.AppendLine();
@@ -263,10 +286,10 @@ public static class ClassKpmTable
         return sb.ToString();
     }
 
-    public static int Run(string gameDataPath, string? onlyClass, string? outPath)
+    public static int Run(string gameDataPath, string? onlyClass, string? outPath, bool legacyRooms = false)
     {
         var db = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(gameDataPath))!;
-        var md = Render(Build(db), onlyClass, $"`{Path.GetFileName(Path.GetDirectoryName(gameDataPath))}/{Path.GetFileName(gameDataPath)}`");
+        var md = Render(Build(db, legacyRooms), onlyClass, $"`{Path.GetFileName(Path.GetDirectoryName(gameDataPath))}/{Path.GetFileName(gameDataPath)}`");
         if (outPath != null)
         {
             File.WriteAllText(Path.GetFullPath(outPath), md);

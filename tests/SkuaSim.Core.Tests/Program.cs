@@ -85,6 +85,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "samplerview") // the class sampler's data in the simulator only (93-95)
+            {
+                SamplerViewTests.Run(installation, runner, tempDir);
+                return 0;
+            }
+
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
             TestSessionPauseResumeAndLiveSnapshot(runner, tempDir);
@@ -145,6 +151,7 @@ internal static class CoreTests
             SkillRangeScriptTests.Run(installation, runner, tempDir);
             PingTests.Run(installation, tempDir);
             RelicOfChaosScriptTests.Run(installation, runner, tempDir);
+            SamplerViewTests.Run(installation, runner, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -858,6 +865,11 @@ internal static class CoreTests
         }
         """);
 
+        // ArchPaladin heals with skill 2. Auto attacks alone heal it only in group data, where other players' heals count as its own.
+        var healScript = Path.Combine(tempDir, "HealBot.cs");
+        File.WriteAllText(healScript, File.ReadAllText(combatScript).Replace("class CombatBot", "class HealBot")
+            .Replace("bot.Map.Join", "bot.Skills.LoadAdvanced(\"2\", 250, Skua.Core.Models.Skills.SkillUseMode.UseIfAvailable);\n        bot.Skills.Start();\n        bot.Map.Join"));
+
         Scenario BuildCombatScenario(string cls, int level, int enhPat) => new()
         {
             Name = $"{cls} Arena Test",
@@ -886,7 +898,7 @@ internal static class CoreTests
 
         var ynr1 = runner.Run(new SimulationRunOptions { ScriptPath = combatScript, Scenario = BuildCombatScenario("Yami no Ronin", 80, 3) });
         var ynr2 = runner.Run(new SimulationRunOptions { ScriptPath = combatScript, Scenario = BuildCombatScenario("Yami no Ronin", 80, 3) });
-        var ap = runner.Run(new SimulationRunOptions { ScriptPath = combatScript, Scenario = BuildCombatScenario("ArchPaladin", 80, 9) });
+        var ap = runner.Run(new SimulationRunOptions { ScriptPath = healScript, Scenario = BuildCombatScenario("ArchPaladin", 80, 9) });
 
         Assert(ynr1.Outcome == SimulationOutcome.Completed && ap.Outcome == SimulationOutcome.Completed, "Combat test did not complete");
         // Dodge from the client stat model (above the 0.04 base); the archetype's invented +0.55 dodge passive is gone.
