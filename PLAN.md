@@ -360,9 +360,14 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      `farm-trygve` Chaos Shaper, Chrono Assassin, Exalted Harbinger, Flame Dragon Warrior, Immortal Chronomancer, Yami no Ronin, and Bard (no skills for about half of the time; Arachnomancer was fine);
      `farm-towerofdoom10` Chrono DataKnight, Dark Legendary Hero, Exalted Soul Cleaver, Hollowborn Vindicator, Legion SwordMaster Assassin, Lycan,
      Master Ranger, Mythic Elemental Warrior, Naval Commander; `farm-revenant` Phantasm Chronomancer, The Collector; `hard` Doom Metal Necro;
-     ShadowStalker of Time all phases; the classes without sampler data that the user owns.
-   - **Next in the simulator:** the mana model (handed to MoonLord, Opus, 2026-12-24; 16 classes use under 80 % of their real skills on the dummy: The Collector 0.42, Legion Revenant 0.48,
-     Naval Commander 0.56; Scion of Flames in the farm rooms 0.19-0.35 of the real KPM); then deaths (rooms with deaths are 37 % off on average, others 12 %).
+     and the 3 phases of the night run above. Rerun with 6.3 since 2026-12-24 10:31.
+   - **Skill use fixed 2026-12-24 (MoonLord, Opus; merged; Core tests 104-107, `SKUASIM_CORE_ONLY=skills`):** the rotation always advances (Skua's code that would keep
+     an entry on cooldown never runs), WaitForCooldown gives up after `SkillTimeout` looks, captured mana gains and costs, haste proven by the skill uses, Scion of
+     Flames' target aura. Frozen data of 2026-12-23, `--ping capture`: DPS 4 / 6.5 % (108 fights); farm KPM 8.4 / 16.7 % (413 rooms, 11 more than 2x off, 311 too fast);
+     out of sample farm 10.1 / 18.9 %, hard 14.7 / 27.7 %. Reports: `data/reports/skills-2026-12-24`. Known rest: The Collector 1.27 of its real DPS, Martial Artist's mana,
+     LightCaster and ArchFiend (about 0.78), rooms with deaths. The computed max HP is far below the real one for some classes (Doom Metal Necro 3,220 of 6,880).
+   - **User decision 2026-12-24: approximate AQW by slowing the simulator down.** 100 % precision is not possible, so the remaining gap (the simulator is too fast) is
+     closed with a delay taken from the captured data, no longer by looking for every cause. This replaces the "no tuning factor" rule.
    - **Collector (open, low priority):** 49 of 113 classes have no `StatsByProfile` in any sampler phase (all 49 have class-level stats). Likely cause (read in the code,
      not tested): when the gear signature changes after the server's stat packet, `NoteGearContextLocked` waits for another full stat packet, which only the next equip brings.
      *1.16.1 checked with the night run of 2026-12-24:* deaths are counted and private rooms recognized; 113 classes now have all 7 phases.

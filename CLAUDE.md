@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|specs|tiers|sharing|kpm|farm|range|ping|relic runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|tiers|sharing|kpm|farm|range|ping|relic runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -31,13 +31,13 @@ dotnet run --project src\SkuaSim.UI
   `script` + `asserts` as a regression suite (`Runtime/ScenarioAssertions.cs`, Core test 22).
 - `skuasim class-accuracy [--class X] [--holdout] [--out file.md]` compares each class's simulated DPS and skill uses with its
   real fights from the class sampler (`Runtime/ClassAccuracy.cs`, `World/SamplerView.cs`; `--legacy-rooms` = the old rooms). Run it after any
-  combat change, always on frozen data (`--gamedata`): baseline 2026-12-23 (`data\reports\frozen-2026-12-23\gamedata.json`) is 5 % median and
-  9.9 % mean DPS error (each fight is the average of 5 fixed seeds, about 5-10 min per run).
+  combat change, always on frozen data (`--gamedata`) with `--ping capture`: baseline 2026-12-24 (`data\reports\frozen-2026-12-23\gamedata.json`) is 4 % median and
+  6.5 % mean DPS error (each fight is the average of 5 fixed seeds, about 5-10 min per run).
 - **Kills per minute (KPM) is the main metric, DPS the second** (user decision 2026-12-16; `World/KpmTracker.cs`, `Runtime/SimulationReport.cs`).
   `skuasim class-kpm` prints the captured KPM and DPS per class (`Runtime/ClassKpmTable.cs`; shared kills left out). `skuasim class-accuracy --farm`
-  compares the sampler's farm rooms with the simulator in KPM (`Runtime/ClassAccuracy.Farm.cs`), `--farm --hard` the hard boss: farm 9.7 % median and
-  18.2 % mean error, 14 of 413 rooms more than 2x off (same data). `--out-of-sample` hides the compared room: farm 11.9 / 20.3 %, hard 11.0 / 16.3 % DPS.
-  Judge a change by this one too. No tuning factor: find the cause (PLAN item 19).
+  compares the sampler's farm rooms with the simulator in KPM (`Runtime/ClassAccuracy.Farm.cs`), `--farm --hard` the hard boss: farm 8.4 % median and
+  16.7 % mean error, 11 of 413 rooms more than 2x off, 311 too fast (same data). `--out-of-sample` hides the compared room: farm 10.1 / 18.9 %, hard 14.7 / 27.7 % KPM.
+  Judge a change by this one too. User decision 2026-12-24: no more chase for exact causes; the simulator is slowed down to come close to the real pace (PLAN item 19).
 - `skuasim bug-report <diagnostic.json>` runs a diagnostic made in Skua by `tools\skua\SkuaSim_Diagnostic.cs` and writes the
   filled `docs\BUG_REPORT_TEMPLATE.md` (`Runtime/BugReportWriter.cs`). Core test 26 runs that Skua script inside the
   simulator, so a change to it must keep compiling against the real Skua DLLs and must never write the character name
