@@ -1025,13 +1025,13 @@ internal static class ClassSampleTests
             ["startUtc"] = "2025-12-22T10:00:00Z", ["endUtc"] = "2025-12-22T10:05:00Z"
         };
         var all = Farms.Prepend("solo").Append("hard").Append("regen").ToArray();
-        // The 22 phases of PLAN item 19 and the director's data query, 2026-12-24 (class spelling of class_sample_progress.json).
+        // The 22 phases without skills in the Collector's data of 2026-12-24 (class spelling of class_sample_progress.json).
         var expected = new Dictionary<string, string>
         {
             ["Vindicator Of They"] = "farm-icestormunder", ["Doom Metal Necro"] = "hard",
             ["Phantasm Chronomancer"] = "farm-revenant", ["The Collector"] = "farm-revenant", ["ShadowStalker of Time"] = "farm-revenant"
         };
-        foreach (var c in new[] { "Chaos Shaper", "Chrono Assassin", "Exalted Harbinger", "Flame Dragon Warrior", "Immortal Chronomancer", "Yami no Ronin", "Arachnomancer" })
+        foreach (var c in new[] { "Chaos Shaper", "Chrono Assassin", "Exalted Harbinger", "Flame Dragon Warrior", "Immortal Chronomancer", "Yami no Ronin", "Bard" })
             expected[c] = "farm-trygve";
         foreach (var c in new[] { "Chrono DataKnight", "Dark Legendary Hero", "Exalted Soul Cleaver", "Hollowborn Vindicator", "Legion SwordMaster Assassin", "Lycan", "Master Ranger", "Mythic Elemental Warrior", "Naval Commander", "TimeKeeper" })
             expected[c] = "farm-towerofdoom10";

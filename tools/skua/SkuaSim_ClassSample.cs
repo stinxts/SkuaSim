@@ -404,14 +404,15 @@ public class SkuaSimClassSample
                              || (bool?)record?["weaponBoosted"] == true || (int?)record?["weaponRange"] > MaxRange);
 
     /// <summary>
-    /// The phases of 2026-12-22 to 24 that version 6.2 saved as done although only the auto attack went on (at most one skill use in
-    /// the Collector's data): the rotation was started while the one before it still ended (<see cref="SkillStopSeconds"/>).
+    /// The phases version 6.2 saved as done although the skills were missing in the Collector's data (2026-12-24): at most one skill
+    /// use in the whole phase, or for Bard no skills in about half of the time of its 4 runs together. The rotation was started
+    /// while the one before it still ended (<see cref="SkillStopSeconds"/>).
     /// </summary>
     private static readonly HashSet<string> NoSkills62 = new(StringComparer.OrdinalIgnoreCase)
     {
         "Vindicator Of They/farm-icestormunder",
         "Chaos Shaper/farm-trygve", "Chrono Assassin/farm-trygve", "Exalted Harbinger/farm-trygve", "Flame Dragon Warrior/farm-trygve",
-        "Immortal Chronomancer/farm-trygve", "Yami no Ronin/farm-trygve", "Arachnomancer/farm-trygve",
+        "Immortal Chronomancer/farm-trygve", "Yami no Ronin/farm-trygve", "Bard/farm-trygve",
         "Chrono DataKnight/farm-towerofdoom10", "Dark Legendary Hero/farm-towerofdoom10", "Exalted Soul Cleaver/farm-towerofdoom10",
         "Hollowborn Vindicator/farm-towerofdoom10", "Legion SwordMaster Assassin/farm-towerofdoom10", "Lycan/farm-towerofdoom10",
         "Master Ranger/farm-towerofdoom10", "Mythic Elemental Warrior/farm-towerofdoom10", "Naval Commander/farm-towerofdoom10",
