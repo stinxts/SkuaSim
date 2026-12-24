@@ -91,7 +91,7 @@ internal static class CoreTests
                 return 0;
             }
 
-            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "skills") // the skill executor and the captured mana only (36, 37, 54, 101-104)
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "skills") // the skill executor and the captured mana only (36, 37, 54, 104-107)
             {
                 TestRealCooldownsAndMana(runner, tempDir);
                 TestAutoAttackAfterSkillAurasAndRules(runner, tempDir);

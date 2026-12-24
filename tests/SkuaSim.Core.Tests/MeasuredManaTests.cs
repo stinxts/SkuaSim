@@ -51,12 +51,12 @@ internal static class MeasuredManaTests
     }
 
     /// <summary>
-    /// 102. The sampler's fixed-damage weapon makes a proportional gain look constant, and a gain that fills the pool has no value. Real
+    /// 105. The sampler's fixed-damage weapon makes a proportional gain look constant, and a gain that fills the pool has no value. Real
     /// values of the 2026-12-23 data.
     /// </summary>
     private static void ConstantDamage()
     {
-        Console.WriteLine("102. Testing captured mana behind one constant damage: the class's law for hits without own data...");
+        Console.WriteLine("105. Testing captured mana behind one constant damage: the class's law for hits without own data...");
         bool Near(double value, double expected) => Math.Abs(value - expected) < 0.05 * expected;
 
         // Mage: auto attack 2 at 0.055 and 10 at 0.166 of the own HP; skill 2 (15 mana) 9 at 0.43, its 12 crits of 43 at 1.29 are too few to use.

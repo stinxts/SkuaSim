@@ -5,7 +5,7 @@ using SkuaSim.Core.Runtime;
 using SkuaSim.Core.Scenarios;
 
 /// <summary>
-/// 101. Skua's skill thread (World/SimWorld.Rules.cs): the rotation always advances, WaitForCooldown waits for a skill at most SkillTimeout
+/// 104. Skua's skill thread (World/SimWorld.Rules.cs): the rotation always advances, WaitForCooldown waits for a skill at most SkillTimeout
 /// looks, and its waits go on over a change of target. A fixture class without mana costs, haste or crits.
 /// </summary>
 internal static class SkillExecutorTests
@@ -15,7 +15,7 @@ internal static class SkillExecutorTests
 
     public static void Run(SkuaInstallation installation, string tempDir)
     {
-        Console.WriteLine("101. Testing Skua's skill thread: the rotation advances after a Wait rule, the cooldown wait ends at SkillTimeout, waits outlive the target...");
+        Console.WriteLine("104. Testing Skua's skill thread: the rotation advances after a Wait rule, the cooldown wait ends at SkillTimeout, waits outlive the target...");
         var dir = Path.Combine(tempDir, "skillexecutor");
         Directory.CreateDirectory(dir);
 
@@ -83,16 +83,16 @@ internal static class SkillExecutorTests
         var over = Fight("OverTargets", "UseIfAvailable", 100, """{ "skillId": 1, "rules": [ { "type": "Wait", "timeout": 3000 } ] }""", monsterHp: 50);
         Assert(over[0] >= 10 && over[1] >= 5, $"A wait must outlive the target: {over[1]} uses in {over[0]} auto attacks");
 
-        // 104. Scion of Flames: tgtMax is 1, but an aura of one skill lets every damaging skill reach 3 monsters (2.8 per use in its farm rooms).
+        // 107. Scion of Flames: tgtMax is 1, but an aura of one skill lets every damaging skill reach 3 monsters (2.8 per use in its farm rooms).
         const string Rotation = """{ "skillId": 1 }, { "skillId": 2 }""";
         var single = Fight("OneTarget", "UseIfAvailable", 100, Rotation);
         var singleDamage = damage;
         var aura = Fight("ThreeTargets", "UseIfAvailable", 100, Rotation, firstText: "Applies Transcending Flames for 20 seconds, causing your damaging skills to target up to 3 foes and Flame of Citrinitas to target up to 6 allies.");
         double PerSkill(double total, long[] uses) => (total - 100 * uses[0]) / (uses[1] + uses[2]);
         var ratio = PerSkill(damage, aura) / PerSkill(singleDamage, single);
-        Assert(ratio is > 2.6 and < 3.2, $"104. The aura must let the skills hit three monsters, the auto attack one: {ratio:0.00} times the damage");
+        Assert(ratio is > 2.6 and < 3.2, $"107. The aura must let the skills hit three monsters, the auto attack one: {ratio:0.00} times the damage");
         Fight("AllyText", "UseIfAvailable", 100, Rotation, firstText: "For 20 seconds, Flame of Citrinitas can target up to 6 allies.");
-        Assert(damage == singleDamage, "104. A text about allies must not add targets");
+        Assert(damage == singleDamage, "107. A text about allies must not add targets");
 
         Console.WriteLine($"   OK: in turn {wait[1]}/{wait[2]}, given up {given[1]}/{given[2]}, no limit {patient[1]}/{patient[2]}, over targets {over[1]} uses");
     }

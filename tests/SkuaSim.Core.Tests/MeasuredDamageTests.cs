@@ -71,7 +71,7 @@ internal static class MeasuredDamageTests
 
         var wait = Fight("WaitForCooldown", 991, 1);
         var free = Fight("UseIfAvailable", 991, 1);
-        // Skill 1 has a 3 s cooldown, skill 2 a 12 s one; skillTimeout 200 waits up to 20 s for it (100 looks = 10 s would give it up, test 101). Waiting brings both to the slow skill's pace; moving on lets skill 1
+        // Skill 1 has a 3 s cooldown, skill 2 a 12 s one; skillTimeout 200 waits up to 20 s for it (100 looks = 10 s would give it up, test 104). Waiting brings both to the slow skill's pace; moving on lets skill 1
         // fire about every 3 s.
         Assert(Math.Abs(wait.Uses[1] - wait.Uses[2]) <= 1, $"WaitForCooldown uses the entries in turn: {string.Join("/", wait.Uses)}");
         Assert(free.Uses[1] >= free.Uses[2] * 3, $"UseIfAvailable must not wait for the slow skill: {string.Join("/", free.Uses)}");

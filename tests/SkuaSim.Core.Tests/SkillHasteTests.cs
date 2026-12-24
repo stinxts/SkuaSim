@@ -4,14 +4,14 @@ using SkuaSim.Core.Hosting;
 using SkuaSim.Core.Runtime;
 using SkuaSim.Core.Scenarios;
 
-/// <summary>103. The haste behind the captured pace: the same gear is taken as it is, and the skill intervals prove a least haste.</summary>
+/// <summary>106. The haste behind the captured pace: the same gear is taken as it is, and the skill intervals prove a least haste.</summary>
 internal static class SkillHasteTests
 {
     private const string Gear = "100|R10|W9:100|C9:100|H9:100|K9:100";
 
     public static void Run(SkuaInstallation installation, string tempDir)
     {
-        Console.WriteLine("103. Testing the haste of the captured attack pace...");
+        Console.WriteLine("106. Testing the haste of the captured attack pace...");
         var dir = Path.Combine(tempDir, "skillhaste");
         Directory.CreateDirectory(dir);
         var script = Path.Combine(dir, "Fight.cs");
