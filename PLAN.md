@@ -116,6 +116,14 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    (the research used `Game4000r9.swf`).
 5. **Wiki specs (Skeletron), tracks A3 and A4.** A3 parsers round 2 (conditions, stack consumption, stances/resources,
    procs, summons, lifesteal); A4 hand-checked specs, captured classes first, plus the 3 partial catalog pages.
+   *A3 done (Skeletron, merged 2026-12-23; Core test 100, `SKUASIM_CORE_ONLY=specs`):* 1,587 of 7,183 sentence entries read, 396 partial (before 1,042 and 251);
+   captured classes 889 and 240 (before 551 and 142). The new readings are in `PendingEffects`, which the simulator does not read yet. No lifesteal,
+   stance change or event trigger could be read whole: they go to A4. The director read 70 random new readings against the text: no new error.
+   - After P6-P7: regenerate `data\aqw_class_specs.json` (`skuasim class-specs census`); two Abyssal Angel buffs move from the monster to the player.
+   - Then MoonLord simulates `PendingEffects`, conditions and procs first, with `class-accuracy` before and after (measured damage already holds much of it).
+   - A4 order: largest KPM error first, input `docs/research/2026-12-23_class_specs_a4_queue.md`.
+   - Known limit (since A2): `StatMod.PerStack` = false also when the text does not say whether a stacking aura's bonus is per stack
+     (27 auras in `Effects`, 14 in `PendingEffects`, e.g. Kathool Adept's Feeding). Make "not stated" its own value before simulating them.
 6. **Class fidelity against captured fights (MoonLord), after 1-3.** Every class with sampler data (item 3: 95 classes) is simulated
    and compared with its own captured fights: damage per skill, mana, auras, single target and groups. The largest gaps are
    fixed first. Classes without captured data are not test targets.
