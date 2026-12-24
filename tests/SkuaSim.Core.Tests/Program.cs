@@ -27,9 +27,30 @@ internal static class CoreTests
             throw new Exception("Assertion failed: " + message);
     }
 
+    /// <summary>
+    /// A suite that was killed leaves its folder (up to 900 MB) behind: removes this suite's own folders that nobody wrote to for 24 hours,
+    /// by their exact name. What cannot be deleted stays.
+    /// </summary>
+    private static void DeleteAbandonedTempFolders()
+    {
+        try
+        {
+            foreach (var folder in new DirectoryInfo(Path.GetTempPath()).EnumerateDirectories("skuasim_core_test_*").ToList())
+                try
+                {
+                    if (System.Text.RegularExpressions.Regex.IsMatch(folder.Name, @"\Askuasim_core_test_[0-9a-f]{32}\z") && folder.LinkTarget == null &&
+                        folder.CreationTimeUtc < DateTime.UtcNow.AddHours(-24) && folder.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-24))
+                        folder.Delete(recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static int RunAll(SkuaInstallation installation)
     {
+        DeleteAbandonedTempFolders();
         var tempDir = Path.Combine(Path.GetTempPath(), $"skuasim_core_test_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         var startDir = Directory.GetCurrentDirectory();
