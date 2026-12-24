@@ -345,6 +345,21 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      *Rerun checked 2026-12-23: 108 of 119 classes have all 7 phases, ShadowStalker of Time only about 2 min of solo, 10 classes none; no other
      player or ally aura in any phase. P6-P7 handed to MoonLord (Opus) the same day. The death and private-room counters of 1.16.0 are wrong
      (always 0 and always 100 %), fixed in 1.16.1; for the deaths of this run use `class_sample_progress.json` (20 classes died in `hard`).*
+     *P6-P7 built by MoonLord, reviewed and merged 2026-12-23 (`World/SamplerView.cs`, Core tests 93-95, `SKUASIM_CORE_ONLY=samplerview`): the phases stay apart.
+     Each monster takes the hits of the phase with the closest fight length (monster HP, scaled by the character's damage); attack pace, haste and hit
+     variation come from the kill-free `solo` phase, mana from all phases together. Order of sources: own sampler data, a wiki clone's sampler data, own group
+     data (each with its report line). `class-accuracy`/`class-kpm` read the sampler's rooms (`--legacy-rooms` = the old ones; new `--farm --hard`, `--out-of-sample`).
+     Frozen data of 2026-12-23: single target 5 % median, 9.9 % mean DPS error (108 fights; 7 / 11.4 % without ping); farm 9.7 / 18.2 % KPM error (413 rooms,
+     14 more than 2x off, 279 too fast). Out of sample: farm 11.9 / 20.3 % KPM, hard 11.0 / 16.3 % DPS (89 classes).*
+   - **Sampler fix before the rerun (open):** in 18 phases the rotation stopped after one skill at most and only the auto attack went on; the progress file
+     says "done" because the stall check looks at damage only. Cause unknown: 16 of the 18 had deaths (102 of the 410 good farm rooms did), but whether a death stops the skills or the missing skills cause the deaths is open. To sample again after the fix:
+     `farm-trygve` Chaos Shaper, Chrono Assassin, Exalted Harbinger, Flame Dragon Warrior, Immortal Chronomancer, Yami no Ronin, and Arachnomancer (5 windows);
+     `farm-towerofdoom10` Chrono DataKnight, Dark Legendary Hero, Exalted Soul Cleaver, Hollowborn Vindicator, Legion SwordMaster Assassin, Lycan,
+     Master Ranger, Mythic Elemental Warrior, Naval Commander; `farm-revenant` Phantasm Chronomancer, The Collector; `hard` Doom Metal Necro;
+     ShadowStalker of Time all phases; the classes without sampler data that the user owns.
+   - **Next in the simulator (open):** the mana model (16 classes use under 80 % of their real skills on the dummy: The Collector 0.42, Legion Revenant 0.48,
+     Naval Commander 0.56; Scion of Flames in the farm rooms 0.19-0.35 of the real KPM); then deaths (rooms with deaths are 37 % off on average, others 12 %).
+   - **Collector (open):** 46 classes have no `StatsByProfile` in any sampler phase; the filter after a gear change drops the snapshots.
    - To look at with the first data: in icestormunder Blaze Binder, StoneCrusher, Lord of Order and Dragon of Time explain only 25-42 % of the HP lost.
 
 20. **Ping simulation (asked by the user 2026-12-16; MoonLord, Opus).** The simulator has no network delay; the user plays with about 300 ms.
