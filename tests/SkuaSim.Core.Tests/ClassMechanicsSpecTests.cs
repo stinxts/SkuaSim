@@ -34,6 +34,7 @@ internal static class ClassMechanicsSpecTests
             new HpPercent { Who = SpecTarget.Target, Op = "lt", Percent = new Magnitude { Value = 50, Unit = "%" } },
             new ManaAmount { Op = "ge", Amount = new Magnitude { Value = 20, Unit = "mana" } },
             new InStance { Name = "Gunslinger Stance" },
+            new TargetRace { Race = "Undead" },
             new ResourceAmount { Resource = "ammo", Op = "ge", Amount = new Magnitude { Value = 1 } },
             new ComboOrder { Previous = ["slot:1", "slot:2"] },
             new OnEvent { Event = "autoAttack" },
@@ -67,6 +68,8 @@ internal static class ClassMechanicsSpecTests
             new StanceChange { Name = "Gunslinger Stance", Group = "stance" },
             new ResourceChange { Resource = "ammo", Mode = "reload", Max = new Magnitude { Value = 6 } },
             new Summon { Name = "Familiar", Order = 2, Effects = Leaf() },
+            new HitRule { CanMiss = false, Crit = "always", DamageBonus = new Magnitude { Value = 100, Unit = "%" } },
+            new AuraDetail { AuraNames = ["Burn", "Bang"], Duration = quote },
             new Unmodelled { Text = "Untranslatable." }
         };
         effects.AddRange(predicates.Select(p => new Conditional { When = p, Then = Leaf(), Else = [new DirectDamage()] }));
@@ -80,7 +83,7 @@ internal static class ClassMechanicsSpecTests
                     Id = "test", Name = "Test", Status = SpecStatus.Hand,
                     Members = [new ClassSpecMember { Slug = "test", Name = "Test", Url = "u", ContentSha256 = "abc" }],
                     Aliases = [new ClassAlias { Name = "Legendary Test", Url = "u", Quote = "Previously called" }],
-                    Skills = [new SkillSpec { Name = "Hit", Slot = 1, RankNeeded = 1, ManaCost = quote, Cooldown = quote, Targets = new Magnitude { Value = 1 },
+                    Skills = [new SkillSpec { PendingEffects = [new HpCost { PerTarget = true }], Name = "Hit", Slot = 1, RankNeeded = 1, ManaCost = quote, Cooldown = quote, Targets = new Magnitude { Value = 1 },
                         Type = "Physical", WeaponDamagePercent = new Magnitude { Value = 105, Unit = "%", Source = SpecSource.Packet }, Effects = effects,
                         Sentences = [new SpecSentence { Id = "s1", Field = "description", Text = "Hit.", Status = SpecStatus.Hand, Pages = ["test"] }] }],
                     Effects = [new OverTime { Kind = "hot", Target = SpecTarget.Self }]
@@ -90,6 +93,7 @@ internal static class ClassMechanicsSpecTests
 
         var json1 = file.ToJson();
         var back = JsonSerializer.Deserialize<ClassSpecsFile>(json1, ClassSpecsFile.JsonOptions)!;
+        Check(back.Specs[0].Skills[0].PendingEffects is [HpCost { PerTarget: true }], "effects the simulator does not read yet round-trip apart from the others");
         Check(back.ToJson() == json1, "serialize -> deserialize -> serialize gives the same JSON");
 
         // Every effect and predicate type of the closed set is present after the round-trip, with its own type.
@@ -112,10 +116,10 @@ internal static class ClassMechanicsSpecTests
         var backEffects = Walk(back.Specs[0].Skills[0].Effects.Concat(back.Specs[0].Effects)).ToList();
         var effectTypes = typeof(SpecEffect).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(SpecEffect)) && !t.IsAbstract).ToList();
         var predicateTypes = typeof(SpecPredicate).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(SpecPredicate)) && !t.IsAbstract).ToList();
-        Check(effectTypes.Count == 17 && effectTypes.All(t => backEffects.Any(e => e.GetType() == t)),
+        Check(effectTypes.Count == 19 && effectTypes.All(t => backEffects.Any(e => e.GetType() == t)),
             "every effect type survives the round-trip: missing " + string.Join(", ", effectTypes.Where(t => backEffects.All(e => e.GetType() != t)).Select(t => t.Name)));
         var backPredicates = backEffects.OfType<Conditional>().SelectMany(c => WalkP(c.When)).ToList();
-        Check(predicateTypes.Count == 12 && predicateTypes.All(t => backPredicates.Any(p => p.GetType() == t)),
+        Check(predicateTypes.Count == 13 && predicateTypes.All(t => backPredicates.Any(p => p.GetType() == t)),
             "every predicate type survives the round-trip: missing " + string.Join(", ", predicateTypes.Where(t => backPredicates.All(p => p.GetType() != t)).Select(t => t.Name)));
 
         // Unknown stays unknown, tier words stay words, provenance survives.

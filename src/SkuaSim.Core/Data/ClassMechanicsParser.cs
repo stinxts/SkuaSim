@@ -16,7 +16,7 @@ namespace SkuaSim.Core.Data;
 /// words such as "more"). The parser never reads the clock and walks specs, members and texts in file order, so the
 /// same census and catalog always give the same file.
 /// </summary>
-public static class ClassMechanicsParser
+public static partial class ClassMechanicsParser
 {
     public const string Round = "A2 round 1";
 
@@ -273,10 +273,14 @@ public static class ClassMechanicsParser
     // Clauses (context free) and their application (with the sentence/text context)
     // ------------------------------------------------------------------------------------------------------------
 
-    private abstract record Clause;
+    private abstract record Clause
+    {
+        /// <summary>"you and up to N allies" (round 2 only).</summary>
+        public double? MaxAllies { get; init; }
+    }
     private sealed record StatClause(List<(string Stat, double Value)> Mods, string? Who, double? Duration, bool PerStack, string? ForWhom,
         bool Elided = false) : Clause;
-    private sealed record AuraClause(string Name, string? To, double? Duration) : Clause;
+    private sealed record AuraClause(string Name, string? To, double? Duration, double? Stacks = null) : Clause;
     private sealed record StunClause(string? Who, double? Duration) : Clause;
     private sealed record OverTimeClause(string Kind, string? Tier, double? Duration, double? Tick, string? To) : Clause;
     private sealed record DurationClause(double Seconds, bool Lead) : Clause;
@@ -291,7 +295,7 @@ public static class ClassMechanicsParser
         if (string.IsNullOrWhiteSpace(who)) return null;
         var w = Regex.Replace(who.Trim().ToLowerInvariant(), @"\s+", " ");
         if (w is "their" or "its" or "them" or "it") return Pronoun;
-        if (w is "your" or "your own" or "you" or "yourself" or "self" or "the caster" or "caster") return SpecTarget.Self;
+        if (w is "your" or "your own" or "you" or "yourself" or "self" or "the caster" or "caster" or "the caster's" or "caster's" or "casters" or "the casters") return SpecTarget.Self;
         if (w.Contains("allies", StringComparison.Ordinal))
             return w.StartsWith("you", StringComparison.Ordinal) ? SpecTarget.Party : SpecTarget.Allies;
         if (w.Contains("party", StringComparison.Ordinal)) return SpecTarget.Party;
@@ -393,10 +397,11 @@ public static class ClassMechanicsParser
     /// Splits a sentence into clauses at ", " / " and " / " while " / " but " (outside brackets) and picks the
     /// segmentation that reads the most text, then the fewest clauses (so "Haste and Dodge" stays one stat list).
     /// </summary>
-    private static List<(string Text, Clause? Clause)> Segment(string sentence)
+    private static List<(string Text, Clause? Clause)> Segment(string sentence, Func<string, Clause?>? classify = null, Regex? separator = null)
     {
+        classify ??= Classify;
         var seps = new List<(int Start, int End)>();
-        foreach (Match m in Separator.Matches(sentence))
+        foreach (Match m in (separator ?? Separator).Matches(sentence))
         {
             var before = sentence[..m.Index];
             if (before.Count(c => c == '(') > before.Count(c => c == ')'))
@@ -412,7 +417,7 @@ public static class ClassMechanicsParser
         Clause? Seg(int i, int j)
         {
             if (!cache.TryGetValue((i, j), out var c))
-                cache[(i, j)] = c = Classify(sentence[StartOf(i)..EndOf(j)].Trim());
+                cache[(i, j)] = c = classify(sentence[StartOf(i)..EndOf(j)].Trim());
             return c;
         }
         var best = new (int Read, int Count, int Prev)[n + 1];
@@ -450,6 +455,8 @@ public static class ClassMechanicsParser
         public string? Target;
         public Magnitude? Duration;
         public Magnitude? MaxStacks;
+        public Magnitude? PerApplication;
+        public Magnitude? MaxAllies;
         public readonly List<StatMod> Mods = new();
         public readonly List<string> Flags = new();
         public readonly List<string> Ids = new();
@@ -467,7 +474,20 @@ public static class ClassMechanicsParser
         public bool ManaListItem;
     }
 
-    private sealed class PlaceParser(ClassSpec spec, SkillSpec? skill, List<SpecSentence> sentences,
+    /// <summary>One sentence being read, with the page its values cite.</summary>
+    private sealed class SentenceCtx(SpecSentence entry, WikiClassRecord page)
+    {
+        public SpecSentence Entry { get; } = entry;
+        public string Id => Entry.Id;
+
+        public Magnitude M(double? value, string? unit, string? tier = null) => new()
+        {
+            Value = value, Unit = unit, Tier = tier, Source = SpecSource.Wiki, Url = page.Url, Quote = Entry.Text,
+            RetrievedUtc = page.FetchedUtc, PageSha = page.ContentSha256
+        };
+    }
+
+    private sealed partial class PlaceParser(ClassSpec spec, SkillSpec? skill, List<SpecSentence> sentences,
         Dictionary<string, WikiClassRecord> records, Dictionary<string, HashSet<string>> kinds)
     {
         private readonly Dictionary<string, SpecSentence> _byKey =
@@ -524,18 +544,6 @@ public static class ClassMechanicsParser
             }
             foreach (var p in pending)
                 Emit(p);
-        }
-
-        private sealed class SentenceCtx(SpecSentence entry, WikiClassRecord page)
-        {
-            public SpecSentence Entry { get; } = entry;
-            public string Id => Entry.Id;
-
-            public Magnitude M(double? value, string? unit, string? tier = null) => new()
-            {
-                Value = value, Unit = unit, Tier = tier, Source = SpecSource.Wiki, Url = page.Url, Quote = Entry.Text,
-                RetrievedUtc = page.FetchedUtc, PageSha = page.ContentSha256
-            };
         }
 
         private void Mark(SpecSentence s, string status, params string[] ks)
@@ -690,12 +698,34 @@ public static class ClassMechanicsParser
             var text = ctx.Entry.Text.Trim().TrimEnd('.', '!', ' ');
             if (text.Length == 0 || Blockers.IsMatch(text) || TwoAuras.IsMatch(text))
                 return;
-            var allScope = Regex.IsMatch(text, @"^(?:all|both)\b", Rx);
-            var deferred = new List<(DurationClause Clause, string Text)>();
             var segs = Segment(text);
             if (segs.All(x => x.Clause == null))
                 return;
+            var read = ReadClauses(ctx, text, segs, textDrafts, round2: false);
+            if (read.Effects.Count == 0 && !read.Merged && !textDrafts.Any(d => d.Ids.Contains(ctx.Id)))
+                return;
+            // Unread text that gates what was read ("with a 20% chance to make your target Flinch, stunning them"): reading
+            // the rest alone would state an effect the page does not give unconditionally, so the sentence waits for round 2.
+            if (read.Unread.Any(u => UnreadQualifier.IsMatch(u)) && read.Effects.Count > 0)
+                return;
+            if (read.Unread.Count > 0)
+                read.Effects.Add(new Pending { Effect = new Unmodelled { Text = string.Join(" | ", read.Unread), SentenceIds = [ctx.Id] } });
+            Mark(ctx.Entry, read.Unread.Count == 0 ? SpecStatus.Mapped : SpecStatus.Partial, read.Kinds.ToArray());
+            textDrafts.AddRange(read.Drafts);
+            pending.AddRange(read.Effects);
+        }
 
+        private sealed record ClauseReading(List<Pending> Effects, List<string> Unread, HashSet<string> Kinds, List<AuraDraft> Drafts, bool Merged);
+
+        /// <summary>
+        /// Applies the clauses of one sentence in order. Round 2 (stage A3) also takes the clauses of
+        /// <c>ClassMechanicsParser.Round2.cs</c>, keeps an aura whose holder is not stated (the caller marks it) and never
+        /// touches the effects round 1 wrote.
+        /// </summary>
+        private ClauseReading ReadClauses(SentenceCtx ctx, string text, List<(string Text, Clause? Clause)> segs, List<AuraDraft> textDrafts, bool round2)
+        {
+            var allScope = Regex.IsMatch(text, @"^(?:all|both)\b", Rx);
+            var deferred = new List<(DurationClause Clause, string Text)>();
             var sentenceDrafts = new List<AuraDraft>();
             var sentenceKinds = new HashSet<string>(StringComparer.Ordinal);
             var unread = new List<string>();
@@ -762,6 +792,7 @@ public static class ClassMechanicsParser
                     {
                         var d = NewDraft(au.Name, au.To, true);
                         if (au.Duration is { } sec) d.Duration = ctx.M(sec, "s");
+                        if (au.Stacks is { } perUse) d.PerApplication = ctx.M(perUse, "stacks");
                         if (chance != null) d.Chance = chance;
                         current = d;
                         if (d.Target != null) lastTarget = d.Target;
@@ -791,7 +822,7 @@ public static class ClassMechanicsParser
                     }
                     case OverTimeClause ot:
                     {
-                        var attach = current is { Named: true, Ot: null } c && chance == null && (ot.To == null || c.Target == ot.To);
+                        var attach = current is { Named: true, Ot: null } c && chance == null && (ot.To == null || c.Target == ot.To || (round2 && c.Target == null));
                         var d = attach ? current! : NewDraft("", null, false);
                         d.Target ??= ot.To ?? (ot.Kind == "dot" ? SpecTarget.Target : null);
                         d.Ot = ot;
@@ -840,7 +871,7 @@ public static class ClassMechanicsParser
                         // The same gain stated twice (the class list "Use Thin Air (restores 20 mana…)" and Thin Air's own
                         // text, or two page variants): one effect citing both sentences, so the simulator never counts it twice.
                         // The skill's own text decides when it happens.
-                        var twin = chance == null && skill != null
+                        var twin = chance == null && skill != null && !round2
                             ? skill.Effects.OfType<ManaChange>().FirstOrDefault(x => x.Amount?.Value == mc.Amount && x.Amount?.Unit == mc.Unit && !x.SentenceIds.Contains(ctx.Id))
                             : null;
                         if (twin != null)
@@ -855,6 +886,28 @@ public static class ClassMechanicsParser
                             e = new Conditional { When = new ProcChance { Percent = chance }, Then = [e], SentenceIds = [ctx.Id] };
                         effects.Add(new Pending { Effect = e });
                         sentenceKinds.Add(KindMana);
+                        return true;
+                    }
+                    case FlagClause fc:
+                    {
+                        var who = fc.Who == Pronoun ? current?.Target ?? lastTarget ?? EnemyNamedIn(text) : fc.Who;
+                        var d = current is { Ot: null } && chance == null && (current.Target == null || who == null || current.Target == who) ? current : NewDraft("", who, false);
+                        d.Target ??= who;
+                        d.Flags.Add(fc.Flag);
+                        if (fc.Duration is { } sec) d.Duration ??= ctx.M(sec, "s");
+                        if (chance != null) d.Chance = chance;
+                        current = d;
+                        draftSegs[d].Add(segText);
+                        sentenceKinds.Add(KindFlag);
+                        return true;
+                    }
+                    case EffectClause ec:
+                    {
+                        if (chance != null) return false;
+                        effects.Add(new Pending { Effect = ec.Make(ctx) with { SentenceIds = [ctx.Id] } });
+                        if (ec.Also is { } also)
+                            effects.Add(new Pending { Effect = also with { SentenceIds = [ctx.Id] } });
+                        sentenceKinds.Add(ec.Kind);
                         return true;
                     }
                     case ChanceClause ch:
@@ -878,29 +931,21 @@ public static class ClassMechanicsParser
                     deferred.Add((du, segText));
                 else if (clause == null || !Apply(clause, segText, null))
                     unread.Add(segText);
+                else if (clause.MaxAllies is { } allies && clause is not EffectClause && current != null)
+                    current.MaxAllies = ctx.M(allies, "targets");
             }
             foreach (var (du, segText) in deferred)
                 if (!Apply(du, segText, null))
                     unread.Add(segText);
 
             // Auras whose target the sentence never states are not guessed: their clauses go back to unread text.
-            foreach (var d in sentenceDrafts.Where(d => d.Target == null).ToList())
+            foreach (var d in sentenceDrafts.Where(d => d.Target == null && !round2).ToList())
             {
                 unread.AddRange(draftSegs[d]);
                 sentenceDrafts.Remove(d);
                 effects.RemoveAll(p => p.Draft == d);
             }
-            if (effects.Count == 0 && !merged && !textDrafts.Any(d => d.Ids.Contains(ctx.Id)))
-                return;
-            // Unread text that gates what was read ("with a 20% chance to make your target Flinch, stunning them"): reading
-            // the rest alone would state an effect the page does not give unconditionally, so the sentence waits for round 2.
-            if (unread.Any(u => UnreadQualifier.IsMatch(u)) && effects.Count > 0)
-                return;
-            if (unread.Count > 0)
-                effects.Add(new Pending { Effect = new Unmodelled { Text = string.Join(" | ", unread), SentenceIds = [ctx.Id] } });
-            Mark(ctx.Entry, unread.Count == 0 ? SpecStatus.Mapped : SpecStatus.Partial, sentenceKinds.ToArray());
-            textDrafts.AddRange(sentenceDrafts);
-            pending.AddRange(effects);
+            return new ClauseReading(effects, unread, sentenceKinds, sentenceDrafts, merged);
         }
 
         /// <summary>Two statements of one mana rule: same event and amount (value, unit, tier), or the same on-dodge heal.</summary>
@@ -934,25 +979,30 @@ public static class ClassMechanicsParser
                     : old with { SentenceIds = ids };
                 return;
             }
-            var d = p.Draft!;
+            list.AddRange(Build(p.Draft!));
+        }
+
+        /// <summary>The effects of one aura draft: the aura and/or its DoT/HoT, inside its proc chance when it has one.</summary>
+        private static List<SpecEffect> Build(AuraDraft d)
+        {
             var out1 = new List<SpecEffect>();
             if (d.Mods.Count > 0 || d.Flags.Any(f => f != FlagPermanent) || d.Ot == null)
                 out1.Add(new ApplyAura
                 {
                     Name = d.Name, Target = d.Target ?? SpecTarget.Self, Duration = d.Duration, MaxStacks = d.MaxStacks,
+                    StacksPerApplication = d.PerApplication, MaxAllies = d.MaxAllies,
                     StatMods = d.Mods.ToList(), Flags = d.Flags.ToList(), SentenceIds = d.Ids.ToList()
                 });
             if (d.Ot != null)
                 out1.Add(new OverTime
                 {
                     Kind = d.Ot.Kind, AuraName = d.Name.Length > 0 ? d.Name : null, Target = d.Target ?? SpecTarget.Target,
-                    PerTick = d.OtTier, TickInterval = d.OtTick, Duration = d.Duration,
+                    PerTick = d.OtTier, MaxAllies = d.MaxAllies, TickInterval = d.OtTick, Duration = d.Duration,
                     MaxStacks = d.MaxStacks, SentenceIds = d.Ids.ToList()
                 });
-            if (d.Chance != null)
-                list.Add(new Conditional { When = new ProcChance { Percent = d.Chance }, Then = out1, SentenceIds = d.Ids.ToList() });
-            else
-                list.AddRange(out1);
+            return d.Chance != null
+                ? [new Conditional { When = new ProcChance { Percent = d.Chance }, Then = out1, SentenceIds = d.Ids.ToList() }]
+                : out1;
         }
     }
 }

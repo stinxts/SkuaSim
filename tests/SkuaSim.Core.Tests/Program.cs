@@ -76,6 +76,15 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "specs") // class spec census and parsers only (33, 38, 100), with the frozen snapshot test (23)
+            {
+                ClassMechanicsSpecTests.Run();
+                ClassMechanicsParserTests.Run();
+                ClassMechanicsRound2Tests.Run();
+                TestFrozenDataSnapshots(runner, tempDir);
+                return 0;
+            }
+
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
             TestSessionPauseResumeAndLiveSnapshot(runner, tempDir);
@@ -111,6 +120,7 @@ internal static class CoreTests
             AqwWikiClassCatalogTests.Run(tempDir);
             ClassMechanicsSpecTests.Run();
             ClassMechanicsParserTests.Run();
+            ClassMechanicsRound2Tests.Run();
             TestClassOnlyContributions(tempDir);
             TestClientStatModel();
             TestWeaponDamageSpreadAndCrit(runner, tempDir);
