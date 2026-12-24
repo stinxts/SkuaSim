@@ -54,6 +54,12 @@ public static partial class ClassAccuracy
     private const double StoredWindowShare = 170.0 / 180;
 
     /// <summary>
+    /// The respawn of the sampler's farm rooms for a character alone: 2.14-2.17 s in all four since 2026-12-19 (51,000 respawns, the difference
+    /// between two copies of gamedata.json). The captured averages of these spawns (2.33-2.54 s) also hold older fights with other players.
+    /// </summary>
+    private const double SoloRespawnSeconds = 2.15;
+
+    /// <summary>
     /// The sampler's <c>Fight</c> loop (tools\skua\SkuaSim_ClassSample.cs): the first living monster by MapID when none is
     /// selected, a look every 250 ms, for the phase's 180 s.
     /// </summary>
@@ -103,11 +109,12 @@ public static partial class ClassAccuracy
     public sealed record FarmResult(IReadOnlyList<FarmRow> Rows, IReadOnlyList<string> LeftOut, SamplerGaps? Gaps = null, bool LegacyRooms = false, bool HardRoom = false, bool OutOfSample = false);
 
     public static int RunFarm(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath, AccuracyPing? ping = null,
-        bool legacyRooms = false, bool waitsForRespawn = true, bool hardRoom = false, bool outOfSample = false)
+        bool legacyRooms = false, bool waitsForRespawn = true, bool hardRoom = false, bool outOfSample = false, int? killDelayMs = null)
     {
         var database = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(gameDataPath))!;
-        var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout, ping: ping, legacyRooms: legacyRooms, waitsForRespawn: waitsForRespawn, hardRoom: hardRoom, outOfSample: outOfSample);
-        var text = FarmReport(result, holdout, (ping ?? new()).Describe([.. result.Rows.Select(r => r.RoomPing ?? r.Pace)], "simulated pings; \"room\" = the room's own measured ping"));
+        var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout, ping: ping, legacyRooms: legacyRooms, waitsForRespawn: waitsForRespawn, hardRoom: hardRoom, outOfSample: outOfSample, killDelayMs: killDelayMs);
+        var text = FarmReport(result, holdout, (ping ?? new()).Describe([.. result.Rows.Select(r => r.RoomPing ?? r.Pace)], "simulated pings; \"room\" = the room's own measured ping") + DescribeKillDelay(killDelayMs) +
+            (legacyRooms || hardRoom ? "" : string.Create(CultureInfo.InvariantCulture, $" Respawn: {SoloRespawnSeconds} s in every room, measured for a character alone.")));
         if (outPath != null)
             File.WriteAllText(outPath, text);
         Console.WriteLine(string.Join(Environment.NewLine, text.Split('\n').Take(40)));
@@ -120,7 +127,7 @@ public static partial class ClassAccuracy
     /// sampler that recorded them waited for a dead monster's respawn (6.0 and older).
     /// </summary>
     public static FarmResult CompareFarm(GameDatabase database, string dataFolder, SimulationRunner runner, string? onlyClass = null,
-        bool holdout = false, IReadOnlyList<string>? rotations = null, AccuracyPing? ping = null, bool legacyRooms = false, bool waitsForRespawn = true, bool hardRoom = false, bool outOfSample = false)
+        bool holdout = false, IReadOnlyList<string>? rotations = null, AccuracyPing? ping = null, bool legacyRooms = false, bool waitsForRespawn = true, bool hardRoom = false, bool outOfSample = false, int? killDelayMs = null)
     {
         ping ??= new();
         var capture = new CapturePing(database);
@@ -166,7 +173,7 @@ public static partial class ClassAccuracy
                     var real = new FarmSpeed(fights.Fights * 60 / seconds * StoredWindowShare, overkill, fights.WindowDamageSum / seconds, fights.WindowResults * 60 / seconds);
                     // With --ping capture the room runs at its own measured ping; the ping inside the pace (CapturePing) stays what it was.
                     var roomPing = ping.AtCapture && CapturePing.Of(room.Ping) is { } roomMs ? new CapturedPace(roomMs, "room") : null;
-                    var (sim, uses, deaths, pace, dataFrom) = FarmFight(database, cls, farmRoom, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture, waitsForRespawn, roomPing?.PingMs, outOfSample);
+                    var (sim, uses, deaths, pace, dataFrom) = FarmFight(database, cls, farmRoom, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture, waitsForRespawn, roomPing?.PingMs, outOfSample, soloRespawn: !legacyRooms && !hardRoom, killDelayMs);
                     rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths, pace, roomPing, farmRoom.Name, dataFrom, !stopped.Contains(farmRoom.Phase)));
                 }
             }
@@ -182,7 +189,7 @@ public static partial class ClassAccuracy
         Enumerable.Range(0, 5).Sum(i => bucket.ByActRef.TryGetValue(i == 0 ? "aa" : "a" + i, out var s) ? s.Uses : 0);
 
     private static (FarmSpeed Speed, double[] Uses, double Deaths, CapturedPace? Pace, string DataFrom) FarmFight(GameDatabase database, CapturedClassProfile cls, FarmRoom at, Gear gear, string mode,
-        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture, bool waitsForRespawn, int? roomPingMs, bool outOfSample)
+        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture, bool waitsForRespawn, int? roomPingMs, bool outOfSample, bool soloRespawn, int? killDelayMs)
     {
         var script = Path.Combine(dir, $"ClassAccuracyFarm{mode}.cs");
         if (!File.Exists(script))
@@ -204,7 +211,7 @@ public static partial class ClassAccuracy
             Player = PlayerOf(cls, gear),
             Location = new LocationSetup { Map = at.Map, Cell = at.Cell, Pad = database.Maps.GetValueOrDefault(at.Map)?.Cells.GetValueOrDefault(at.Cell)?.Order(StringComparer.Ordinal).FirstOrDefault() ?? "Left" },
             Inventory = gear.Inventory(cls.Name),
-            World = new WorldSetup { SynthesizeDrops = false, PingMs = ping.Ms },
+            World = new WorldSetup { SynthesizeDrops = false, PingMs = ping.Ms, KillDelayMs = killDelayMs, MonsterRespawnSeconds = soloRespawn ? SoloRespawnSeconds : null },
             Limits = new LimitsSetup { MaxVirtualMinutes = 10, StallRealSeconds = 30 }
         };
 

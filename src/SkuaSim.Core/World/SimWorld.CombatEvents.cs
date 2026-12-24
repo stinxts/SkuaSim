@@ -57,7 +57,7 @@ public sealed partial class SimWorld
         var first = Now + CombatRoundMs;
         var scheduler = _ctx.Clock.Scheduler;
         scheduler.ScheduleRecurring(first, CombatRoundMs, "combat:upkeep", () => CombatUpkeepEvent(generation), CombatEventOrder.PlayerUpkeep);
-        scheduler.ScheduleRecurring(first, CombatRoundMs, "combat:classblock", () => PlayerSourceEvent(generation, ClassBlockSource),
+        scheduler.ScheduleRecurring(Math.Max(Now, _attacksHeldUntilMs) + CombatRoundMs, CombatRoundMs, "combat:classblock", () => PlayerSourceEvent(generation, ClassBlockSource),
             CombatEventOrder.PlayerSource + ClassBlockSource);
         _autoAttackChainActive = false;
         _autoAttackChain++;
@@ -288,6 +288,7 @@ public sealed partial class SimWorld
         Target = null;
         AutoAttacking = false;
         _combatTickerActive = false;
+        HoldAttacksAfterKill();
     }
 
     /// <summary>

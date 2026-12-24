@@ -1547,7 +1547,7 @@ public sealed partial class SimWorld
     private long ResolveRespawnMs(SimMonster monster)
     {
         if (Rules.MonsterRespawnSeconds is { } forced)
-            return Math.Max(1, forced) * 1000L;
+            return (long)Math.Round(Math.Max(1, forced) * 1000);
         if (monster.Spawn?.Respawn is { Samples: > 0 } spawnRespawn && spawnRespawn.AverageMs > 0)
             return (long)Math.Round(spawnRespawn.AverageMs);
         if (monster.Data?.Respawn is { Samples: > 0 } monsterRespawn && monsterRespawn.AverageMs > 0)
@@ -2569,6 +2569,7 @@ public sealed partial class SimWorld
                 EffectiveDps = CombatProfile?.EffectiveDps ?? 0,
                 PlayerAttacks = PlayerAttacks,
                 PingMs = PingMs,
+                KillDelayMs = KillDelayMs,
                 CapturePingMs = CapturePingMs,
                 CapturePingSource = CapturePace?.Source,
                 ActionsSent = ActionsSent,
@@ -2654,6 +2655,9 @@ public sealed class WorldSnapshot
     public double EffectiveDps { get; init; }
     /// <summary>Attacks of the player on monsters, one per target reached or avoided; weapon procs and aura ticks not counted.</summary>
     public long PlayerAttacks { get; init; }
+
+    /// <summary>The calibrated delay after the death of the player's target; 0 = off (SimWorld.KillDelay.cs).</summary>
+    public int KillDelayMs { get; init; }
 
     /// <summary>The simulated round trip; null = none (SimWorld.Latency.cs).</summary>
     public int? PingMs { get; init; }

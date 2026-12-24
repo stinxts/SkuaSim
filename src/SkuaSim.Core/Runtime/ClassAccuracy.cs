@@ -88,7 +88,9 @@ public static partial class ClassAccuracy
         internal static CapturedPace? Of(WorldSnapshot? state) => state is { CapturePingMs: { } ms, CapturePingSource: { } source } ? new(ms, source) : null;
     }
 
-    public static int Run(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath, AccuracyPing? ping = null)
+    private static string DescribeKillDelay(int? ms) => (ms ?? SimWorld.DefaultKillDelayMs) is > 0 and var delay ? $" Kill delay: {delay} ms." : " Kill delay: off.";
+
+    public static int Run(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath, AccuracyPing? ping = null, int? killDelayMs = null)
     {
         var database = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(gameDataPath))!;
         ping ??= new();
@@ -119,13 +121,13 @@ public static partial class ClassAccuracy
                         continue;
                     if (!MeasuredClassDamage.WindowsCoverBucket(bucket))
                         mixed.Add($"{cls.Name} {key.Replace("|", " ")}");
-                    else if (Fight(database, cls, key, bucket, holdout, dir, script, runner, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, ping, capture) is { } row)
+                    else if (Fight(database, cls, key, bucket, holdout, dir, script, runner, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, ping, capture, killDelayMs) is { } row)
                         rows.Add(row);
                 }
                 if (rows.Count + mixed.Count == before)
                     gaps.TooLittle.Add($"{cls.Name} ({solo?.SkillCombatByProfile.Values.Sum(b => b.Fights?.Windows ?? 0) ?? 0} windows)");
             }
-            Print(rows, mixed, gaps, holdout, outPath, ping.Describe([.. rows.Select(r => r.Pace)]));
+            Print(rows, mixed, gaps, holdout, outPath, ping.Describe([.. rows.Select(r => r.Pace)]) + DescribeKillDelay(killDelayMs));
             return rows.Count > 0 ? 0 : 1;
         }
         finally
@@ -227,7 +229,7 @@ public static partial class ClassAccuracy
     }
 
     private static Row? Fight(GameDatabase database, CapturedClassProfile cls, string key, CapturedSkillCombat bucket, bool holdout,
-        string dir, string script, SimulationRunner runner, string dataFolder, AccuracyPing ping, CapturePing capture)
+        string dir, string script, SimulationRunner runner, string dataFolder, AccuracyPing ping, CapturePing capture, int? killDelayMs)
     {
         if (Gear.Of(database, key) is not { } gear)
             return null;
@@ -251,7 +253,7 @@ public static partial class ClassAccuracy
                     Monsters = [new() { Name = "Testing Dummy", Cell = "r4", Id = DummyId, Count = 1, MaxHP = 100_000_000, Level = 75 }]
                 }
             },
-            World = new WorldSetup { PingMs = ping.Ms },
+            World = new WorldSetup { PingMs = ping.Ms, KillDelayMs = killDelayMs },
             Limits = new LimitsSetup { MaxVirtualMinutes = 10, StallRealSeconds = 30 }
         };
         double damage = 0;
