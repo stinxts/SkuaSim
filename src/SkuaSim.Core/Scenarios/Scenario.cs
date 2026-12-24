@@ -366,7 +366,7 @@ public sealed class WorldSetup
     /// Forces one respawn delay for every monster. Null (default) uses the collector's measured respawn per spawn /
     /// monster, then the median of measured monsters, then AQW's official ~4 s.
     /// </summary>
-    public int? MonsterRespawnSeconds { get; set; }
+    public double? MonsterRespawnSeconds { get; set; }
     public int PlayerRespawnSeconds { get; set; } = 11;
     public int JoinDelayMs { get; set; } = 1500;
     /// <summary>
@@ -375,6 +375,11 @@ public sealed class WorldSetup
     /// captured ping out of that pace and puts this one in, so 0 is faster than null.
     /// </summary>
     public int? PingMs { get; set; }
+    /// <summary>
+    /// How long the player's attacks and cooldowns stand still after his target dies, in ms (0-5000; World/SimWorld.KillDelay.cs). Null (default)
+    /// = the calibrated value that brings the kills per minute close to the game's; 0 = off.
+    /// </summary>
+    public int? KillDelayMs { get; set; }
     /// <summary>Buying from shops/items the collector never saw succeeds (flagged) instead of failing.</summary>
     public bool LenientShops { get; set; } = true;
     /// <summary>Answer for Yes/No message boxes ("yes" or "no").</summary>

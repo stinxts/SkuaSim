@@ -58,7 +58,7 @@ internal static class PingTests
                 {
                     ["zzping"] = new MapSetup { Cells = ["Enter", "r1"], Monsters = [new() { Name = "Post", Cell = "r1", Count = 5, MaxHP = hp, Level = 1 }] }
                 },
-                World = new WorldSetup { SynthesizeDrops = false, PingMs = ping },
+                World = new WorldSetup { SynthesizeDrops = false, PingMs = ping, KillDelayMs = 0 }, // the latency alone; with the kill delay: test 108
                 Limits = new LimitsSetup { MaxVirtualMinutes = 60, MaxRealSeconds = 60 }
             }
         });
@@ -136,7 +136,7 @@ internal static class PingTests
         Assert(CapturePing.IntervalShareMs(null) == 0 && CapturePing.IntervalShareMs(90) == 0 && CapturePing.IntervalShareMs(310) == 210, "Above 100 ms each ms of ping costs one");
 
         double Autos(int capped, ClassAccuracy.AccuracyPing ping) =>
-            ClassAccuracy.CompareFarm(Database(capped), dir, runner, "Farm Bencher", rotations: [rotations], legacyRooms: true, ping: ping, waitsForRespawn: false).Rows[0].Uses[0];
+            ClassAccuracy.CompareFarm(Database(capped), dir, runner, "Farm Bencher", rotations: [rotations], legacyRooms: true, ping: ping, waitsForRespawn: false, killDelayMs: 0).Rows[0].Uses[0];
         double unset = Autos(5, new()), capture = Autos(5, new(AtCapture: true)), zero = Autos(5, new(0)), slow = Autos(5, new(600)), unknown = Autos(4, new(AtCapture: true));
         Assert(Math.Abs(capture / unset - 1) < 0.06, $"At the capture ping the captured pace must come back: {capture:0.0} against {unset:0.0} a minute");
         Assert(zero > capture * 1.04 && slow < capture * 0.95, $"0 ms is faster and 600 ms slower: {zero:0.0} / {capture:0.0} / {slow:0.0}");
@@ -184,7 +184,7 @@ internal static class PingTests
             return db;
         }
         ClassAccuracy.FarmRow Row(GameDatabase db, int? ping = null) =>
-            ClassAccuracy.CompareFarm(db, dir, runner, "Farm Bencher", rotations: [rotations], legacyRooms: true, ping: new(ping, AtCapture: ping == null), waitsForRespawn: false).Rows[0];
+            ClassAccuracy.CompareFarm(db, dir, runner, "Farm Bencher", rotations: [rotations], legacyRooms: true, ping: new(ping, AtCapture: ping == null), waitsForRespawn: false, killDelayMs: 0).Rows[0];
         bool Near(int? got, int expected) => got is { } ms && Math.Abs(ms - expected) <= 10;
 
         // 30 ms adds nothing to an interval and 310 (the middle of its bin) adds 210: half of it together, which one ping of 205 ms adds too.

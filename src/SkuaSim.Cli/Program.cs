@@ -430,6 +430,8 @@ internal static class CliEntry
             return 1;
         }
         var ping = ClassAccuracy.AccuracyPing.Parse(pingText);
+        if (!TryGetKillDelay(args, out var killDelay))
+            return 1;
         var legacyRooms = args.Contains("--legacy-rooms");
         if (args.Contains("--living-only") && !legacyRooms)
             Console.Error.WriteLine("--living-only only applies to --legacy-rooms: every room of the sampler's own data was fought that way.");
@@ -440,8 +442,24 @@ internal static class CliEntry
         }
         return args.Contains("--farm")
             ? ClassAccuracy.RunFarm(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping,
-                legacyRooms, waitsForRespawn: !args.Contains("--living-only"), hardRoom: args.Contains("--hard"), outOfSample: args.Contains("--out-of-sample"))
-            : ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping);
+                legacyRooms, waitsForRespawn: !args.Contains("--living-only"), hardRoom: args.Contains("--hard"), outOfSample: args.Contains("--out-of-sample"), killDelayMs: killDelay)
+            : ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping, killDelay);
+    }
+
+    /// <summary>--kill-delay: null when not given (the calibrated default). False, with a message, when it is no valid number.</summary>
+    private static bool TryGetKillDelay(string[] args, out int? killDelay)
+    {
+        killDelay = null;
+        var text = GetOption(args, "--kill-delay");
+        if (text == null && !args.Contains("--kill-delay"))
+            return true;
+        if (int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ms) && ms <= SkuaSim.Core.World.SimWorld.MaxKillDelayMs)
+        {
+            killDelay = ms;
+            return true;
+        }
+        Console.Error.WriteLine($"--kill-delay needs a whole number of ms from 0 (off) to {SkuaSim.Core.World.SimWorld.MaxKillDelayMs}.");
+        return false;
     }
 
     private static bool TryParsePing(string text, out int ping) =>
@@ -530,7 +548,7 @@ internal static class CliEntry
 
     private static int RunSimulation(string[] args, SkuaInstallation installation)
     {
-        const string usage = "Usage: skuasim run [<script.cs>] [--scenario <file.json>] [--seed <int|random>] [--max-virtual-min <num>] [--max-real-sec <num>] [--max-no-progress-min <num>] [--ping <ms>] [--start-date <utc|now>] [--ae-calendar] [--report <path.md>] [--trace <path.jsonl>] [--export-scenario <path.json>]";
+        const string usage = "Usage: skuasim run [<script.cs>] [--scenario <file.json>] [--seed <int|random>] [--max-virtual-min <num>] [--max-real-sec <num>] [--max-no-progress-min <num>] [--ping <ms>] [--kill-delay <ms>] [--start-date <utc|now>] [--ae-calendar] [--report <path.md>] [--trace <path.jsonl>] [--export-scenario <path.json>]";
         var scenarioPath = GetOption(args, "--scenario") ?? GetOption(args, "-s");
         var scenario = !string.IsNullOrEmpty(scenarioPath) ? Scenario.Load(scenarioPath) : new Scenario();
         var scriptArg = args.Length > 0 && !args[0].StartsWith('-') ? args[0] : scenario.Script;
@@ -572,6 +590,10 @@ internal static class CliEntry
             }
             scenario.World.PingMs = ping;
         }
+        if (!TryGetKillDelay(args, out var killDelay))
+            return 1;
+        if (killDelay != null)
+            scenario.World.KillDelayMs = killDelay;
 
         if (GetOption(args, "--start-date") is { } startText)
         {
@@ -976,7 +998,7 @@ internal static class CliEntry
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");
         Console.WriteLine("                                 data, QuestData.json, AE calendar, server list, AQW Wiki class catalog and specs) in data\\snapshots\\<name> (default name: today's UTC date)");
         Console.WriteLine("  skuasim snapshot list [--gamedata <path>]   List snapshots and check their files");
-        Console.WriteLine("  skuasim class-accuracy [--farm [--hard] [--out-of-sample] [--legacy-rooms [--living-only]]] [--class \"Name\"] [--holdout] [--ping <ms|capture>] [--out <file.md>] [--gamedata <path>]   Compare each class's simulated damage and skill");
+        Console.WriteLine("  skuasim class-accuracy [--farm [--hard] [--out-of-sample] [--legacy-rooms [--living-only]]] [--class \"Name\"] [--holdout] [--ping <ms|capture>] [--kill-delay <ms>] [--out <file.md>] [--gamedata <path>]   Compare each class's simulated damage and skill");
         Console.WriteLine("                                 uses with the class sampler's real fights: solo, or with --farm the farm rooms in kills per minute (--holdout hides the tested weapon's data from the simulator)");
         Console.WriteLine("                                 --hard: the boss of the hard phase instead of the farm rooms; --out-of-sample: predict each phase from the class's other phases");
         Console.WriteLine("                                 --legacy-rooms: the Frost Spirit rooms of the class totals, group play included; --living-only when sampler 6.1 recorded them");
@@ -993,6 +1015,7 @@ internal static class CliEntry
         Console.WriteLine("                                 progress (default: 60, 0 = disabled)");
         Console.WriteLine("  --ping <ms>                    Network round trip in fights (0-5000). Not set: none simulated, captured classes keep the pace");
         Console.WriteLine("                                 of the testers' connections; any number replaces their ping, so 0 is faster than not set");
+        Console.WriteLine($"  --kill-delay <ms>              Time without attacks after the target dies (0-{SkuaSim.Core.World.SimWorld.MaxKillDelayMs}). Not set: {SkuaSim.Core.World.SimWorld.DefaultKillDelayMs}, calibrated to the game's kills per minute; 0 = off");
         Console.WriteLine("  --start-date <utc|now>         Virtual start time, e.g. 2026-11-20T19:00:00Z, or now for the PC clock (default: 2026-01-01T12:00Z);");
         Console.WriteLine("                                 drives day of week and daily/weekly resets (00:00 US Eastern, weekly on Friday)");
         Console.WriteLine("  --ae-calendar                  Apply the AE calendar's server boosts for the virtual date");

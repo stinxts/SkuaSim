@@ -394,12 +394,7 @@ public sealed partial class SimWorld
         target.HP = Math.Max(0, target.HP - damage); // a tick gives no aggro by itself: no source says it does
         if (target.HP > 0)
             return;
-        if (Target == target)
-        {
-            Target = null;
-            AutoAttacking = false;
-            _combatTickerActive = false;
-        }
+        EndAttackOn(target);
         OnMonsterDeath(target);
     }
 

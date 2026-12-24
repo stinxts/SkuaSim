@@ -101,6 +101,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "killdelay") // the calibrated delay after a kill only (108)
+            {
+                KillDelayTests.Run(installation, tempDir);
+                return 0;
+            }
+
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
             TestSessionPauseResumeAndLiveSnapshot(runner, tempDir);
@@ -164,6 +170,7 @@ internal static class CoreTests
             SamplerViewTests.Run(installation, runner, tempDir);
             SkillExecutorTests.Run(installation, tempDir);
             SkillHasteTests.Run(installation, tempDir);
+            KillDelayTests.Run(installation, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;

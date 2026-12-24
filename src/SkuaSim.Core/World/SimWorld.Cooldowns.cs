@@ -89,7 +89,7 @@ public sealed partial class SimWorld
     }
 
     /// <summary>When Skua's time check lets the skill through: its own cooldown and the global cooldown (Skua's copy applies the GCD to every slot).</summary>
-    internal long SkillReadyAtMs(int slot) => Math.Max(_gcdStartMs + GlobalCooldownMs,
+    internal long SkillReadyAtMs(int slot) => Math.Max(Math.Max(_attacksHeldUntilMs, _gcdStartMs + GlobalCooldownMs),
         _pending[slot] is { } sent ? sent.AnswerMs + 1 // locked until the answer, which may give the cooldown back
         : PingMs != null && IsAutoSlot(slot) ? AutoAttackReadyAtMs
         : _skillUsedAtMs[slot] + EffectiveCooldownMs(slot));
@@ -292,9 +292,9 @@ public sealed partial class SimWorld
     /// the auto attacks after a target change (median of 31 classes) come before 0.8 x the class's usual interval, and their median
     /// interval is 1.46 x the usual one.
     /// </summary>
-    private long AutoAttackReadyAtMs => PingMs == null ? _skillUsedAtMs[0] + SourceIntervalMs(0)
+    private long AutoAttackReadyAtMs => Math.Max(_attacksHeldUntilMs, PingMs == null ? _skillUsedAtMs[0] + SourceIntervalMs(0)
         : _pending[0] is { } sent ? sent.AnswerMs + 1 // the answer sets the timer
-        : _autoAttackDueMs;
+        : _autoAttackDueMs);
 
     private void TurnAutoAttackOn()
     {
@@ -312,7 +312,7 @@ public sealed partial class SimWorld
     private void ResetCooldownsForNewClass()
     {
         DropSentActions();
-        _autoAttackDueMs = NeverUsedMs;
+        _autoAttackDueMs = _attacksHeldUntilMs = NeverUsedMs;
         Array.Fill(_skillUsedAtMs, NeverUsedMs);
         _autoAttackChain++;
         _autoAttackChainActive = false;
