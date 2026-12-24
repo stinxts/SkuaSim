@@ -17,7 +17,7 @@ internal sealed class LocalAppDataScope : IDisposable
 }
 
 /// <summary>
-/// 59-66, 74-77 and 92. The class sampler v6 (tools/skua/SkuaSim_ClassSample.cs, PLAN §3.2 items 16 and 19), run for real in the simulator. The
+/// 59-66, 74-77, 92 and 101-103. The class sampler v6 (tools/skua/SkuaSim_ClassSample.cs, PLAN §3.2 items 16 and 19), run for real in the simulator. The
 /// simulator runs one client at a time, so another client is a prepared record in the progress file, or (for the shared file
 /// itself) other processes. <c>SKUASIM_CORE_ONLY=sampler</c> runs only these.
 /// </summary>
@@ -90,6 +90,9 @@ internal static class ClassSampleTests
         TestVersion5Progress();
         TestRedo();
         TestCollectorMark();
+        TestLateSkillStop();
+        TestSkillsDieInFight();
+        TestSkillLessRecords();
     }
 
     // ------------------------------------------------------------------ helpers
@@ -212,7 +215,7 @@ internal static class ClassSampleTests
         var (report, logs) = Done(s, probe, trace);
         var file = Load(Progress(s));
         var phases = Phases(file);
-        Assert(logs.Contains("Version 6.2: 3 classes, 3 to do; 21 phases of 1 min left") && logs.Contains("[ClassSample] All classes sampled."),
+        Assert(logs.Contains("Version 6.3: 3 classes, 3 to do; 21 phases of 1 min left") && logs.Contains("[ClassSample] All classes sampled."),
             $"Plan and end are logged:\n{logs}");
         var expected = new[] { "Mage", "Rogue", "Warrior" }.SelectMany(c => Farms.Prepend("solo").Append("hard").Append("regen").Select(p => $"{c}|10|fixed/{p}")).ToList();
         Assert(phases.Count == 21 && expected.All(phases.ContainsKey), $"21 phase records (3 classes x 7): {string.Join(", ", phases.Keys)}");
@@ -730,11 +733,12 @@ internal static class ClassSampleTests
         const string anchor = "            if (SawDamage(run, target))";
         var source = File.ReadAllText(Script);
         Assert(source.Split(anchor).Length == 2, "The probe's anchor line must exist once in the script");
-        // Once after 10 s: skills off and no auto attack, the target stays selected. "forever" also breaks every later attack.
+        // Once after 10 s: the skill timer stays on but can use nothing (a skill string that waits for 0 HP) and no auto attack, the
+        // target stays selected. "forever" also breaks every later attack.
         string Probe(string name, bool forever)
         {
-            var text = source.Replace(anchor, "            if (run.Counted.Elapsed.TotalSeconds > 10 && run.MonsterHp.TryAdd(-1, 0)) { Bot.Skills.Stop(); AttackAny(target); Bot.Combat.CancelAutoAttack(); }\r\n" + anchor);
-            foreach (var (from, to) in forever ? new[] { ("Bot.Combat.Attack(monster.MapID);", "Bot.Combat.Attack(monster.MapID); Bot.Combat.CancelAutoAttack();"), ("            Bot.Skills.Start();", "            Bot.Sleep(1);") } : Array.Empty<(string, string)>())
+            var text = source.Replace(anchor, "            if (run.Counted.Elapsed.TotalSeconds > 10 && run.MonsterHp.TryAdd(-1, 0)) { Bot.Skills.LoadAdvanced(\"1H<0\"); AttackAny(target); Bot.Combat.CancelAutoAttack(); }\r\n" + anchor);
+            foreach (var (from, to) in forever ? new[] { ("Bot.Combat.Attack(monster.MapID);", "Bot.Combat.Attack(monster.MapID); Bot.Combat.CancelAutoAttack();") } : Array.Empty<(string, string)>())
             {
                 Assert(text.Split(from).Length == 2, "The probe's anchor must exist once in the script: " + from);
                 text = text.Replace(from, to);
@@ -748,7 +752,7 @@ internal static class ClassSampleTests
         var (_, logs) = Done(once, Probe("StallOnce.cs", forever: false));
         var solo = Phases(Load(Progress(once)))["Mage|10|fixed/solo"];
         var took = DateTime.Parse((string)solo["endUtc"]!, CultureInfo.InvariantCulture) - DateTime.Parse((string)solo["startUtc"]!, CultureInfo.InvariantCulture);
-        Assert(Count(logs) == 1 && logs.Contains("Testing Dummy #1") && logs.Contains("skills off") && (string?)solo["status"] == "done" && (int?)solo["seconds"] == 60 &&
+        Assert(Count(logs) == 1 && logs.Contains("Testing Dummy #1") && logs.Contains("skills on") && (string?)solo["status"] == "done" && (int?)solo["seconds"] == 60 &&
                (int?)solo["noDamageSeconds"] is >= 20 and <= 22 && took.TotalSeconds >= 80,
             $"Attacked again, the silent time is fought again ({took.TotalSeconds:0} s): {solo.ToJsonString()}\n{logs}");
 
@@ -900,5 +904,162 @@ internal static class ClassSampleTests
         Assert(steps.SequenceEqual(new[] { "autoOnly", "combatNoAttack", "idle", "manualRest", "restPackets" }), $"Each regen step marks in order: {string.Join(",", steps)}");
         Assert(parsed.Where(p => p.Phase == "solo").All(p => p.Step.Length == 0), "No step outside regen");
         Console.WriteLine($"   OK: {values.Count} marks, solo and regen, 5 regen steps, at most 10 s apart, cleared at the end");
+    }
+
+    // ------------------------------------------------------------------ 101-103
+
+    /// <summary>
+    /// A copy of the sampler that meets Skua's real skill timer (VibeSkua ScriptSkill.cs, read 2026-12-24), which the simulator does
+    /// not have: Stop comes back at once but the timer ends <paramref name="lateSeconds"/> later, and a start until then does nothing.
+    /// CoreBots' EquipClass goes through the same rule. Each fight look counts whether the rotation really runs; the counts are
+    /// logged per phase ("SKILLS phase on/off"). <paramref name="inFight"/> is run at each look, before the script's own check.
+    /// </summary>
+    private static string SkuaTimerProbe(string name, double lateSeconds, string inFight = "")
+    {
+        var text = File.ReadAllText(Script).Replace("\r\n", "\n");
+        void Put(string anchor, string replacement, int times = 1)
+        {
+            Assert(text.Split(anchor).Length == times + 1, $"The probe's anchor must exist {times} time(s) in the script: {anchor}");
+            text = text.Replace(anchor, replacement);
+        }
+        Put("            run.WasAlive = true;\n            if (!InRoom(target.Map)", "            run.WasAlive = true;\n            SkuaTimer.Look();\n            " + inFight + "\n            if (!InRoom(target.Map)");
+        Put("        record[\"status\"] = status;", "        Bot.Log($\"SKILLS {phase} {SkuaTimer.On}/{SkuaTimer.Off}\"); SkuaTimer.On = SkuaTimer.Off = 0;\n        record[\"status\"] = status;");
+        text = text.Replace("Bot.Skills.", "SkuaTimer.").Replace("Core.EquipClass(", "SkuaTimer.EquipClass(");
+        text += $$"""
+
+            public static class SkuaTimer
+            {
+                private static IScriptInterface Bot => IScriptInterface.Instance;
+                private static readonly Stopwatch Clock = Stopwatch.StartNew();
+                private static TimeSpan _ends = TimeSpan.Zero;
+                public static int On, Off;
+                private static bool Ending => Clock.Elapsed < _ends;
+                public static bool TimerRunning => Bot.Skills.TimerRunning || Ending;
+                public static void Look() { if (Bot.Skills.TimerRunning) On++; else Off++; }
+                public static void Die() => Bot.Skills.Pause(); // the simulator's executor goes off; target and auto attack stay
+                public static void Start() { if (!TimerRunning) Bot.Skills.Start(); }
+                public static void Stop()
+                {
+                    if (Bot.Skills.TimerRunning)
+                        _ends = Clock.Elapsed + TimeSpan.FromSeconds({{lateSeconds.ToString(CultureInfo.InvariantCulture)}});
+                    Bot.Skills.Stop();
+                }
+                public static void EquipClass(ClassType type)
+                {
+                    CoreBots.Instance.EquipClass(type);
+                    if (Ending)
+                        Bot.Skills.Stop(); // its StartAdvanced loaded the rotation, but the start did nothing
+                }
+            }
+            """.Replace("\r\n", "\n");
+        File.WriteAllText(At(name), text.Replace("\n", "\r\n"));
+        return At(name);
+    }
+
+    /// <summary>"phase" -> fight looks with and without the rotation, as <see cref="SkuaTimerProbe"/> logs them.</summary>
+    private static Dictionary<string, (int On, int Off)> SkillLooks(string logs) =>
+        Regex.Matches(logs, @"SKILLS (\S+) (\d+)/(\d+)").ToDictionary(m => m.Groups[1].Value, m => (int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)));
+
+    /// <summary>The start of a phase waits until the timer of the phase before ended; one that never ends gives no good phase.</summary>
+    private static void TestLateSkillStop()
+    {
+        Console.WriteLine("101. Testing that the class sampler's rotation starts although Skua's skill timer ends late after a stop...");
+        // 12 s: the wait of a WaitForCooldown rotation (100 x 100 ms and the game calls).
+        var late = Make(At("skills_late.json"), 240);
+        var (_, logs) = Done(late, SkuaTimerProbe("SkillsLate.cs", 12));
+        var looks = SkillLooks(logs);
+        var phases = Phases(Load(Progress(late)));
+        Assert(looks.Count == 7 && looks.All(l => l.Value.On > 0 && l.Value.Off == 0), $"The rotation runs in every fight look: {string.Join(", ", looks.Select(l => $"{l.Key} {l.Value.On}/{l.Value.Off}"))}\n{logs}");
+        Assert(phases.Count == 7 && phases.Values.All(r => (string?)r["status"] == "done" && r["skillStops"] == null && r["reason"] == null), $"All done without a lost start: {string.Join("; ", phases.Values.Select(r => r.ToJsonString()))}");
+
+        // Never (CoreBots' SetOptions started the skills once, so the first phase has the fault too): no phase counts, the run still ends.
+        var never = Make(At("skills_never.json"), 240, ("HardPhase", false));
+        var (_, logs2) = Done(never, SkuaTimerProbe("SkillsNever.cs", 1_000_000));
+        var stuck = Phases(Load(Progress(never)));
+        Assert(stuck.Count == 6 && stuck.Values.All(r => (string?)r["status"] == "failed" && ((string)r["reason"]!).Contains("could not be started") && (int?)r["seconds"] == 0) &&
+               logs2.Contains("Skua's skill timer still runs 90 s after its stop"), $"A rotation that cannot start is no good phase: {string.Join("; ", stuck.Select(r => r.Key + " " + r.Value["status"] + " " + r.Value["reason"]))}\n{logs2}");
+        Console.WriteLine($"   OK: timer ends 12 s late: rotation on in all 7 phases; never ends: {stuck.Count} phases failed, not done");
+    }
+
+    // ------------------------------------------------------------------ 102
+
+    /// <summary>A skill timer that ends in the fight is started again and the time without skills is fought again.</summary>
+    private static void TestSkillsDieInFight()
+    {
+        Console.WriteLine("102. Testing that the class sampler starts skills that stop in the middle of a fight...");
+        const string at10 = "if (run.Counted.Elapsed.TotalSeconds > 10 && run.MonsterHp.TryAdd(-1, 0)) SkuaTimer.Die();";
+        var once = Make(At("skills_die.json"), 240, SoloOnly);
+        var (_, logs) = Done(once, SkuaTimerProbe("SkillsDie.cs", 0, at10));
+        var solo = Phases(Load(Progress(once)))["Mage|10|fixed/solo"];
+        var looks = SkillLooks(logs)["solo"];
+        Assert((string?)solo["status"] == "done" && (int?)solo["seconds"] == 60 && (int?)solo["skillStops"] == 1 && (double?)solo["noSkillsSeconds"] is >= 0 and < 2 && solo["noDamageSeconds"] == null && looks.Off == 0 &&
+               looks.On > 200 && Regex.Matches(logs, "The skills were off in the fight").Count == 1, $"Started again at once ({looks}): {solo.ToJsonString()}\n{logs}");
+
+        // Dies again and again: given up, not done; the next run does it.
+        var always = Make(At("skills_die_always.json"), 240, SoloOnly);
+        var (_, logs2) = Done(always, SkuaTimerProbe("SkillsDieAlways.cs", 0, "SkuaTimer.Die();"));
+        var failed = Phases(Load(Progress(always)))["Mage|10|fixed/solo"];
+        Assert((string?)failed["status"] == "failed" && (int?)failed["skillStops"] == 3 && (int?)failed["seconds"] < 60 && ((string)failed["reason"]!).Contains("skills stopped 3 times") && logs2.Contains("3 times in a row, given up"),
+            $"After 3 times in a row the phase is not done: {failed.ToJsonString()}\n{logs2}");
+        Done(always);
+        Assert((string?)Phases(Load(Progress(always)))["Mage|10|fixed/solo"]["status"] == "done", "The next run does it again");
+
+        // Deaths leave the timer on in Skua: they are no skill stop.
+        Console.WriteLine($"   OK: one stop: started again, {(double?)solo["noSkillsSeconds"]} s not counted, phase done; always: failed after 3");
+    }
+
+    // ------------------------------------------------------------------ 103
+
+    /// <summary>The phases version 6.2 fought without skills are done again, every other finished phase stays.</summary>
+    private static void TestSkillLessRecords()
+    {
+        Console.WriteLine("103. Testing that the class sampler repeats exactly the phases version 6.2 fought without skills...");
+        JsonObject Record(string phase, string version) => new()
+        {
+            ["weaponId"] = Fixed.Id, ["weaponRange"] = Fixed.Range, ["target"] = phase switch
+            {
+                "solo" => "Testing Dummy", "hard" => "ULTRA Alteon", "regen" => "Boss Dummy", "farm-icestormunder" => "Frost Spirits",
+                "farm-trygve" => "Blood Eagles", "farm-towerofdoom10" => "Dreadrooms", _ => "Forgotten Souls"
+            },
+            ["gear"] = new JsonObject(), ["mode"] = "Base", ["seconds"] = 300, ["deaths"] = 0, ["status"] = "done", ["account"] = "someone", ["scriptVersion"] = version,
+            ["startUtc"] = "2025-12-22T10:00:00Z", ["endUtc"] = "2025-12-22T10:05:00Z"
+        };
+        var all = Farms.Prepend("solo").Append("hard").Append("regen").ToArray();
+        // The 22 phases of PLAN item 19 and the director's data query, 2026-12-24 (class spelling of class_sample_progress.json).
+        var expected = new Dictionary<string, string>
+        {
+            ["Vindicator Of They"] = "farm-icestormunder", ["Doom Metal Necro"] = "hard",
+            ["Phantasm Chronomancer"] = "farm-revenant", ["The Collector"] = "farm-revenant", ["ShadowStalker of Time"] = "farm-revenant"
+        };
+        foreach (var c in new[] { "Chaos Shaper", "Chrono Assassin", "Exalted Harbinger", "Flame Dragon Warrior", "Immortal Chronomancer", "Yami no Ronin", "Arachnomancer" })
+            expected[c] = "farm-trygve";
+        foreach (var c in new[] { "Chrono DataKnight", "Dark Legendary Hero", "Exalted Soul Cleaver", "Hollowborn Vindicator", "Legion SwordMaster Assassin", "Lycan", "Master Ranger", "Mythic Elemental Warrior", "Naval Commander", "TimeKeeper" })
+            expected[c] = "farm-towerofdoom10";
+
+        List<string> Redone(string file, string version, bool fight)
+        {
+            var path = At(file);
+            var entries = new JsonObject();
+            foreach (var c in expected.Keys.Append("Mage"))
+                entries[$"{c}|10|fixed"] = new JsonObject
+                {
+                    ["class"] = c, ["rank"] = 10, ["tier"] = "fixed",
+                    ["phases"] = new JsonObject(all.Select(p => KeyValuePair.Create(p, (JsonNode?)Record(p, version))))
+                };
+            File.WriteAllText(path, new JsonObject { ["entries"] = entries }.ToJsonString());
+            var before = Phases(Load(path));
+            var s = Make(path, 600);
+            s.Inventory.AddRange(expected.Keys.Select(c => Class(c)));
+            var (_, logs) = Done(s);
+            var after = Phases(Load(path));
+            var changed = before.Keys.Where(k => !JsonNode.DeepEquals(before[k], after[k])).ToList();
+            Assert(after.Count == before.Count && changed.All(k => (string?)after[k]["scriptVersion"] == "6.3" && (string?)after[k]["status"] == "done"), $"Repeated records are replaced by good ones: {string.Join(", ", changed)}\n{logs}");
+            Assert(changed.Count > 0 == fight, $"{version}: {string.Join(", ", changed)}\n{logs}");
+            return changed;
+        }
+        var redone = Redone("skills_62.json", "6.2", fight: true);
+        Assert(expected.Count == 22 && redone.ToHashSet().SetEquals(expected.Select(p => $"{p.Key}|10|fixed/{p.Value}")), $"Exactly the 22 listed phases: {string.Join(", ", redone)}");
+        Redone("skills_63.json", "6.3", fight: false); // their new records count
+        Console.WriteLine($"   OK: {redone.Count} phases of 6.2 done again, the other {23 * 7 - redone.Count} kept; their 6.3 records count");
     }
 }
