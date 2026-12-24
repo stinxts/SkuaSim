@@ -54,7 +54,9 @@ public sealed record MeasuredClassDefense(double? Dodge, double? DamageTaken, do
                 solo.Add(hits, hit, combat.TotalDamageTaken);
         }
 
-        var seen = sampler.Profile.Vitals?.MaxHpSeen ?? 0;
+        // The usual one of the phases: a buff in some of them (the two Shinobi classes: 4,035 instead of 3,355) is not the class's HP.
+        var hps = sampler.Fights.Select(f => f.Profile.Vitals?.MaxHpSeen ?? 0).Where(hp => hp > 0).Order().ToList();
+        var seen = hps.Count == 0 ? 0 : hps[(hps.Count - 1) / 2];
         var fromEndurance = CoreStatRatings.MaxHp(gear.Level, gear.Stats.End) - CoreStatRatings.BaseHp(gear.Level);
         double? health = seen > CoreStatRatings.BaseHp(gear.Level) && fromEndurance > 0
             ? (seen - CoreStatRatings.BaseHp(gear.Level)) / (double)fromEndurance : null;

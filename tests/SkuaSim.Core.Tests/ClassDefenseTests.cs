@@ -202,7 +202,7 @@ internal static class ClassDefenseTests
                 bucket.ByActRef["p" + proc] = Uses(20, 100);
             return bucket;
         }
-        CapturedClassProfile Phase(int monster, long dodges, long damage)
+        CapturedClassProfile Phase(int monster, long dodges, long damage, int maxHp)
         {
             var phase = Class(maxHp);
             phase.Combat = new() { AttacksTaken = 1000, DodgesTaken = dodges, TotalDamageTaken = damage };
@@ -217,7 +217,7 @@ internal static class ClassDefenseTests
         var db = new GameDatabase { SchemaVersion = GameDatabase.CurrentSchemaVersion };
         var cls = db.Classes[Name] = Class();
         if (sampler)
-            cls.SamplerByPhase = new() { ["farm-a"] = Phase(Alone, 400, 600 * 400), ["farm-b"] = Phase(Mixed, 325, 675 * 450) };
+            cls.SamplerByPhase = new() { ["farm-a"] = Phase(Alone, 400, 600 * 400, maxHp), ["farm-b"] = Phase(Mixed, 325, 675 * 450, maxHp > 0 ? maxHp + 700 : 0) }; // a buff in one phase
         db.Items[991] = new() { ID = 991, Name = "Blade", Category = "Sword", ItemRange = 1 };
         db.CombatWorld = new();
         foreach (var (id, hit, misses) in new[] { (Alone, 1000, 20), (Mixed, 500, 10) })
