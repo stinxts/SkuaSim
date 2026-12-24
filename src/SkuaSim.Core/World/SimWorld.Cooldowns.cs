@@ -18,8 +18,8 @@ namespace SkuaSim.Core.World;
 /// The captured per-<c>actRef</c> minimum intervals (collector 1.7.0) match <c>cd × 0.5</c> at the 50 % haste cap within
 /// network jitter (PLAN.md, B2). The executor loop follows Skua.Core's <c>ScriptSkill._Timer/_Poll</c> and
 /// <c>AdvancedSkillCommand.GetNextSkill</c> (decompiled from the installed VibeSkua Skua.Core.dll): every
-/// <c>SkillInterval</c> ms with a target it takes the current rotation entry; an entry whose skill is unlocked but not
-/// usable is waited on (the rotation does not advance), otherwise the rotation advances and the skill is used.
+/// <c>SkillInterval</c> ms with a target it takes the current rotation entry, the rotation advances and the skill is used, in
+/// WaitForCooldown mode after waiting for it (SimWorld.Rules.cs).
 /// </summary>
 public sealed partial class SimWorld
 {
@@ -57,7 +57,11 @@ public sealed partial class SimWorld
     /// The cooldown multiplier from haste: <c>1 − clamp(haste, −1, 0.5)</c>, haste including the self auras' haste
     /// (<c>$tha</c> is the summed stat the server sends; the client recomputes the GCD on every change).
     /// </summary>
-    internal double HasteMultiplier => MeasuredDamage?.Haste is { } measured
+    internal double HasteMultiplier => Math.Min(AutoHasteMultiplier,
+        MeasuredDamage?.SkillHaste is { } proven ? CoreStatRatings.HasteCooldownCoefficient(proven) : double.MaxValue);
+
+    /// <summary>The auto attack's own multiplier: its measured pace holds even when the skills prove more haste.</summary>
+    private double AutoHasteMultiplier => MeasuredDamage?.Haste is { } measured
         ? CoreStatRatings.HasteCooldownCoefficient(measured + CapturedPingHaste) // the class's own haste auras are already in it
         : CoreStatRatings.HasteCooldownCoefficient((CombatProfile?.Stats.Haste ?? 0) + AuraStatPercent(Data.SpecStat.Haste) / 100.0);
 
@@ -68,7 +72,7 @@ public sealed partial class SimWorld
 
     internal int EffectiveCooldownMs(int slot) =>
         IsAutoSlot(slot) && MeasuredDamage?.AutoIntervalMs is { } measured ? measured - CapturedPingShareMs // haste already in it
-        : slot >= 0 && slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].Cooldown) * HasteMultiplier) : 0;
+        : slot >= 0 && slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].Cooldown) * (IsAutoSlot(slot) ? AutoHasteMultiplier : HasteMultiplier)) : 0;
 
     private bool IsAutoSlot(int slot) => slot == 0 && (Skills.Length == 0 || Skills[0].Auto);
 
@@ -182,8 +186,8 @@ public sealed partial class SimWorld
     /// <summary>The game's mana check (<c>round(mp × $cmc) &gt; intMP</c>; every captured <c>$cmc</c> is 1): spends the cost or refuses.</summary>
     private bool TrySpendMana(int slot, bool spend = true)
     {
-        // $cmc: the average at the captured casts, own auras included, else what the simulated self auras change. Rounded like the client.
-        var cmc = ManaSlot(slot)?.CostFactor ?? Math.Max(0, 1 + AuraStatPercent(Data.SpecStat.ManaCost) / 100.0);
+        // $cmc: the average at the captured casts (of the sampler phase like this fight when known), own auras included, else what the simulated self auras change. Rounded like the client.
+        var cmc = (ManaSlot(slot) is null ? null : MeasuredFight?.ManaCostFactors.ElementAtOrDefault(slot)) ?? ManaSlot(slot)?.CostFactor ?? Math.Max(0, 1 + AuraStatPercent(Data.SpecStat.ManaCost) / 100.0);
         var cost = slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].MP) * cmc) : 0;
         if (cost == 0)
             return true;
@@ -366,20 +370,27 @@ public sealed partial class SimWorld
 
     private void ResetRotation() => _rotationIndex = 0;
 
-    /// <summary>Starts the executor's poll chain for the current combat when the executor runs and none is active.</summary>
+    /// <summary>Starts the executor's poll chain for the current combat when the executor runs and none is active, or goes on with its cooldown wait.</summary>
     private void EnsureExecutorChain()
     {
         if (_executorChainActive || !SkillExecutorRunning || !_combatTickerActive)
             return;
         _executorChainActive = true;
         var chain = ++_executorChain;
-        var generation = _combatGeneration;
+        if (_cooldownWait is { } wait)
+        {
+            if (wait.LastMs is not { } last || last >= Now)
+            {
+                ScheduleExecutor(chain, Math.Min(NextLook(wait, Now), wait.LastMs ?? long.MaxValue), "combat:executor", () => LookForCooldown(chain));
+                return;
+            }
+            _cooldownWait = null; // it gave up between the two fights
+        }
         // The skill timer polls every SkillInterval from when it was started; the first poll with a target comes on that grid.
         var interval = Math.Max(1, SkillIntervalMs);
         var since = Math.Max(0, Now - _executorStartedMs);
         var due = Now + (interval - since % interval) % interval;
-        _ctx.Clock.Scheduler.Schedule(due, "combat:executor", () => ExecutorPollEvent(generation, chain),
-            CombatEventOrder.PlayerExecutor);
+        ScheduleExecutorPoll(chain, due);
     }
 
 }

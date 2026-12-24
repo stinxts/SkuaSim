@@ -46,6 +46,12 @@ public sealed partial class SimWorld
                 _executorStartedMs = Now;
                 EnsureExecutorChain();
             }
+            else
+            {
+                _executorChain++;
+                _executorChainActive = false;
+                _cooldownWait = null;
+            }
         }
     }
 

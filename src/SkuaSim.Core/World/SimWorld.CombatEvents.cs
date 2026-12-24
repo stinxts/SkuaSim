@@ -60,9 +60,7 @@ public sealed partial class SimWorld
         scheduler.ScheduleRecurring(first, CombatRoundMs, "combat:classblock", () => PlayerSourceEvent(generation, ClassBlockSource),
             CombatEventOrder.PlayerSource + ClassBlockSource);
         _autoAttackChainActive = false;
-        _executorChainActive = false;
         _autoAttackChain++;
-        _executorChain++;
         EnsureAutoAttackChain();
         EnsureExecutorChain();
     }
@@ -206,6 +204,12 @@ public sealed partial class SimWorld
             return true; // captured, and it never deals damage itself
 
         var targets = sentTo ?? TargetsOf(slot, target);
+        if (measured.MoreTargets is { } aura && aura.Slot == slot)
+        {
+            _moreTargetsUntilMs = Now + aura.DurationMs;
+            Trace.Synthesize("target-aura", $"Skill {slot}'s text gives an aura that lets the damaging skills reach up to {aura.Targets} monsters. The simulator starts it at every use of the skill, " +
+                "also when the text asks for another skill before it.");
+        }
 
         var landed = false;
         var targetsHit = 0;
@@ -227,8 +231,8 @@ public sealed partial class SimWorld
             var race = CombatProfile.GearBoosts.GetRaceMultiplier(monster.Race);
             variation ??= HitVariationFactor(source, slot, isCrit);
             var damage = Math.Max(1, (int)Math.Round((isCrit ? source.CritMean : source.HitMean) * spread * race * variation.Value * (monster == target ? 1 : source.OtherTargets)));
-            if ((isCrit ? ManaSlot(slot)?.Crit : ManaSlot(slot)?.Hit) is { } gain && (monster == target || gain.PerOwnHealth > 0))
-                GainMana(gain.For(damage, MaxHealth)); // a fixed gain counts once per use, a damage-proportional one per target
+            if ((isCrit ? ManaSlot(slot)?.Crit : ManaSlot(slot)?.Hit) is { } gain && (monster == target || gain.PerTarget))
+                GainMana(gain.For(damage, MeasuredMana!.OwnMaxHealth ?? MaxHealth)); // a fixed gain counts once per use, one in proportion to the damage per target
             if (monster == target)
             {
                 damage += RollProcs(measured, race) + (int)Math.Round(measured.UntimedTicksPerHit * race);

@@ -13,9 +13,9 @@ public sealed class SkillRotation
     public required string Source { get; init; }
     public string? UseMode { get; init; }
 
-    /// <summary>WaitForCooldown: the rotation waits for the current entry's skill. UseIfAvailable moves on (SimWorld.Rules.cs).</summary>
-    public bool HoldsEntries => string.Equals(UseMode, "WaitForCooldown", StringComparison.OrdinalIgnoreCase);
-    /// <summary>The class set's <c>skillTimeout</c> (ms) from the rotations file; null when the file has none.</summary>
+    /// <summary>WaitForCooldown: the executor waits for the entry's skill. UseIfAvailable moves on (SimWorld.Rules.cs).</summary>
+    public bool WaitsForCooldown => string.Equals(UseMode, "WaitForCooldown", StringComparison.OrdinalIgnoreCase);
+    /// <summary>The class set's <c>skillTimeout</c> (a number of looks, one per SkillInterval) from the rotations file; null when the file has none.</summary>
     public int? SkillTimeout { get; init; }
     public bool HasRules { get; init; }
 

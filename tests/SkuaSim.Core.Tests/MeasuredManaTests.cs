@@ -47,6 +47,63 @@ internal static class MeasuredManaTests
             "A class charged on its auto attacks must not be modelled");
 
         Fights(installation, tempDir);
+        ConstantDamage();
+    }
+
+    /// <summary>
+    /// 105. The sampler's fixed-damage weapon makes a proportional gain look constant, and a gain that fills the pool has no value. Real
+    /// values of the 2026-12-23 data.
+    /// </summary>
+    private static void ConstantDamage()
+    {
+        Console.WriteLine("105. Testing captured mana behind one constant damage: the class's law for hits without own data...");
+        bool Near(double value, double expected) => Math.Abs(value - expected) < 0.05 * expected;
+
+        // Mage: auto attack 2 at 0.055 and 10 at 0.166 of the own HP; skill 2 (15 mana) 9 at 0.43, its 12 crits of 43 at 1.29 are too few to use.
+        var mage = Find(Class(15, [.. Hits(20, 170, 3070, 0, 2), .. Hits(20, 510, 3070, 1, 10)], [.. Hits(20, 1320, 3070, 0, -6), .. Hits(12, 3960, 3070, 1, 28)]))!.BySlot[1]!;
+        Assert(Near(mage.Hit!.Value.For(1320, 3070), 9) && Near(mage.Crit!.Value.For(3960, 3070), 40.5),
+            $"A crit without data must follow the hits' law, not 1.5 x their constant gain: {mage.Crit!.Value.For(3960, 3070):0.0}");
+
+        // Fixed gains stay fixed: Rogue 3 and 5 on the auto attack, 0 on the skills.
+        var rogue = Find(Class(10, [.. Hits(20, 270, 3000, 0, 3), .. Hits(20, 1020, 3000, 1, 5)], Hits(20, 240, 3000, 0, -10)))!;
+        Assert(rogue.BySlot[0]!.Crit!.Value.For(5000, 3000) == 5 && rogue.BySlot[1]!.Crit!.Value.For(5000, 3000) == 0, "A fixed gain must not grow with the damage");
+
+        // Legion Revenant: its auto attack ("Recovers 15 mana on hit") fills the pool on every hit, only misses and full pools are left as "no change".
+        var full = Class(15, [], Hits(18, 1077, 2155, 0, -11));
+        full.Skills[0].Description = "A sinister spell of powerful dark energy. Recovers 15 mana on hit.";
+        full.SkillCombat.ByActRef["aa"] = new() { Uses = 306, Hits = 25, Crits = 281 };
+        for (var i = 0; i < 90; i++)
+            full.Mana.ByCause["cast:aa"].RecordImplicitUnchanged(1, 0, 0);
+        var auto = Find(full)!.BySlot[0]!;
+        Assert(auto.Hit is { Flat: 15 } && Near(auto.Hit.Value.For(240, 2155), 15.9) && auto.Crit!.Value.For(736, 2155) >= 23,
+            "A slot whose gains always filled the pool must take the class's law and the mana its text gives");
+
+        // Arcana Invoker: the 15 mana of the text come in packets of their own.
+        var apart = Class(0, Hits(20, 300, 3000, 0, 0), Hits(20, 420, 3000, 0, 0));
+        apart.Skills[1].Description = "Recovers 15 mana on hit.";
+        Assert(Find(apart)!.BySlot[1]!.Hit!.Value.Flat == 0, "A text alone must not add mana to a slot measured without it");
+        apart.Mana.ByCause["uotls"] = Bucket(Hits(20, 0, 3000, 0, 15));
+        Assert(Find(apart)!.BySlot[1]!.Hit!.Value.Flat == 15, "Mana sent apart from the cast must count");
+        // FireLord Summoner's proc: 6 per hit and 26 per crit, and as many procs on a full pool (0), which are no evidence of a smaller gain.
+        var procs = Class(0, Hits(20, 300, 3000, 0, 2), Hits(20, 420, 3000, 0, 3));
+        procs.SkillCombat.ByActRef["p5"] = new() { Uses = 100, Results = 100, Hits = 50, Crits = 50 };
+        procs.Mana.ByCause["cast:p5"] = Bucket([.. Hits(20, 100, 3000, 0, 6), .. Hits(20, 400, 3000, 1, 26)]);
+        for (var i = 0; i < 60; i++)
+            procs.Mana.ByCause["cast:p5"].RecordImplicitUnchanged(1, 0, 0);
+        Assert(Near(Find(procs)!.PerProc["p5"], 16), $"Procs on a full pool must not lower the gain of a proc: {Find(procs)!.PerProc["p5"]:0.0}");
+
+        // Frostval Barbarian: its own buff cuts the costs to 41 % in a long fight, not in a farm room. The factor is that of the phase.
+        CapturedClassProfile Phase(string consumption)
+        {
+            var phase = Class(30, Hits(20, 300, 3000, 0, 2), Hits(20, 420, 3000, 0, 3));
+            var context = phase.Mana.ByCause["cast:a1"].Context = new();
+            for (var i = 0; i < 40; i++)
+                context.Record(-12, 420, false, null, null, null, consumption);
+            return phase;
+        }
+        Assert(MeasuredClassMana.CostFactors(Phase("0.41"))[1] is { } cut && Near(cut, 0.41) && MeasuredClassMana.CostFactors(Phase("1"))[1] == 1 &&
+            MeasuredClassMana.CostFactors(Phase("1"))[2] == null, "Each phase must have its own mana cost factor, and none without data");
+        Console.WriteLine("   OK: law for missing crits, fixed gains, always full pool, mana sent apart from the cast");
     }
 
     /// <summary>120 s: a 30 mana skill ready every 3 s, paid with 100 mana at the start, 6 per auto attack (2 s) and the passive +3 per 9 s.</summary>

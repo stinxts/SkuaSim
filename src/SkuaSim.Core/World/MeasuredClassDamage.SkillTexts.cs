@@ -32,6 +32,23 @@ public sealed partial class MeasuredClassDamage
     [GeneratedRegex(@"(\d+)[ -]seconds?\b", RegexOptions.IgnoreCase)]
     private static partial Regex SecondsText();
 
+    /// <summary>An aura of the skill in <paramref name="Slot"/> that lets every damaging skill reach <paramref name="Targets"/> monsters.</summary>
+    public sealed record TargetAura(int Slot, int Targets, int DurationMs);
+
+    /// <summary>"Applies Transcending Flames for 20 seconds, causing your damaging skills to target up to 3 foes".</summary>
+    [GeneratedRegex(@"\bfor (\d+) seconds?,[^.]*?\byour damaging skills to target up to (\d+) (?:foes|targets|enemies|monsters)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex TargetAuraText();
+
+    /// <summary>
+    /// The aura of a class whose skills reach more monsters than their sAct <c>tgtMax</c> says. In the 2026-12-23 data only one of the 108
+    /// classes hits more than that, and it has this text: Scion of Flames, tgtMax 1, 2.8 monsters per use in a farm room, stated 3.
+    /// </summary>
+    public static TargetAura? TargetAuraOf(CapturedClassProfile captured) =>
+        captured.Skills.Where(s => s.Slot is > 0 and < Slots).OrderBy(s => s.Slot)
+            .Select(s => (s.Slot, Match: TargetAuraText().Match(s.Description ?? ""))).Where(s => s.Match.Success)
+            .Select(s => new TargetAura(s.Slot, int.Parse(s.Match.Groups[2].ValueSpan, CultureInfo.InvariantCulture), 1000 * int.Parse(s.Match.Groups[1].ValueSpan, CultureInfo.InvariantCulture)))
+            .FirstOrDefault();
+
     /// <summary>The cost a skill text states; <paramref name="unknown"/>: it names a cost without its size, or only in some state.</summary>
     public static HpCost? HpCostOf(string? text, out bool unknown)
     {
