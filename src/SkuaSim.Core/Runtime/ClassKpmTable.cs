@@ -177,10 +177,13 @@ public static class ClassKpmTable
         if (m == null)
             return new CellInfo(0, "?", 0);
         var spawns = m.Monsters.Values.Where(s => s.MonsterID == monId && string.Equals(s.Cell, cell, StringComparison.OrdinalIgnoreCase)).ToList();
-        var samples = spawns.Sum(s => s.Respawn.Samples);
+        // The sampler's rooms were fought alone: the respawns measured alone, when there are enough of them.
+        var solo = spawns.Select(s => s.SoloRespawn).OfType<CapturedRespawnStats>().ToList();
+        var respawns = solo.Sum(r => r.Samples) >= Data.GameDataCatalog.MinSoloRespawns ? solo : spawns.Select(s => s.Respawn).ToList();
+        var samples = respawns.Sum(r => r.Samples);
         return new CellInfo(spawns.Count,
             spawns.Count == 0 ? "?" : string.Join("/", spawns.Select(s => string.IsNullOrWhiteSpace(s.Race) ? "?" : s.Race).Distinct().OrderBy(r => r, StringComparer.Ordinal)),
-            samples > 0 ? spawns.Sum(s => s.Respawn.TotalMs) / (double)samples / 1000.0 : 0);
+            samples > 0 ? respawns.Sum(r => r.TotalMs) / (double)samples / 1000.0 : 0);
     }
 
     private static List<T> GetOrAdd<T>(this Dictionary<string, List<T>> d, string key)

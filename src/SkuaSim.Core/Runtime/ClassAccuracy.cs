@@ -228,6 +228,14 @@ public static partial class ClassAccuracy
         return data;
     }
 
+    /// <summary>A monster with the detail of its attacks: their intervals, and how much defense its captured hits met.</summary>
+    private static void AddMonster(GameDatabase small, GameDatabase database, string key, CapturedMonster monster)
+    {
+        small.Monsters[key] = monster;
+        if (database.CombatWorld?.Monsters.GetValueOrDefault(key) is { } detail)
+            (small.CombatWorld ??= new()).Monsters[key] = detail;
+    }
+
     private static Row? Fight(GameDatabase database, CapturedClassProfile cls, string key, CapturedSkillCombat bucket, bool holdout,
         string dir, string script, SimulationRunner runner, string dataFolder, AccuracyPing ping, CapturePing capture, int? killDelayMs)
     {
@@ -236,7 +244,7 @@ public static partial class ClassAccuracy
         var data = DataOf(database, cls, gear, holdout, dir, null, small =>
         {
             foreach (var (id, dummy) in database.Monsters.Where(kv => kv.Value.ID == DummyId))
-                small.Monsters[id] = dummy; // its attacks: they cost little HP, but dodges and hits taken give mana
+                AddMonster(small, database, id, dummy); // its attacks: they cost little HP, but dodges and hits taken give mana
         });
 
         var scenario = new Scenario

@@ -128,6 +128,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "solomonsters") // solo monster data before the mixed totals only (109)
+            {
+                SoloMonsterDataTests.Run(installation, tempDir);
+                return 0;
+            }
+
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
             TestSessionPauseResumeAndLiveSnapshot(runner, tempDir);
@@ -192,6 +198,7 @@ internal static class CoreTests
             SkillExecutorTests.Run(installation, tempDir);
             SkillHasteTests.Run(installation, tempDir);
             KillDelayTests.Run(installation, tempDir);
+            SoloMonsterDataTests.Run(installation, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;

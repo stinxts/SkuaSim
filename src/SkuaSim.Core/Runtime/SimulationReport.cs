@@ -46,6 +46,9 @@ public sealed class SimulationReport
     /// <summary>Per class that dealt captured damage: the class sampler's data or, without it, group data.</summary>
     public List<ClassDataLine> ClassData { get; init; } = new();
 
+    /// <summary>Per quantity of the monsters (respawn, attack interval, average hit) and source: whose value came from there.</summary>
+    public List<MonsterDataLine> MonsterData { get; init; } = new();
+
     /// <summary>Virtual time the player spent in combat (SimWorld.InCombat); the denominator of <see cref="FightingKpm"/>.</summary>
     public TimeSpan CombatDuration { get; init; }
 
@@ -184,6 +187,8 @@ public sealed class SimulationReport
                       (FinalState.SkillsRefusedForMana > 0 ? $"; {FinalState.SkillsRefusedForMana:N0} refused for mana" : "") + " |");
         foreach (var line in ClassData)
             sb.AppendLine($"| Class data | class {line.Class}: {line.Description} |");
+        foreach (var quantity in MonsterData.GroupBy(l => l.Quantity))
+            sb.AppendLine($"| Monster data: {quantity.Key} | {string.Join("; ", quantity.Select(l => $"{l.Source}: {Names(l.Monsters)}"))} |");
         sb.AppendLine(FinalState.PingMs is { } ping
             ? $"| Network ping | {ping} ms round trip; {(FinalState.CapturePingMs is { } captured ? $"{captured} ms taken out of the captured attack pace ({FinalState.CapturePingSource})" : "ping of the captured attack pace not known, none taken out")}; " +
               $"{FinalState.ActionsSent:N0} actions sent, {FinalState.ActionsTooLate:N0} arrived after the monster's death |"
@@ -293,6 +298,9 @@ public sealed class SimulationReport
         return sb.ToString();
     }
 
+    private static string Names(IReadOnlyList<string> names) =>
+        names.Count <= 3 ? Cell(string.Join(", ", names)) : $"{names.Count} monsters ({Cell(string.Join(", ", names.Take(3)))}, …)";
+
     private static string Cell(string text) => text.Replace("|", "\\|").Replace('\n', ' ');
 
     /// <summary>Per-monster kills per minute: kills, KPM over the whole run, average kill time, overkill and the respawn ceiling of the cell with most kills.</summary>
@@ -326,3 +334,6 @@ public sealed class SimulationReport
 
 /// <summary>Where the simulated damage of one class came from (<see cref="World.ClassDataSource"/>).</summary>
 public sealed record ClassDataLine(string Class, bool FromSampler, string Description);
+
+/// <summary>The monsters whose respawn, attack interval or average hit came from one source: "solo" (measured alone in the room), "mixed total" (army fights included), "scenario" or "estimated".</summary>
+public sealed record MonsterDataLine(string Quantity, string Source, IReadOnlyList<string> Monsters);

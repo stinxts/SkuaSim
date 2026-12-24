@@ -50,6 +50,7 @@ public sealed partial class SimWorld
     public long PlayerAttacks { get; private set; }
     public long PlayerCrits { get; private set; }
     public long PlayerAttacksTaken { get; private set; }
+    public long PlayerDamageTaken { get; private set; }
     public long PlayerDodges { get; private set; }
     public long TotalDamageDealt { get; private set; }
     public long TotalHealingDone { get; private set; }
@@ -605,6 +606,7 @@ public sealed partial class SimWorld
         {
             dealt = (int)Math.Round(rawDealt * Math.Max(CoreStatRatings.DamageTakenFloor, 1 + AuraStatPercent(Data.SpecStat.DamageIn) / 100.0));
         }
+        PlayerDamageTaken += dealt;
         Health -= dealt;
     }
 
