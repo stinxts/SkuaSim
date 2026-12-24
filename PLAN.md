@@ -368,6 +368,8 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      LightCaster and ArchFiend (about 0.78), rooms with deaths. The computed max HP is far below the real one for some classes (Doom Metal Necro 3,220 of 6,880).
    - **User decision 2026-12-24: approximate AQW by slowing the simulator down.** 100 % precision is not possible, so the remaining gap (the simulator is too fast) is
      closed with a delay taken from the captured data, no longer by looking for every cause. This replaces the "no tuning factor" rule.
+   - **Respawn is measured on mixed data (found by the user 2026-12-24):** `Spawns[].Respawn` adds army and solo kills. In the four farm rooms the totals say 2.33-2.54 s, the data
+     since 2026-12-19 (mostly the solo sampler) 2.14-2.17 s. The delay is calibrated with the solo value. Open: a Collector split of respawn by players in the room, and other maps.
    - **Collector (open, low priority):** 49 of 113 classes have no `StatsByProfile` in any sampler phase (all 49 have class-level stats). Likely cause (read in the code,
      not tested): when the gear signature changes after the server's stat packet, `NoteGearContextLocked` waits for another full stat packet, which only the next equip brings.
      *1.16.1 checked with the night run of 2026-12-24:* deaths are counted and private rooms recognized; 113 classes now have all 7 phases.
