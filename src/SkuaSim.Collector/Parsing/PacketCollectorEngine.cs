@@ -230,6 +230,7 @@ public sealed partial class PacketCollectorEngine
                     SchemaSampler.ObserveFields(Protocol.PacketDirection.Inbound, strName,
                         Diagnostics.PacketSchemaSampler.ArgumentObject(strParts[0]!.ToString(), strParts.Skip(2)));
                     NotePlayersOfStringPacketLocked(strParts);
+                    NoteOtherPlayersOfStringLocked(strParts);
                     SchemaSampler.TryCaptureStringPacket(strParts, _selfPlayerEntityId, _selfUsername, _currentMapName);
                     HandleStringMessageLocked(strParts);
                     HandleMapSignalLocked(strParts);
@@ -261,6 +262,7 @@ public sealed partial class PacketCollectorEngine
             SessionPacketsProcessed++;
             SamplerHousekeepingLocked(PacketTimeUtc);
             NotePlayersOfPacketLocked(cmd, dataObj);
+            NoteOtherPlayersLocked(cmd, dataObj);
             SchemaSampler.CountCommand(Protocol.ProtocolNames.Safe(cmd));
             SchemaSampler.ObserveFields(Protocol.PacketDirection.Inbound, cmd, dataObj);
             SchemaSampler.CountKeySet(cmd, dataObj);
@@ -484,6 +486,8 @@ public sealed partial class PacketCollectorEngine
         lock (_sync)
         {
             var isNewVisit = !string.Equals(_currentMapName, normMap, StringComparison.OrdinalIgnoreCase);
+            if (isNewVisit && _currentMapName.Length > 0)
+                EndAloneLocked(); // a room change whose moveToArea was not seen
             _currentMapName = normMap;
             if (!string.IsNullOrWhiteSpace(currentCell))
                 _currentCell = currentCell;
@@ -558,7 +562,7 @@ public sealed partial class PacketCollectorEngine
             var cellMonsters = GetMonstersInCell(_currentCell);
             foreach (var mon in cellMonsters)
             {
-                mon.Combat.PlayerDeathsInCell++;
+                RecordMonsterCombatLocked(mon, c => c.PlayerDeathsInCell++);
             }
         }
     }
@@ -573,7 +577,7 @@ public sealed partial class PacketCollectorEngine
             var cellMonsters = GetMonstersInCell(_currentCell);
             foreach (var mon in cellMonsters)
             {
-                mon.Combat.CounterAttacksObserved++;
+                RecordMonsterCombatLocked(mon, c => c.CounterAttacksObserved++);
             }
         }
     }
@@ -948,8 +952,8 @@ public sealed partial class PacketCollectorEngine
             if (targetSet.Count > 0)
             {
                 var mon = ResolveMonsterByMapId(monMapId);
-                if (mon != null && targetSet.Count > mon.Combat.MaxTargetsHit)
-                    mon.Combat.MaxTargetsHit = targetSet.Count;
+                if (mon != null)
+                    RecordMonsterCombatLocked(mon, c => c.MaxTargetsHit = Math.Max(c.MaxTargetsHit, targetSet.Count));
             }
         }
 
@@ -1041,57 +1045,9 @@ public sealed partial class PacketCollectorEngine
                     foreach (var pt in playerTargets)
                         tSet.Add(pt);
 
-                    if (playerTargets.Count > mon.Combat.MaxTargetsHit)
-                        mon.Combat.MaxTargetsHit = playerTargets.Count;
-
-                    mon.Combat.AttacksObserved++;
-                    switch (hitType)
-                    {
-                        case "crit":
-                            mon.Combat.Crits++;
-                            break;
-                        case "d":
-                        case "dodge":
-                            mon.Combat.Dodges++;
-                            break;
-                        case "m":
-                        case "miss":
-                            mon.Combat.Misses++;
-                            break;
-                        default:
-                            if (hp > 0)
-                                mon.Combat.Hits++;
-                            break;
-                    }
-
-                    if (hp > 0 && hitType is not ("d" or "dodge" or "m" or "miss"))
-                    {
-                        mon.Combat.TotalDamage += hp;
-                        mon.Combat.MinDamage = mon.Combat.MinDamage.HasValue
-                            ? Math.Min(mon.Combat.MinDamage.Value, hp)
-                            : hp;
-                        mon.Combat.MaxDamage = mon.Combat.MaxDamage.HasValue
-                            ? Math.Max(mon.Combat.MaxDamage.Value, hp)
-                            : hp;
-                    }
-
+                    RecordMonsterCombatLocked(mon, c => c.AddAttack(hitType, hp, playerTargets.Count));
                     if (_mapMonsters.TryGetValue(monMapId, out var activeState))
-                    {
-                        if (activeState.LastAttackUtc != DateTime.MinValue)
-                        {
-                            var elapsedMs = (long)(now - activeState.LastAttackUtc).TotalMilliseconds;
-                            // Ignore multi-target splash hits from the same swing (< 250ms) and out-of-combat gaps (> 30s)
-                            if (elapsedMs is >= 250 and <= 30000)
-                            {
-                                mon.Combat.AttackIntervalSamples++;
-                                mon.Combat.TotalAttackIntervalMs += elapsedMs;
-                            }
-                        }
-                        if (activeState.LastAttackUtc == DateTime.MinValue || (now - activeState.LastAttackUtc).TotalMilliseconds >= 250)
-                        {
-                            activeState.LastAttackUtc = now;
-                        }
-                    }
+                        RecordMonsterAttackGapLocked(mon, activeState, now);
                 }
             }
         }
@@ -1923,7 +1879,10 @@ public sealed partial class PacketCollectorEngine
             var map = GetOrCreateMap(normMap);
             map.PlayerCountSamples++;
             if (string.Equals(normMap, _currentMapName, StringComparison.OrdinalIgnoreCase))
+            {
                 _roomPlayers = playerCount;
+                NoteAloneReadLocked(playerCount);
+            }
             if (playerCount > map.PeakPlayersObserved)
             {
                 map.PeakPlayersObserved = playerCount;
@@ -1979,6 +1938,16 @@ public sealed partial class PacketCollectorEngine
         spawn.Respawn.AddUnfloored(ms);
         monster.Respawn.AddUnfloored(ms);
         SessionRespawnSamples++;
+        if (AloneSinceLocked(since))
+        {
+            SessionSoloRespawnSamples++;
+            foreach (var solo in new[] { spawn.SoloRespawn ??= new(), monster.SoloRespawn ??= new() })
+            {
+                solo.AddUnfloored(ms);
+                if (ms >= MinRespawnSampleMs)
+                    solo.Add(ms);
+            }
+        }
         if (ms < MinRespawnSampleMs)
             return;
         spawn.Respawn.Add(ms);

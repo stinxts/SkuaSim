@@ -12,7 +12,7 @@ using SkuaSim.Collector.Storage;
 /// &lt;SELF_ID&gt; = 4242, &lt;REDACTED_ID&gt; = 777999, &lt;ALLY_1_ID&gt; = 777101. The moveToArea packets have the real key shape
 /// of PingTests' join. Times are fixed, so every run is identical.
 /// </summary>
-internal static class SamplerTests
+internal static partial class SamplerTests
 {
     private const string ClassName = "Sampler Class";
     private static readonly DateTime T0 = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
@@ -169,6 +169,11 @@ internal static class SamplerTests
         Census(assert, tempDir);
         OwnDeaths(assert);
         PrivateRooms(assert);
+        SoloRespawn(assert);
+        SoloInterrupted(assert);
+        SoloAttacks(assert);
+        SoloMigration(assert, tempDir);
+        SoloMerge(assert, tempDir);
     }
 
     // ------------------------------------------------------------------ 30
@@ -267,7 +272,7 @@ internal static class SamplerTests
             $"Stale: too old, reads stopped, script stopped, stamped before the stop; one mismatch; one rejected (the first ends the phase): {JsonConvert.SerializeObject(solo.SamplerInfo)}");
         assert(r.E.SessionSamplerMarksRejected == bad.Length - 1 + 3, $"Malformed marks with no phase: session count only ({r.E.SessionSamplerMarksRejected})");
         var text = JsonConvert.SerializeObject(db);
-        assert(!text.Contains("bossfight") && !text.Contains("bad step") && !text.Contains("Solo") && !text.Contains("Tower") && !text.Contains("Other.cs"),
+        assert(!text.Contains("bossfight") && !text.Contains("bad step") && !text.Contains("\"Solo\"") && !text.Contains("|Solo") && !text.Contains("Tower") && !text.Contains("Other.cs"),
             "Nothing of a rejected mark or of the loaded script is stored");
         Console.WriteLine("   OK: 4 stale, 1 script mismatch, rejected texts never stored; 3 of 8 hits under an accepted mark");
     }
@@ -454,15 +459,15 @@ internal static class SamplerTests
         var before = JsonConvert.SerializeObject(GameDatabaseStore.ReadSharedFile(v10Path).Classes);
         var inMemory = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(v10Path))!;
         var log = GameDatabaseMigrations.MigrateToCurrent(inMemory, null);
-        assert(inMemory.SchemaVersion == 11 && log.Count == 1 && log[0].Contains("v10->v11") && inMemory.MigrationLog.Count == 1 &&
+        assert(inMemory.SchemaVersion == GameDatabase.CurrentSchemaVersion && log.Count == 2 && log[0].Contains("v10->v11") && inMemory.MigrationLog.Count == 2 &&
                GameDatabaseMigrations.MigrateToCurrent(inMemory, null).Count == 0 && GameDatabaseMigrations.MigrateToV11(inMemory) == "already v11" &&
-               inMemory.MigrationLog.Count == 1, "One log line, then nothing: idempotent");
+               inMemory.MigrationLog.Count == 2, "One log line per step, then nothing: idempotent");
         var store = Store(v10Path);
         var after = store.FlushDelta(SoloDelta(1));
         assert(store.LastMigrationBackupPath is { } backup && Path.GetFileName(backup).StartsWith("gamedata.v10-backup-") && File.Exists(backup) &&
                File.ReadAllText(backup).Contains("\"SchemaVersion\":10"), "A dated v10 backup is written before the migration");
         after.Classes.Remove(ClassName);
-        assert(after.SchemaVersion == 11 && JsonConvert.SerializeObject(after.Classes) == before && after.Classes["Old Class"].SamplerByPhase == null,
+        assert(after.SchemaVersion == GameDatabase.CurrentSchemaVersion && JsonConvert.SerializeObject(after.Classes) == before && after.Classes["Old Class"].SamplerByPhase == null,
             "No v10 record changed, and none became sampler data");
 
         // A file of a newer schema is never written over.

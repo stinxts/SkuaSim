@@ -85,7 +85,24 @@ public static class GameDatabaseMigrations
             lines.Add(MigrateToV10(db));
         if (db.SchemaVersion < 11)
             lines.Add(MigrateToV11(db));
+        if (db.SchemaVersion < 12)
+            lines.Add(MigrateToV12(db));
         return lines;
+    }
+
+    /// <summary>
+    /// v11 → v12. Deletes nothing, changes no value and infers nothing: the solo members
+    /// (<see cref="CapturedMonster.SoloRespawn"/>, <see cref="CapturedMonster.SoloCombat"/>…) start empty, because older totals
+    /// mix solo and group play and cannot be split.
+    /// </summary>
+    public static string MigrateToV12(GameDatabase db)
+    {
+        if (db.SchemaVersion >= 12)
+            return "already v12";
+        db.SchemaVersion = 12;
+        var summary = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z v11->v12: no records changed; solo respawn and solo monster combat start empty (older data mixes solo and group play).";
+        db.MigrationLog.Add(summary);
+        return summary;
     }
 
     /// <summary>

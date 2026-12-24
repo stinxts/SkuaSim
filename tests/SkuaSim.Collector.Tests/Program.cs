@@ -956,7 +956,7 @@ try
     var v2Store = new GameDatabaseStore(v2Path) { MutexName = TestMutex.Name, QuestHintsProvider = () => hints };
     var migrated = v2Store.FlushDelta(new GameDatabase());
     var mv = migrated.Monsters["id:700"];
-    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 10, "Database must be migrated v1->v2->v3->v4->v5->v6->v7->v8->...->v11 with one log entry per step");
+    Assert(migrated.SchemaVersion == GameDatabase.CurrentSchemaVersion && migrated.MigrationLog.Count == 11, "Database must be migrated v1->v2->v3->v4->v5->v6->v7->v8->...->v12 with one log entry per step");
     Assert(mv.Drops[4].RateSource == DropRates.SourceLegacy && mv.Drops[3].RateSource == DropRates.SourceNone,
         "Migrated rates are legacy (an unverified one has no source)");
     Assert(v2Store.LastMigrationBackupPath != null && File.Exists(v2Store.LastMigrationBackupPath) &&
@@ -1091,7 +1091,7 @@ try
     var v3Store = new GameDatabaseStore(v3Path) { MutexName = TestMutex.Name };
     var mergedV3 = v3Store.FlushDelta(v3Delta);
     var mm = mergedV3.Monsters["id:901"].Drops[77002];
-    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 9 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
+    Assert(mergedV3.SchemaVersion == GameDatabase.CurrentSchemaVersion && mergedV3.MigrationLog.Count == 10 && Directory.GetFiles(v3Dir, "gamedata.v2-backup-*.json").Length == 1,
         "A v2 file must be backed up and migrated to v3, then v4 and v5");
     Assert(mm.EligibleKills == 20 && mm.EstimatedDropChance is { } mmRate && Math.Abs(mmRate - 0.5) < 0.001,
         $"Legacy per-quest counts must not be summed (eligible={mm.EligibleKills}, chance={mm.EstimatedDropChance})");
@@ -1575,7 +1575,7 @@ try
         ap.StatsByProfile["L99|R10|ok"] = new CapturedLevelStatSnapshot { Level = 99, Strength = 400, Intellect = 120, Endurance = 300, Dexterity = 200, Wisdom = 100, Luck = 50 };
         v4.Classes["ArchPaladin"] = ap;
         var log = GameDatabaseMigrations.MigrateToCurrent(v4, null);
-        Assert(v4.SchemaVersion == GameDatabase.CurrentSchemaVersion && log.Count == 7 && log[0].Contains("removed 2 stat snapshot") &&
+        Assert(v4.SchemaVersion == GameDatabase.CurrentSchemaVersion && log.Count == 8 && log[0].Contains("removed 2 stat snapshot") &&
                ap.StatsByLevel.Keys.SequenceEqual(new[] { 99 }) && ap.StatsByProfile.Keys.SequenceEqual(new[] { "L99|R10|ok" }),
             $"v4->v5 removes only the partial-packet snapshots (a single 0 stays); log: {string.Join(" | ", log)}");
         Console.WriteLine("   OK: partial stu packets merge into the full state, every stu key kept, 2 bad v4 snapshots removed");
@@ -1912,7 +1912,7 @@ try
             "Merging adds counters and appends samples; the aggregate stays sample-free");
         var fileText = File.ReadAllText(v6Path);
         Assert(fileText.Contains("\"CritSamples\": [854,1195,1195,854,1195,1195]") && fileText.Contains("\"Ref\": \"aa\"") &&
-               fileText.Contains("\"SchemaVersion\": 11") && !fileText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(fileText, @"(?<![0-9.])4242(?![0-9])"),
+               fileText.Contains("\"SchemaVersion\": 12") && !fileText.Contains("selfname") && !System.Text.RegularExpressions.Regex.IsMatch(fileText, @"(?<![0-9.])4242(?![0-9])"),
             "gamedata.json: compact sample lists, sAct keys, schema v11, no player name or entity ID");
         var reread = new GameDatabaseStore(v6Path) { MutexName = TestMutex.Name }.LoadCurrent().Classes["Sample Caster"].SkillCombatByProfile.Values.Single();
         Assert(reread.ByActRef["aa"].CritSamples!.Count == 6 && reread.HotTicks.Samples!.SequenceEqual(new[] { 954, 954 }),
@@ -1942,7 +1942,7 @@ try
         oldCls.StatsByLevel[60] = new CapturedLevelStatSnapshot { Level = 60, Strength = 100, Intellect = 100, Endurance = 100, Dexterity = 100, Wisdom = 100, Luck = 100 };
         v5.Classes["Old"] = oldCls;
         var v6Log = GameDatabaseMigrations.MigrateToCurrent(v5, null);
-        Assert(v5.SchemaVersion == GameDatabase.CurrentSchemaVersion && v6Log.Count == 6 && v6Log[0].Contains("v5->v6: no records removed") &&
+        Assert(v5.SchemaVersion == GameDatabase.CurrentSchemaVersion && v6Log.Count == 7 && v6Log[0].Contains("v5->v6: no records removed") &&
                oldCls.SkillCombat != null && oldCls.SkillCombatByProfile != null && oldCls.Combat.Hits == 7 && oldCls.StatsByLevel.Count == 1,
             $"v5->v6 only adds empty buckets; log: {string.Join(" | ", v6Log)}");
 
@@ -2242,7 +2242,7 @@ try
         File.WriteAllText(oldClassPath, oldJson.ToString());
         var oldRead = GameDatabaseStore.ReadSharedFile(oldClassPath);
         Assert(oldRead.Classes["Mana Sample"].Mana is { Observations: 0 } && oldRead.Classes["Mana Sample"].ManaByProfile.Count == 0 &&
-               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 11,
+               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 12,
             "Additive: a schema 6 file without mana data loads with empty mana buckets (no schema bump)");
 
         // uotls: the own player's update is read for mana and sampled in full with "unm" redacted; another player's is not.
@@ -2437,7 +2437,7 @@ try
         File.WriteAllText(oldPath, oldJson.ToString());
         var oldRead = GameDatabaseStore.ReadSharedFile(oldPath);
         Assert(oldRead.Classes["Mana Context"].Mana.ByCause[ManaCauses.Taken] is { Samples: 4, Context: null } &&
-               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 11,
+               oldRead.SchemaVersion == GameDatabase.CurrentSchemaVersion && GameDatabase.CurrentSchemaVersion == 12,
             "Additive: a 1.8.0 file without contexts loads unchanged (schema stays 6)");
 
         // Bounds: cost states, cell histograms, and hand-edited keys mapped back onto the grid.
