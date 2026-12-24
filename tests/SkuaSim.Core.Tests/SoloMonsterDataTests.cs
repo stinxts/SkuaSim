@@ -78,12 +78,12 @@ internal static class SoloMonsterDataTests
         Check(3, 200, Total, 2550, Total); // solo hits without enough known solo $cai: both from the total
         Check(4, 300, Solo, 2550, Total);
         Check(5, 100, Total, 2550, Total); // no $cai known: the average as it is
-        Check(6, 100, Total, 7000, GameDataCatalog.OldAverageSource);
+        Check(6, 100, Total, null, ""); // the old average holds the time out of combat: the estimate is used instead
         Check(7, null, "", null, "");
 
         var estimate = catalog.EstimateMonsterDamage(50, 10) ?? throw new Exception("There must be an estimate");
         Near(estimate.AverageHit, 200, "the estimate takes the hits before defense (300, 200, 200, 300, 100, 100)");
-        Near(estimate.IntervalMs, 2550, "the estimate leaves the old averages out (3050, 3050, 2550, 2550, 2550)");
+        Near(estimate.IntervalMs, 2550, "an estimate without the old averages (3050, 3050, 2550, 2550, 2550)");
         var old = new GameDatabase { SchemaVersion = GameDatabase.CurrentSchemaVersion };
         Add(old, 6, 0, 0, 0, detail: false);
         Near(Load(old, dir, "old").EstimateAttackIntervalMs(50), 7000, "old averages only without anything better");

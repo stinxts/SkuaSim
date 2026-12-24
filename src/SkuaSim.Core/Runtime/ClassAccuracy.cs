@@ -155,30 +155,30 @@ public static partial class ClassAccuracy
         Enumerable.Range(1, 4).Sum(i => bucket.ByActRef.TryGetValue("a" + i, out var s) ? s.Uses : 0) >= bucket.Fights!.Windows;
 
     /// <summary>The character of a <c>SkillCombatByProfile</c> key, e.g. <c>100|R10|W10:100|C9:100|H6:100|K29:100|I61926</c>.</summary>
-    private sealed record Gear(string Key, string[] Parts, int Level, int Rank, int WeaponId, CapturedItem Weapon)
+    private sealed record Gear(string Key, string[] Parts, int Level, int Rank, int WeaponId, CapturedItem Weapon, int ProcId)
     {
-        public static Gear? Of(GameDatabase database, string key)
+        public static Gear? Of(GameDatabase database, string key, CapturedSkillCombat bucket)
         {
             var parts = key.Split('|');
             return parts.Length != 7 || !int.TryParse(parts[0], out var level) || !int.TryParse(parts[1].AsSpan(1), out var rank) || rank <= 0 ||
                    !int.TryParse(parts[6].AsSpan(1), out var weaponId) || !database.Items.TryGetValue(weaponId, out var weapon)
                 ? null
-                : new Gear(key, parts, level, rank, weaponId, weapon);
+                : new Gear(key, parts, level, rank, weaponId, weapon, MeasuredClassDefense.ProcOf(bucket));
         }
 
         public List<ItemSetup> Inventory(string className) =>
         [
             Worn(className, "Class", 3, quantity: SimWorld.RepForRank(Rank)), // the class points decide the rank
-            Worn(Weapon.Name, Weapon.Category, 2, WeaponId, Weapon.Meta),
+            Worn(Weapon.Name, Weapon.Category, 2, WeaponId, Weapon.Meta, procId: ProcId),
             Worn("Accuracy Helm", "Helm", 4), Worn("Accuracy Cape", "Cape", 5)
         ];
 
-        private ItemSetup Worn(string name, string category, int part, int? id = null, string? meta = null, int quantity = 1)
+        private ItemSetup Worn(string name, string category, int part, int? id = null, string? meta = null, int quantity = 1, int procId = 0)
         {
             var enhancement = Parts[part][1..].Split(':');
             return new()
             {
-                Name = name, Category = category, Id = id, Meta = meta, Quantity = quantity, Equipped = true,
+                Name = name, Category = category, Id = id, Meta = meta, Quantity = quantity, Equipped = true, ProcID = procId > 0 ? procId : null,
                 EnhancementPatternID = int.Parse(enhancement[0], CultureInfo.InvariantCulture), EnhancementLevel = int.Parse(enhancement[1], CultureInfo.InvariantCulture)
             };
         }
@@ -228,23 +228,30 @@ public static partial class ClassAccuracy
         return data;
     }
 
-    /// <summary>A monster with the detail of its attacks: their intervals, and how much defense its captured hits met.</summary>
-    private static void AddMonster(GameDatabase small, GameDatabase database, string key, CapturedMonster monster)
+    /// <summary>
+    /// The compared monster and those of the class's other sampler phases, against which its defense is measured (<see cref="MeasuredClassDefense"/>),
+    /// each with the detail of its attacks: their intervals, and how much defense its captured hits met.
+    /// </summary>
+    private static void AddMonsters(GameDatabase small, GameDatabase database, CapturedClassProfile cls, int monsterId)
     {
-        small.Monsters[key] = monster;
-        if (database.CombatWorld?.Monsters.GetValueOrDefault(key) is { } detail)
-            (small.CombatWorld ??= new()).Monsters[key] = detail;
+        var fought = SamplerView.PhasesWithData(cls).SelectMany(p => p.Value.BenchRooms ?? []).Where(r => r.Value.Hits > 0)
+            .Select(r => r.Key.Split('|') is { Length: 4 } k && int.TryParse(k[2], out var id) ? id : 0).Append(monsterId).ToHashSet();
+        foreach (var (key, monster) in database.Monsters.Where(kv => fought.Contains(kv.Value.ID)))
+        {
+            small.Monsters[key] = monster;
+            if (database.CombatWorld?.Monsters.GetValueOrDefault(key) is { } detail)
+                (small.CombatWorld ??= new()).Monsters[key] = detail;
+        }
     }
 
     private static Row? Fight(GameDatabase database, CapturedClassProfile cls, string key, CapturedSkillCombat bucket, bool holdout,
         string dir, string script, SimulationRunner runner, string dataFolder, AccuracyPing ping, CapturePing capture, int? killDelayMs)
     {
-        if (Gear.Of(database, key) is not { } gear)
+        if (Gear.Of(database, key, bucket) is not { } gear)
             return null;
         var data = DataOf(database, cls, gear, holdout, dir, null, small =>
         {
-            foreach (var (id, dummy) in database.Monsters.Where(kv => kv.Value.ID == DummyId))
-                AddMonster(small, database, id, dummy); // its attacks: they cost little HP, but dodges and hits taken give mana
+            AddMonsters(small, database, cls, DummyId); // its attacks cost little HP, but dodges and hits taken give mana
         });
 
         var scenario = new Scenario

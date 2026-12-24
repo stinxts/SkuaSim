@@ -317,7 +317,7 @@ public sealed partial class SimWorld
                 return;
 
             var (avgDamage, interval) = MonsterAttackProfile(monster);
-            ApplyMonsterRetaliationDamage(avgDamage);
+            ApplyMonsterRetaliationDamage(avgDamage, MonsterMissChance(monster));
             monster.NextAttackMs = Now + interval;
             if (Health <= 0)
             {
@@ -364,6 +364,24 @@ public sealed partial class SimWorld
             Trace.Synthesize(key, $"Monster '{monster.Name}' has no captured hits: assuming {avgDamage} damage every {interval} ms.");
         }
         return (avgDamage, interval);
+    }
+
+    /// <summary>The share of the monster's attacks that miss by themselves: captured, else the usual share of the captured monsters.</summary>
+    private double MonsterMissChance(SimMonster monster)
+    {
+        if (_ctx.Scenario.Player is { DamagePerSecond: not null, MaxHealth: not null }) // the plain fight without avoided attacks
+            return 0;
+        if (monster.Data is { } data && _ctx.Catalog.MissOf(data) is { } captured)
+        {
+            NoteMonsterData("miss chance", captured.Source, monster.Name);
+            return captured.Chance;
+        }
+        if (_ctx.Catalog.EstimateMissChance() is not { } usual)
+            return 0;
+        NoteMonsterData("miss chance", "estimated", monster.Name);
+        Trace.Synthesize($"miss:{monster.Name.ToLowerInvariant()}", string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Monster '{monster.Name}' has too few captured attacks to know how often they miss: assuming {usual:P0}, like the captured monsters."));
+        return usual;
     }
 
     /// <summary>

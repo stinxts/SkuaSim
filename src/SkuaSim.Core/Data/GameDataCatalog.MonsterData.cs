@@ -35,13 +35,17 @@ public sealed partial class GameDataCatalog
     /// </summary>
     private const double LongestInterval = 2.5;
 
-    public const string SoloSource = "solo", TotalSource = "mixed total", OldAverageSource = "mixed total with the time out of combat";
+    /// <summary>Fewest attacks before a monster's own miss share is used.</summary>
+    public const int MinAttacks = 50;
+
+    public const string SoloSource = "solo", TotalSource = "mixed total";
 
     /// <summary>What a monster's attacks do; null = not captured. <see cref="AverageHit"/> is before the defense of the character it lands on, as far as the data knows.</summary>
     public sealed record MonsterAttacks(double? AverageHit, string HitSource, double? IntervalMs, string IntervalSource);
 
     private readonly ConcurrentDictionary<CapturedMonster, MonsterAttacks> _attacks = new(ReferenceEqualityComparer.Instance);
     private readonly List<(int Level, double Ms, bool InCombat)> _intervalCalibration = new();
+    private readonly List<double> _missCalibration = new();
 
     /// <summary>The captured respawn: solo of this spawn, solo of the monster, then the totals in the same order; null when never seen.</summary>
     public static (double Ms, string Source)? RespawnOf(CapturedMapMonsterSpawn? spawn, CapturedMonster? monster)
@@ -98,8 +102,23 @@ public sealed partial class GameDataCatalog
             return (solo, SoloSource);
         if (TypicalInterval(detail?.Intervals, MinIntervals) is { } total)
             return (total, TotalSource);
-        return monster.Combat is { AverageAttackIntervalMs: > 0 } old ? (old.AverageAttackIntervalMs, OldAverageSource) : (null, "");
+        return (null, ""); // the old average also holds the time out of combat (64 % too long): the estimate is closer
     }
+
+    /// <summary>
+    /// The share of a monster's attacks that miss by themselves (the dodges are the character's), solo first; null when not captured.
+    /// Alone 16-17 % for the three monsters of the farm rooms; the totals say 12 % (median of 1,093 monsters, 2026-12-24).
+    /// </summary>
+    public (double Chance, string Source)? MissOf(CapturedMonster monster)
+    {
+        foreach (var (combat, source) in new[] { (monster.SoloCombat, SoloSource), (monster.Combat, TotalSource) })
+            if (combat is { AttacksObserved: >= MinAttacks })
+                return (Math.Clamp(combat.Misses / (double)combat.AttacksObserved, 0, 1), source);
+        return null;
+    }
+
+    /// <summary>The usual miss share of the captured monsters; null without any. An estimate: report it as synthesized.</summary>
+    public double? EstimateMissChance() => _missCalibration.Count == 0 ? null : Median([.. _missCalibration]);
 
     /// <summary>
     /// The mean of the intervals up to <see cref="LongestInterval"/> medians. The mean keeps the number of attacks right for a monster with two
@@ -125,11 +144,15 @@ public sealed partial class GameDataCatalog
 
     private void CalibrateAttacks(CapturedMonster monster)
     {
+        if (MissOf(monster) is { } miss)
+            _missCalibration.Add(miss.Chance);
         if (monster.Level <= 0)
             return;
         var attacks = AttacksOf(monster);
         if (attacks.IntervalMs is { } ms)
-            _intervalCalibration.Add((monster.Level, ms, attacks.IntervalSource != OldAverageSource));
+            _intervalCalibration.Add((monster.Level, ms, true));
+        else if (monster.Combat is { AverageAttackIntervalMs: > 0 } old)
+            _intervalCalibration.Add((monster.Level, old.AverageAttackIntervalMs, false));
         if (monster.WeaponDps > 0 && attacks.AverageHit is { } hit && (attacks.HitSource == SoloSource || monster.Combat.Hits + monster.Combat.Crits >= 10))
             _damageCalibration.Add((monster.Level, hit / monster.WeaponDps));
     }

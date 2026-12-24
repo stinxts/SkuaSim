@@ -51,6 +51,7 @@ public sealed partial class SimWorld
     public long PlayerCrits { get; private set; }
     public long PlayerAttacksTaken { get; private set; }
     public long PlayerDamageTaken { get; private set; }
+    /// <summary>Avoided monster attacks: dodges of the character and misses of the monster, counted together as the Collector does.</summary>
     public long PlayerDodges { get; private set; }
     public long TotalDamageDealt { get; private set; }
     public long TotalHealingDone { get; private set; }
@@ -229,7 +230,7 @@ public sealed partial class SimWorld
             if (profile.ObservedCritRate is not null || profile.ObservedDodgeRate is not null)
                 stats += string.Create(ci, $" Collected ({profile.ObservedCombatMatch}), not blended: crit rate {profile.ObservedCritRate?.ToString("0.###", ci) ?? "n/a"} " +
                     $"vs model {profile.Stats.CriticalChance:0.###}, dodge rate {profile.ObservedDodgeRate?.ToString("0.###", ci) ?? "n/a"} " +
-                    $"vs model {profile.Stats.EvasionChance:0.###} (collected rates include auras).");
+                    $"vs model {profile.Derived?.Dodge:0.###} (collected rates include auras).");
             var text = $"Class '{name}' uses the client stat model (applyCoreStatRatings) with category {c.Category} " +
                        $"\"{CoreStatRatings.StatModelName(c.Category)}\" from {c.Basis}.{stats}";
             if (c.IsSynthesized)
@@ -578,7 +579,8 @@ public sealed partial class SimWorld
         HealPlayer(healTotal);
     }
 
-    private void ApplyMonsterRetaliationDamage(int avgDamage)
+    /// <summary>One attack of a monster. <paramref name="missChance"/>: how often it misses by itself, before the character's dodge.</summary>
+    private void ApplyMonsterRetaliationDamage(int avgDamage, double missChance)
     {
         PlayerAttacksTaken++;
         GainMana(MeasuredMana?.PerMonsterAttack ?? 0);
@@ -586,7 +588,7 @@ public sealed partial class SimWorld
         // Evasion roll applies in realistic combat mode
         if (!_ctx.Scenario.Player.DamagePerSecond.HasValue || !_ctx.Scenario.Player.MaxHealth.HasValue)
         {
-            if (_ctx.MonsterRng.NextDouble() < CombatProfile.Stats.EvasionChance)
+            if (_ctx.MonsterRng.NextDouble() < 1 - (1 - missChance) * (1 - CombatProfile.Stats.EvasionChance))
             {
                 PlayerDodges++;
                 return;
@@ -598,9 +600,12 @@ public sealed partial class SimWorld
         if (!_ctx.Scenario.Player.DamagePerSecond.HasValue || !_ctx.Scenario.Player.MaxHealth.HasValue)
         {
             // The server adds every part of $cai (class, cape, auras) and stops at 80 % reduction (CoreStatRatings.DamageTakenFloor).
-            var taken = 1 - CombatProfile.DamageReduction +
-                        StatPercentOf(SelfAuras, Data.SpecStat.DamageIn, passives: !CombatProfile.ReductionIncludesPassives) / 100.0;
-            dealt = Math.Max(1, (int)Math.Round(rawDealt * Math.Max(CoreStatRatings.DamageTakenFloor, taken) * CombatProfile.IncomingDamageMultiplier));
+            // The class's measured average holds all of it already, the class's auras too (the only self auras there are).
+            var taken = CombatProfile.Defense?.DamageTaken != null
+                ? 1 - CombatProfile.DamageReduction
+                : Math.Max(CoreStatRatings.DamageTakenFloor, 1 - CombatProfile.DamageReduction +
+                    StatPercentOf(SelfAuras, Data.SpecStat.DamageIn, passives: !CombatProfile.ReductionIncludesPassives) / 100.0);
+            dealt = Math.Max(1, (int)Math.Round(rawDealt * taken * CombatProfile.IncomingDamageMultiplier));
         }
         else
         {

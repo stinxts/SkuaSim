@@ -21,9 +21,6 @@ public static class ClassKpmTable
     /// <summary>A legacy entry whose own damage is under this multiple of the monsters' HP is a shared kill (others did the damage); the sampler fights alone.</summary>
     public const double MinOverkill = 1.0;
 
-    /// <summary>The last, unfinished window of a phase is never stored (17 of 18), so windows x 10 s overstate the time by 180/170.</summary>
-    public const double WindowTimeFactor = 170.0 / 180.0;
-
     /// <summary>The Testing Dummy of the class hall (single target, Dragonkin).</summary>
     public const int DummyMonsterId = 4494;
 
@@ -65,25 +62,26 @@ public static class ClassKpmTable
         public List<string> StoppedPhases { get; init; } = new();
     }
 
-    private sealed record Entry(string Class, string Map, string Cell, int MonId, int Weapon, CapturedBenchRoom Room);
+    private sealed record Entry(string Class, string Map, string Cell, int MonId, int Weapon, CapturedBenchRoom Room, double TimeOverWindows);
 
-    private static Entry? Parse(string cls, string key, CapturedBenchRoom room)
+    private static Entry? Parse(string cls, string key, CapturedBenchRoom room, double timeOverWindows)
     {
         var p = key.Split('|');
         if (p.Length == 2 && int.TryParse(p[1], out var m2))
-            return new Entry(cls, "classhall", p[0], m2, -1, room); // before 1.14.0: only the old class hall
+            return new Entry(cls, "classhall", p[0], m2, -1, room, timeOverWindows); // before 1.14.0: only the old class hall
         if (p.Length == 4 && int.TryParse(p[2], out var m4) && p[3].StartsWith('w') && int.TryParse(p[3].AsSpan(1), out var w))
-            return new Entry(cls, p[0], p[1], m4, w, room);
+            return new Entry(cls, p[0], p[1], m4, w, room, timeOverWindows);
         return null;
     }
 
     public static Result Build(GameDatabase db, bool legacyRooms = false)
     {
         // A sampler phase also holds the room the character came from, without a result.
-        static IEnumerable<KeyValuePair<string, CapturedBenchRoom>> SamplerRooms(CapturedClassProfile cls) => SamplerView.PhasesWithData(cls)
-            .Where(p => p.Key == SamplerView.SoloPhase || SamplerView.IsFarmPhase(p.Key)).SelectMany(p => p.Value.BenchRooms ?? new()).Where(r => r.Value.Hits > 0);
+        static IEnumerable<(string Key, CapturedBenchRoom Room, double TimeOverWindows)> SamplerRooms(CapturedClassProfile cls) => SamplerView.PhasesWithData(cls)
+            .Where(p => p.Key == SamplerView.SoloPhase || SamplerView.IsFarmPhase(p.Key))
+            .SelectMany(p => (p.Value.BenchRooms ?? new()).Where(r => r.Value.Hits > 0).Select(r => (r.Key, r.Value, SamplerView.TimeOverWindows(p.Value))));
         var entries = db.Classes
-            .SelectMany(c => (legacyRooms ? c.Value.BenchRooms ?? new() : SamplerRooms(c.Value)).Select(r => Parse(c.Key, r.Key, r.Value)))
+            .SelectMany(c => (legacyRooms ? (c.Value.BenchRooms ?? new()).Select(r => (r.Key, r.Value, SamplerView.TimeOverWindows(null))) : SamplerRooms(c.Value)).Select(r => Parse(c.Key, r.Item1, r.Item2, r.Item3)))
             .Where(e => e != null).Select(e => e!).ToList();
 
         var excluded = new Dictionary<Column, (int, int)>();
@@ -125,7 +123,7 @@ public static class ClassKpmTable
             if (legacyRooms && overkill < MinOverkill) { excluded[key] = (few, shared + 1); continue; }
             if (!perColumn.TryGetValue(key, out var byClass))
                 perColumn[key] = byClass = new(StringComparer.OrdinalIgnoreCase);
-            byClass.GetOrAdd(e.Class).Add((f.Fights * 60.0 / (f.Windows * 10.0) * WindowTimeFactor, overkill));
+            byClass.GetOrAdd(e.Class).Add((f.Fights * 60.0 / (f.Windows * 10.0 * e.TimeOverWindows), overkill));
         }
 
         var columns = excluded.Keys.OrderBy(c => c.Hp).ThenByDescending(c => c.Monsters).ToList();
@@ -247,7 +245,7 @@ public static class ClassKpmTable
             sb.AppendLine($"No sampler data, {r.NoSamplerData.Count} classes (left out, never taken from group data): {string.Join(", ", r.NoSamplerData)}.").AppendLine();
         if (r.StoppedPhases.Count > 0)
             sb.AppendLine($"Unusable, {r.StoppedPhases.Count} phases: the character only auto attacked in the game, its skills did not run, so the value below is too low. Sample them again: {string.Join("; ", r.StoppedPhases)}.").AppendLine();
-        sb.AppendLine("- KPM = fights x 60 / (windows x 10 s) x 170/180 (the last, unfinished window of a phase is never stored). DPS = window damage / (windows x 10 s). Overkill = own damage / HP of the dead monsters.");
+        sb.AppendLine("- KPM = fights x 60 / the fight's length: the phase's marked time without joining the room, else windows x 10 s x 180/170 (an unfinished window is never stored). DPS = window damage / (windows x 10 s). Overkill = own damage / HP of the dead monsters.");
         sb.AppendLine($"- Left out, and counted per column below: entries with fewer than {MinWindows} windows{(r.LegacyRooms ? $", and entries with overkill under {MinOverkill.ToString("0.0", ci)} (shared kills: others did the damage)" : "; the sampler fights alone, so there are no shared kills and a room without a kill counts as 0 KPM")}. With several weapons the median is shown and `n` is their number.");
         sb.AppendLine("- Monsters per column, race and respawn come from the captured map (`Maps`), not from constants.");
         if (r.LegacyRooms)
