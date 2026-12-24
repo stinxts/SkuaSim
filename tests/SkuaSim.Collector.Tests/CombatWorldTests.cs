@@ -511,8 +511,8 @@ internal static class CombatWorldTests
         db.Classes["Old Class"] = cls;
         var log = GameDatabaseMigrations.MigrateToCurrent(db, null);
         var bucket = db.Classes["Old Class"].Mana.ByCause["cast:a1"];
-        Assert(db.SchemaVersion == 11 && log.Count == 2 && log[0].Contains("v9->v10") && log[1].Contains("v10->v11") && bucket is { Samples: 1, DeltaSum: -10, CensoredSamples: 0, ImplicitUnchanged: 0 } &&
-               db.Classes["Old Class"].Mana.EndedAtMax == 2 && db.Classes["Old Class"].Pairing == null && db.MigrationLog.Count == 2,
+        Assert(db.SchemaVersion == GameDatabase.CurrentSchemaVersion && log.Count == 3 && log[0].Contains("v9->v10") && log[1].Contains("v10->v11") && bucket is { Samples: 1, DeltaSum: -10, CensoredSamples: 0, ImplicitUnchanged: 0 } &&
+               db.Classes["Old Class"].Mana.EndedAtMax == 2 && db.Classes["Old Class"].Pairing == null && db.MigrationLog.Count == 3,
             "v9 -> v10 changes no record and adds the new members empty");
         var json = Newtonsoft.Json.JsonConvert.SerializeObject(db);
         Assert(!json.Contains("Censored") && !json.Contains("ImplicitUnchanged"), "Zero censored counters are not written (the file stays the same size)");

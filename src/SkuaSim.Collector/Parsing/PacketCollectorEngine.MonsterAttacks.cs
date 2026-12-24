@@ -96,6 +96,8 @@ public sealed partial class PacketCollectorEngine
                         var context = WorldBins.Number(Math.Round(taken, 2));
                         bucket.HitsByCai.Add(context);
                         bucket.HitDamageByCai.Add(context, hp);
+                        if (_aloneSinceUtc != null)
+                            MonsterDetail(key).SoloHitsByCai.Add(context);
                     }
                 }
                 else
@@ -129,6 +131,7 @@ public sealed partial class PacketCollectorEngine
         if (!swing.Attack && !swing.Cast)
             return;
         var interval = -1.0;
+        var alone = false; // at both swings
         if (swing.Cast)
             _lastSwingUtc.Remove(monMapId); // the time after an announced cast is not its normal attack interval
         else if (!_lastSwingUtc.TryGetValue(monMapId, out var last))
@@ -140,6 +143,7 @@ public sealed partial class PacketCollectorEngine
                 NoteMonsterGapLocked(monMapId, gap, now);
             if (gap <= MaxSwingGapMs)
                 interval = gap;
+            alone = AloneSinceLocked(last);
         }
         else
             return; // the same swing again
@@ -158,6 +162,11 @@ public sealed partial class PacketCollectorEngine
             {
                 detail.Intervals.Add(WorldBins.Delay(interval));
                 detail.IntervalMsSum += (long)interval;
+                if (alone)
+                {
+                    detail.SoloIntervals.Add(WorldBins.Delay(interval));
+                    detail.SoloIntervalMsSum += (long)interval;
+                }
             }
         });
     }

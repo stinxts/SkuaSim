@@ -76,6 +76,8 @@ public sealed partial class PacketCollectorEngine
         lock (_sync)
         {
             SchemaSampler.CountCommand($"sysxml:in:{Protocol.ProtocolNames.Safe(type)}:{(action.Length > 0 ? Protocol.ProtocolNames.Safe(action) : "<none>")}");
+            if (action is "uER" or "userGone")
+                EndAloneLocked(); // somebody entered or left a room; whose, the message does not say
             if (body == null || !SampledSysActions.Contains(action))
                 return;
             var sample = SysSkeleton(action, body);

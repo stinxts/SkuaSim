@@ -62,8 +62,14 @@ public sealed class GameDatabase
     /// (<see cref="CapturedClassProfile.ThirdPartyMonsterAuras"/>). Additive, but bumped so an older collector, which would
     /// drop the new members when it saves the shared file, refuses to write it. Older data is "unknown", never sampler data.
     /// </para>
+    /// <para>
+    /// v12 (2026-12-24): monster data measured while the character was provably alone in the room, beside the totals, which
+    /// keep counting everything: <see cref="CapturedMapMonsterSpawn.SoloRespawn"/>, <see cref="CapturedMonster.SoloRespawn"/>,
+    /// <see cref="CapturedMonster.SoloCombat"/>, <see cref="MonsterCombatDetail.SoloIntervals"/> and
+    /// <see cref="MonsterCombatDetail.SoloHitsByCai"/>. Additive, but bumped for the reason of v11. Older data cannot be split: the new members start empty.
+    /// </para>
     /// </summary>
-    public const int CurrentSchemaVersion = 11;
+    public const int CurrentSchemaVersion = 12;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public DateTime LastUpdatedUtc { get; set; } = DateTime.UtcNow;
@@ -242,6 +248,9 @@ public sealed class CapturedMapMonsterSpawn
 
     /// <summary>Respawn delay of this spawn (kill → "respawnMon" with this MonMapID).</summary>
     public CapturedRespawnStats Respawn { get; set; } = new();
+
+    /// <summary>v12: the samples of <see cref="Respawn"/> with nobody else in the room from the kill to the respawn; null = none.</summary>
+    public CapturedRespawnStats? SoloRespawn { get; set; }
 }
 
 /// <summary>Respawn delay samples: time from a recorded kill to the server's "respawnMon" for the same MonMapID.</summary>
@@ -607,10 +616,16 @@ public sealed class CapturedMonster
     /// <summary>Respawn delay across all spawns of this monster (per-spawn values are on the map's spawn entry).</summary>
     public CapturedRespawnStats Respawn { get; set; } = new();
 
+    /// <summary>v12: the samples of <see cref="Respawn"/> with nobody else in the room from the kill to the respawn; null = none.</summary>
+    public CapturedRespawnStats? SoloRespawn { get; set; }
+
     /// <summary>Last time an official "monsterDrops" list was observed for this monster.</summary>
     public DateTime? OfficialDropsObservedUtc { get; set; }
 
     public CapturedCombatStats Combat { get; set; } = new();
+
+    /// <summary>v12: the part of <see cref="Combat"/> seen with nobody else in the room (an interval: at both attacks); null = none.</summary>
+    public CapturedCombatStats? SoloCombat { get; set; }
     public Dictionary<string, CapturedAuraStat> Auras { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, CapturedMonsterSkillEvent> SkillEvents { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, CapturedZoneEvent> ZoneEvents { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -646,6 +661,59 @@ public sealed class CapturedCombatStats
     public long CounterAttacksObserved { get; set; }
     public long PlayerDeathsInCell { get; set; }
     public int MaxTargetsHit { get; set; }
+
+    /// <summary>One result of a monster's attack: its type as sent, its damage and how many players the action named.</summary>
+    public void AddAttack(string type, int damage, int targets)
+    {
+        MaxTargetsHit = Math.Max(MaxTargetsHit, targets);
+        AttacksObserved++;
+        switch (type)
+        {
+            case "crit":
+                Crits++;
+                break;
+            case "d" or "dodge":
+                Dodges++;
+                return;
+            case "m" or "miss":
+                Misses++;
+                return;
+            default:
+                if (damage > 0)
+                    Hits++;
+                break;
+        }
+        if (damage <= 0)
+            return;
+        TotalDamage += damage;
+        MinDamage = Math.Min(MinDamage ?? damage, damage);
+        MaxDamage = Math.Max(MaxDamage ?? damage, damage);
+    }
+
+    public void AddAttackInterval(long ms)
+    {
+        AttackIntervalSamples++;
+        TotalAttackIntervalMs += ms;
+    }
+
+    public void Merge(CapturedCombatStats? o)
+    {
+        if (o == null)
+            return;
+        AttacksObserved += o.AttacksObserved;
+        Hits += o.Hits;
+        Crits += o.Crits;
+        Dodges += o.Dodges;
+        Misses += o.Misses;
+        TotalDamage += o.TotalDamage;
+        if (o.MinDamage is { } min) MinDamage = Math.Min(MinDamage ?? min, min);
+        if (o.MaxDamage is { } max) MaxDamage = Math.Max(MaxDamage ?? max, max);
+        AttackIntervalSamples += o.AttackIntervalSamples;
+        TotalAttackIntervalMs += o.TotalAttackIntervalMs;
+        CounterAttacksObserved += o.CounterAttacksObserved;
+        PlayerDeathsInCell += o.PlayerDeathsInCell;
+        MaxTargetsHit = Math.Max(MaxTargetsHit, o.MaxTargetsHit);
+    }
 }
 
 public sealed class CapturedAuraStat

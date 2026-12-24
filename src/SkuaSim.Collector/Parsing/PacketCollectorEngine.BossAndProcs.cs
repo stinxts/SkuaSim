@@ -166,7 +166,7 @@ public sealed partial class PacketCollectorEngine
             if (auraName.Equals("Counter Attack", StringComparison.OrdinalIgnoreCase))
             {
                 auraStat.IsCounterAttack = true;
-                monster.Combat.CounterAttacksObserved++;
+                RecordMonsterCombatLocked(monster, c => c.CounterAttacksObserved++);
             }
 
             var hpPct = TryGetMonsterHpPercent(involvedMonMapId);
@@ -326,7 +326,7 @@ public sealed partial class PacketCollectorEngine
                 msg = MaskGameTextLocked(msg, dataObj, targetMon.Name);
                 targetMon.SpecialMessages[msg] = targetMon.SpecialMessages.GetValueOrDefault(msg) + 1;
                 if (msg.Contains("counter attack", StringComparison.OrdinalIgnoreCase))
-                    targetMon.Combat.CounterAttacksObserved++;
+                    RecordMonsterCombatLocked(targetMon, c => c.CounterAttacksObserved++);
             }
 
             if (string.IsNullOrWhiteSpace(animStr) && string.IsNullOrWhiteSpace(msg))
@@ -530,17 +530,7 @@ public sealed partial class PacketCollectorEngine
                     cls.Combat.AttacksTaken++;
                     cls.Combat.TotalDamageTaken += dmg;
 
-                    attacker.Combat.AttacksObserved++;
-                    attacker.Combat.Hits++;
-                    attacker.Combat.TotalDamage += dmg;
-                    attacker.Combat.MinDamage = attacker.Combat.MinDamage.HasValue
-                        ? Math.Min(attacker.Combat.MinDamage.Value, dmg)
-                        : dmg;
-                    attacker.Combat.MaxDamage = attacker.Combat.MaxDamage.HasValue
-                        ? Math.Max(attacker.Combat.MaxDamage.Value, dmg)
-                        : dmg;
-                    if (animPlayerTargets > attacker.Combat.MaxTargetsHit)
-                        attacker.Combat.MaxTargetsHit = animPlayerTargets;
+                    RecordMonsterCombatLocked(attacker, c => c.AddAttack("hit", dmg, animPlayerTargets));
                     RecordMonsterAttackInterval(attacker, dataObj, now);
                 }
             }
@@ -622,20 +612,8 @@ public sealed partial class PacketCollectorEngine
         if (monMapId > 0)
             _mapMonsters.TryGetValue(monMapId, out activeState);
         activeState ??= _mapMonsters.Values.FirstOrDefault(m => string.Equals(m.Key, mon.Key, StringComparison.OrdinalIgnoreCase));
-        if (activeState == null)
-            return;
-
-        if (activeState.LastAttackUtc != DateTime.MinValue)
-        {
-            var elapsedMs = (long)(now - activeState.LastAttackUtc).TotalMilliseconds;
-            if (elapsedMs is >= 250 and <= 30_000)
-            {
-                mon.Combat.AttackIntervalSamples++;
-                mon.Combat.TotalAttackIntervalMs += elapsedMs;
-            }
-        }
-        if (activeState.LastAttackUtc == DateTime.MinValue || (now - activeState.LastAttackUtc).TotalMilliseconds >= 250)
-            activeState.LastAttackUtc = now;
+        if (activeState != null)
+            RecordMonsterAttackGapLocked(mon, activeState, now);
     }
 
     private void SampleCombatPacketSchema(JObject dataObj)

@@ -176,6 +176,8 @@ public sealed partial class GameDatabaseStore
                 if (!string.IsNullOrWhiteSpace(srcSpawn.FileName)) dstSpawn.FileName = srcSpawn.FileName;
                 if (srcSpawn.WeaponDps > 0) dstSpawn.WeaponDps = srcSpawn.WeaponDps;
                 (dstSpawn.Respawn ??= new()).Merge(srcSpawn.Respawn);
+                if (srcSpawn.SoloRespawn != null)
+                    (dstSpawn.SoloRespawn ??= new()).Merge(srcSpawn.SoloRespawn);
             }
 
             foreach (var (mapItemId, srcMapItem) in srcMap.MapItems)
@@ -289,6 +291,8 @@ public sealed partial class GameDatabaseStore
             dstMon.CreditedKillsByClients = GroupDropSplit.Merge(dstMon.CreditedKillsByClients, srcMon.CreditedKillsByClients, GroupDropSplit.MaxClients + 1);
             (dstMon.KillRewards ??= new()).Merge(srcMon.KillRewards);
             (dstMon.Respawn ??= new()).Merge(srcMon.Respawn);
+            if (srcMon.SoloRespawn != null)
+                (dstMon.SoloRespawn ??= new()).Merge(srcMon.SoloRespawn);
             if (srcMon.OfficialDropsObservedUtc > (dstMon.OfficialDropsObservedUtc ?? DateTime.MinValue))
                 dstMon.OfficialDropsObservedUtc = srcMon.OfficialDropsObservedUtc;
             if (srcMon.LastSeenUtc > dstMon.LastSeenUtc)
@@ -307,23 +311,9 @@ public sealed partial class GameDatabaseStore
             }
 
             // Merge Combat stats
-            var sc = srcMon.Combat;
-            var dc = dstMon.Combat;
-            dc.AttacksObserved += sc.AttacksObserved;
-            dc.Hits += sc.Hits;
-            dc.Crits += sc.Crits;
-            dc.Dodges += sc.Dodges;
-            dc.Misses += sc.Misses;
-            dc.TotalDamage += sc.TotalDamage;
-            if (sc.MinDamage.HasValue)
-                dc.MinDamage = dc.MinDamage.HasValue ? Math.Min(dc.MinDamage.Value, sc.MinDamage.Value) : sc.MinDamage.Value;
-            if (sc.MaxDamage.HasValue)
-                dc.MaxDamage = dc.MaxDamage.HasValue ? Math.Max(dc.MaxDamage.Value, sc.MaxDamage.Value) : sc.MaxDamage.Value;
-            dc.AttackIntervalSamples += sc.AttackIntervalSamples;
-            dc.TotalAttackIntervalMs += sc.TotalAttackIntervalMs;
-            dc.CounterAttacksObserved += sc.CounterAttacksObserved;
-            dc.PlayerDeathsInCell += sc.PlayerDeathsInCell;
-            dc.MaxTargetsHit = Math.Max(dc.MaxTargetsHit, sc.MaxTargetsHit);
+            (dstMon.Combat ??= new()).Merge(srcMon.Combat);
+            if (srcMon.SoloCombat != null)
+                (dstMon.SoloCombat ??= new()).Merge(srcMon.SoloCombat);
 
             // Merge Auras
             foreach (var (auraName, srcAura) in srcMon.Auras)
