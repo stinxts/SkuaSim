@@ -45,7 +45,7 @@ internal static class MeasuredDamageTests
         {
             var skills = Path.Combine(dir, $"UserAdvancedSkills_{mode}.json");
             File.WriteAllText(skills, $$"""
-            { "Test Bencher": { "Base": { "skillUseMode": "{{mode}}", "skillTimeout": 100, "skills": [ { "skillId": 1 }, { "skillId": 2 } ] } } }
+            { "Test Bencher": { "Base": { "skillUseMode": "{{mode}}", "skillTimeout": 200, "skills": [ { "skillId": 1 }, { "skillId": 2 } ] } } }
             """);
             ItemSetup Worn(string name, string category, int? id = null, string? meta = null) => new()
             { Name = name, Category = category, Id = id, Meta = meta, Equipped = true, EnhancementLevel = 100, EnhancementPatternID = 9 };
@@ -71,7 +71,7 @@ internal static class MeasuredDamageTests
 
         var wait = Fight("WaitForCooldown", 991, 1);
         var free = Fight("UseIfAvailable", 991, 1);
-        // Skill 1 has a 3 s cooldown, skill 2 a 12 s one. Waiting brings both to the slow skill's pace; moving on lets skill 1
+        // Skill 1 has a 3 s cooldown, skill 2 a 12 s one; skillTimeout 200 waits up to 20 s for it (100 looks = 10 s would give it up, test 101). Waiting brings both to the slow skill's pace; moving on lets skill 1
         // fire about every 3 s.
         Assert(Math.Abs(wait.Uses[1] - wait.Uses[2]) <= 1, $"WaitForCooldown uses the entries in turn: {string.Join("/", wait.Uses)}");
         Assert(free.Uses[1] >= free.Uses[2] * 3, $"UseIfAvailable must not wait for the slow skill: {string.Join("/", free.Uses)}");
