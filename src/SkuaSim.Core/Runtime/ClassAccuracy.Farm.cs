@@ -13,7 +13,8 @@ namespace SkuaSim.Core.Runtime;
 /// <c>farm-*</c> profiles in <see cref="CapturedClassProfile.SamplerByPhase"/>). <c>--legacy-rooms</c> compares the class totals' Frost
 /// Spirit rooms (/icestormunder r2) instead, as before schema 11: anybody's fights there, with other players' help only filtered by overkill.
 /// <c>--hard</c> takes the boss of the hard phase instead (one target of about 200,000 HP). <c>--out-of-sample</c> hides the compared
-/// phase itself from the simulator, so the prediction comes from the class's other phases.
+/// phase itself from the simulator, so the prediction comes from the class's other phases. <c>--own-healing</c> takes away the full heal per
+/// second that keeps the character alive in the comparison: it shows which rooms the simulated character does not survive.
 /// </summary>
 public static partial class ClassAccuracy
 {
@@ -109,12 +110,13 @@ public static partial class ClassAccuracy
     public sealed record FarmResult(IReadOnlyList<FarmRow> Rows, IReadOnlyList<string> LeftOut, SamplerGaps? Gaps = null, bool LegacyRooms = false, bool HardRoom = false, bool OutOfSample = false);
 
     public static int RunFarm(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath, AccuracyPing? ping = null,
-        bool legacyRooms = false, bool waitsForRespawn = true, bool hardRoom = false, bool outOfSample = false, int? killDelayMs = null)
+        bool legacyRooms = false, bool waitsForRespawn = true, bool hardRoom = false, bool outOfSample = false, int? killDelayMs = null, bool ownHealing = false)
     {
         var database = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(gameDataPath))!;
-        var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout, ping: ping, legacyRooms: legacyRooms, waitsForRespawn: waitsForRespawn, hardRoom: hardRoom, outOfSample: outOfSample, killDelayMs: killDelayMs);
+        var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout, ping: ping, legacyRooms: legacyRooms, waitsForRespawn: waitsForRespawn, hardRoom: hardRoom, outOfSample: outOfSample, killDelayMs: killDelayMs, ownHealing: ownHealing);
         var text = FarmReport(result, holdout, (ping ?? new()).Describe([.. result.Rows.Select(r => r.RoomPing ?? r.Pace)], "simulated pings; \"room\" = the room's own measured ping") + DescribeKillDelay(killDelayMs) +
-            (legacyRooms || hardRoom ? "" : string.Create(CultureInfo.InvariantCulture, $" Respawn: {SoloRespawnSeconds} s in every room, measured for a character alone.")));
+            (legacyRooms || hardRoom ? "" : string.Create(CultureInfo.InvariantCulture, $" Respawn: {SoloRespawnSeconds} s in every room, measured for a character alone.")) +
+            (ownHealing ? " Healing: only the class's own." : " Healing: 100 % of the max HP per second."));
         if (outPath != null)
             File.WriteAllText(outPath, text);
         Console.WriteLine(string.Join(Environment.NewLine, text.Split('\n').Take(40)));
@@ -127,7 +129,7 @@ public static partial class ClassAccuracy
     /// sampler that recorded them waited for a dead monster's respawn (6.0 and older).
     /// </summary>
     public static FarmResult CompareFarm(GameDatabase database, string dataFolder, SimulationRunner runner, string? onlyClass = null,
-        bool holdout = false, IReadOnlyList<string>? rotations = null, AccuracyPing? ping = null, bool legacyRooms = false, bool waitsForRespawn = true, bool hardRoom = false, bool outOfSample = false, int? killDelayMs = null)
+        bool holdout = false, IReadOnlyList<string>? rotations = null, AccuracyPing? ping = null, bool legacyRooms = false, bool waitsForRespawn = true, bool hardRoom = false, bool outOfSample = false, int? killDelayMs = null, bool ownHealing = false)
     {
         ping ??= new();
         var capture = new CapturePing(database);
@@ -173,7 +175,7 @@ public static partial class ClassAccuracy
                     var real = new FarmSpeed(fights.Fights * 60 / seconds * StoredWindowShare, overkill, fights.WindowDamageSum / seconds, fights.WindowResults * 60 / seconds);
                     // With --ping capture the room runs at its own measured ping; the ping inside the pace (CapturePing) stays what it was.
                     var roomPing = ping.AtCapture && CapturePing.Of(room.Ping) is { } roomMs ? new CapturedPace(roomMs, "room") : null;
-                    var (sim, uses, deaths, pace, dataFrom) = FarmFight(database, cls, farmRoom, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture, waitsForRespawn, roomPing?.PingMs, outOfSample, soloRespawn: !legacyRooms && !hardRoom, killDelayMs);
+                    var (sim, uses, deaths, pace, dataFrom) = FarmFight(database, cls, farmRoom, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture, waitsForRespawn, roomPing?.PingMs, outOfSample, soloRespawn: !legacyRooms && !hardRoom, killDelayMs, ownHealing);
                     rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths, pace, roomPing, farmRoom.Name, dataFrom, !stopped.Contains(farmRoom.Phase)));
                 }
             }
@@ -189,7 +191,7 @@ public static partial class ClassAccuracy
         Enumerable.Range(0, 5).Sum(i => bucket.ByActRef.TryGetValue(i == 0 ? "aa" : "a" + i, out var s) ? s.Uses : 0);
 
     private static (FarmSpeed Speed, double[] Uses, double Deaths, CapturedPace? Pace, string DataFrom) FarmFight(GameDatabase database, CapturedClassProfile cls, FarmRoom at, Gear gear, string mode,
-        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture, bool waitsForRespawn, int? roomPingMs, bool outOfSample, bool soloRespawn, int? killDelayMs)
+        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture, bool waitsForRespawn, int? roomPingMs, bool outOfSample, bool soloRespawn, int? killDelayMs, bool ownHealing)
     {
         var script = Path.Combine(dir, $"ClassAccuracyFarm{mode}.cs");
         if (!File.Exists(script))
@@ -208,7 +210,7 @@ public static partial class ClassAccuracy
         var scenario = new Scenario
         {
             Name = "Class farm accuracy",
-            Player = PlayerOf(cls, gear),
+            Player = PlayerOf(cls, gear, ownHealing),
             Location = new LocationSetup { Map = at.Map, Cell = at.Cell, Pad = database.Maps.GetValueOrDefault(at.Map)?.Cells.GetValueOrDefault(at.Cell)?.Order(StringComparer.Ordinal).FirstOrDefault() ?? "Left" },
             Inventory = gear.Inventory(cls.Name),
             World = new WorldSetup { SynthesizeDrops = false, PingMs = ping.Ms, KillDelayMs = killDelayMs, MonsterRespawnSeconds = soloRespawn ? SoloRespawnSeconds : null },
@@ -265,7 +267,7 @@ public static partial class ClassAccuracy
                 $"off by more than 2x: {rows.Count(r => r.Ratio is > 2 or < 0.5)}; simulated too fast: {rows.Count(r => r.Ratio > 1)}. " +
                 $"Rank correlation (Spearman) of real and simulated KPM: {Spearman([.. rows.Select(r => r.Real.Kpm)], [.. rows.Select(r => r.Sim.Kpm)]):0.00}. {ping}").AppendLine();
             var dps = rows.Select(r => Math.Abs(r.Sim.Dps / r.Real.Dps - 1)).Order().ToList();
-            text.AppendLine(ci, $"DPS error: median {dps[dps.Count / 2]:P1}, mean {dps.Average():P1}.").AppendLine();
+            text.AppendLine(ci, $"DPS error: median {dps[dps.Count / 2]:P1}, mean {dps.Average():P1}. Simulated deaths: {rows.Sum(r => r.Deaths):0.#} in {rows.Count(r => r.Deaths > 0)} rooms.").AppendLine();
             if (!result.LegacyRooms)
             {
                 text.AppendLine("| Room | Rooms compared | KPM error median | mean | too fast | off by more than 2x |").AppendLine("|---|---|---|---|---|---|");

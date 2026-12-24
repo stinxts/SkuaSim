@@ -184,8 +184,8 @@ public static partial class ClassAccuracy
         }
     }
 
-    private static PlayerSetup PlayerOf(CapturedClassProfile cls, Gear gear) =>
-        new() { Username = "Tester", Level = gear.Level, IsMember = true, Class = cls.Name, ClassRank = gear.Rank, RegenPercentPerSecond = 100 };
+    private static PlayerSetup PlayerOf(CapturedClassProfile cls, Gear gear, bool ownHealing = false) =>
+        new() { Username = "Tester", Level = gear.Level, IsMember = true, Class = cls.Name, ClassRank = gear.Rank, RegenPercentPerSecond = ownHealing ? null : 100 };
 
     /// <summary>
     /// Writes the class, its weapons and what <paramref name="addTarget"/> adds as a small gamedata.json; with

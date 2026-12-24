@@ -435,14 +435,14 @@ internal static class CliEntry
         var legacyRooms = args.Contains("--legacy-rooms");
         if (args.Contains("--living-only") && !legacyRooms)
             Console.Error.WriteLine("--living-only only applies to --legacy-rooms: every room of the sampler's own data was fought that way.");
-        if (!args.Contains("--farm") && (args.Contains("--hard") || args.Contains("--out-of-sample")))
+        if (!args.Contains("--farm") && (args.Contains("--hard") || args.Contains("--out-of-sample") || args.Contains("--own-healing")))
         {
-            Console.Error.WriteLine("--hard and --out-of-sample need --farm.");
+            Console.Error.WriteLine("--hard, --out-of-sample and --own-healing need --farm.");
             return 1;
         }
         return args.Contains("--farm")
             ? ClassAccuracy.RunFarm(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping,
-                legacyRooms, waitsForRespawn: !args.Contains("--living-only"), hardRoom: args.Contains("--hard"), outOfSample: args.Contains("--out-of-sample"), killDelayMs: killDelay)
+                legacyRooms, waitsForRespawn: !args.Contains("--living-only"), hardRoom: args.Contains("--hard"), outOfSample: args.Contains("--out-of-sample"), killDelayMs: killDelay, ownHealing: args.Contains("--own-healing"))
             : ClassAccuracy.Run(gameData, runner, GetOption(args, "--class"), args.Contains("--holdout"), GetOption(args, "--out"), ping, killDelay);
     }
 
@@ -998,7 +998,7 @@ internal static class CliEntry
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");
         Console.WriteLine("                                 data, QuestData.json, AE calendar, server list, AQW Wiki class catalog and specs) in data\\snapshots\\<name> (default name: today's UTC date)");
         Console.WriteLine("  skuasim snapshot list [--gamedata <path>]   List snapshots and check their files");
-        Console.WriteLine("  skuasim class-accuracy [--farm [--hard] [--out-of-sample] [--legacy-rooms [--living-only]]] [--class \"Name\"] [--holdout] [--ping <ms|capture>] [--kill-delay <ms>] [--out <file.md>] [--gamedata <path>]   Compare each class's simulated damage and skill");
+        Console.WriteLine("  skuasim class-accuracy [--farm [--hard] [--out-of-sample] [--own-healing] [--legacy-rooms [--living-only]]] [--class \"Name\"] [--holdout] [--ping <ms|capture>] [--kill-delay <ms>] [--out <file.md>] [--gamedata <path>]   Compare each class's simulated damage and skill");
         Console.WriteLine("                                 uses with the class sampler's real fights: solo, or with --farm the farm rooms in kills per minute (--holdout hides the tested weapon's data from the simulator)");
         Console.WriteLine("                                 --hard: the boss of the hard phase instead of the farm rooms; --out-of-sample: predict each phase from the class's other phases");
         Console.WriteLine("                                 --legacy-rooms: the Frost Spirit rooms of the class totals, group play included; --living-only when sampler 6.1 recorded them");
