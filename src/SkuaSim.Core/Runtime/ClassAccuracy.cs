@@ -187,9 +187,9 @@ public static partial class ClassAccuracy
 
     /// <summary>
     /// Writes the class, its weapons and what <paramref name="addTarget"/> adds as a small gamedata.json; with
-    /// <paramref name="holdout"/> without any bucket of the tested weapon. Returns the file's path.
+    /// <paramref name="holdout"/> without any bucket of the tested weapon, and without the sampler phase <paramref name="hiddenPhase"/>. Returns the file's path.
     /// </summary>
-    private static string DataOf(GameDatabase database, CapturedClassProfile cls, Gear gear, bool holdout, string dir, Action<GameDatabase> addTarget)
+    private static string DataOf(GameDatabase database, CapturedClassProfile cls, Gear gear, bool holdout, string dir, string? hiddenPhase, Action<GameDatabase> addTarget)
     {
         // The simulator reads the sampler's phases first, then the totals that hold the same fights: hide the weapon in all of them.
         var buckets = (cls.SamplerByPhase?.Values ?? Enumerable.Empty<CapturedClassProfile>()).Where(p => p?.SkillCombatByProfile != null)
@@ -203,6 +203,9 @@ public static partial class ClassAccuracy
                     from.Remove(other.Key);
                 }
         var data = Path.Combine(dir, "gamedata.json");
+        var phase = hiddenPhase == null ? null : cls.SamplerByPhase!.GetValueOrDefault(hiddenPhase);
+        if (phase != null)
+            cls.SamplerByPhase!.Remove(hiddenPhase!);
         try
         {
             var small = new GameDatabase { SchemaVersion = database.SchemaVersion };
@@ -217,6 +220,8 @@ public static partial class ClassAccuracy
         {
             foreach (var (from, k, v) in hidden)
                 from[k] = v;
+            if (phase != null)
+                cls.SamplerByPhase![hiddenPhase!] = phase;
         }
         return data;
     }
@@ -226,7 +231,7 @@ public static partial class ClassAccuracy
     {
         if (Gear.Of(database, key) is not { } gear)
             return null;
-        var data = DataOf(database, cls, gear, holdout, dir, small =>
+        var data = DataOf(database, cls, gear, holdout, dir, null, small =>
         {
             foreach (var (id, dummy) in database.Monsters.Where(kv => kv.Value.ID == DummyId))
                 small.Monsters[id] = dummy; // its attacks: they cost little HP, but dodges and hits taken give mana

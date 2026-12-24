@@ -119,6 +119,7 @@ public sealed partial class SimWorld
     /// </summary>
     private bool DealSourceDamage(int slot, SimMonster target, IReadOnlyList<SimMonster>? sentTo = null)
     {
+        _foughtMaxHp = target.MaxHP;
         if (MeasuredDamage is { } measured)
             return DealMeasuredDamage(measured, slot, target, sentTo);
         {
@@ -163,7 +164,24 @@ public sealed partial class SimWorld
 
     /// <summary>The captured damage per skill in use; null when the class was not captured or the scenario fixes the DPS.</summary>
     private MeasuredClassDamage? MeasuredDamage =>
-        _ctx.Scenario.Player.DamagePerSecond.HasValue ? null : CombatProfile?.MeasuredDamage;
+        _ctx.Scenario.Player.DamagePerSecond.HasValue ? null : MeasuredFight?.Damage ?? CombatProfile?.MeasuredDamage;
+
+    private double? _foughtMaxHp;
+    private (ComputedCombatProfile? Profile, double? MaxHp, MeasuredFight? Fight) _measuredFight;
+
+    /// <summary>
+    /// The class sampler's phase for the monster of the last use (<see cref="ComputedCombatProfile.FightAgainst"/>); null before the first use
+    /// and without sampler data. It depends only on that monster's max HP, so it changes between two uses at most, with the monster.
+    /// </summary>
+    private MeasuredFight? MeasuredFight
+    {
+        get
+        {
+            if (!ReferenceEquals(_measuredFight.Profile, CombatProfile) || _measuredFight.MaxHp != _foughtMaxHp)
+                _measuredFight = (CombatProfile, _foughtMaxHp, _foughtMaxHp is { } hp ? CombatProfile?.FightAgainst(hp) : null);
+            return _measuredFight.Fight;
+        }
+    }
 
     /// <summary>
     /// One use of a slot with its captured damage: the target and, for an area skill, up to <c>MaxTargets</c> living monsters

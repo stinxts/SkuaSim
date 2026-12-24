@@ -134,7 +134,7 @@ public sealed partial class SimWorld
         ReportInventedArchetype(className, CombatProfile);
         if (CombatProfile.CapturedDataFromClone is { } cloneName)
             Trace.Synthesize($"class-clone-data:{className.Trim().ToLowerInvariant()}",
-                $"Class '{className.Trim()}' has no captured skill damage of its own: it uses the captured damage, mana and sustain of its wiki clone '{cloneName}' (same skills per the AQW Wiki), scaled to this character's gear.");
+                $"Class '{className.Trim()}' has {(CombatProfile.ClassData is { FromSampler: true } ? "no usable class sampler data" : "no captured skill damage")} of its own: it uses the captured damage, mana and sustain of its wiki clone '{cloneName}' (same skills per the AQW Wiki), scaled to this character's gear.");
         if (_scenarioInitialized)
         {
             ReportStatModel(className, CombatProfile);

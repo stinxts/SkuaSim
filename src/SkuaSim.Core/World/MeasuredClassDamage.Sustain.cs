@@ -54,7 +54,7 @@ public sealed partial class MeasuredClassDamage
         private static readonly string[] LifestealProcs = ["p12", "p14"];
 
         internal static ClassSustain Find(CapturedClassProfile captured, List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> set,
-            List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> all, int tier, DamagePower character, Func<int, string?> source, bool magic)
+            List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> all, List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> killFree, int tier, DamagePower character, Func<int, string?> source, bool magic)
         {
             var heals = new SkillHeal?[Slots];
             for (var i = 0; i < Slots; i++)
@@ -93,7 +93,7 @@ public sealed partial class MeasuredClassDamage
                 Costs = costs,
                 UnknownCosts = unknownCosts,
                 Hot = MeasuredDot.FindHot(captured, all.Where(c => c.Tier <= tier).Select(c => (c.Combat, c.Power.For(null, magic) / c.Power.Boost)).ToList(),
-                    all.Select(c => (c.Combat, c.Power.For(null, magic) / c.Power.Boost)).ToList(), character.For(null, magic) / character.Boost),
+                    killFree.Select(c => (c.Combat, c.Power.For(null, magic) / c.Power.Boost)).ToList(), character.For(null, magic) / character.Boost),
                 DrainSlots = drain > 0 ? drains : [],
                 DrainShare = drain,
                 SharePerSecond = UnexplainedPerSecond(captured, drains.Count > 0 ? [] : gains, vamp, costs.Any(c => c != null))

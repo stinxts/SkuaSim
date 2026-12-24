@@ -1,6 +1,7 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SkuaSim.Collector.Models;
+using SkuaSim.Core.Data;
 using SkuaSim.Core.Hosting;
 using SkuaSim.Core.Runtime;
 using SkuaSim.Core.Scenarios;
@@ -8,8 +9,8 @@ using SkuaSim.Core.World;
 
 /// <summary>
 /// 93. The class sampler's view (World/SamplerView.cs): phases merged on copies, regen and empty phases left out, definitions borrowed.
-/// 94. The simulated class uses the view instead of the totals, never both; without one the report says "group data". 95. class-accuracy
-/// --farm and class-kpm read the sampler's rooms, list classes without sampler data and take legacy rooms only on request.
+/// 94. The simulated class uses the view instead of the totals, never both; without one the report says "group data". Each monster takes the
+/// hits of the phase with the closest fight length, and a wiki clone's sampler data comes before own group data. 95. class-accuracy --farm and class-kpm read the sampler's rooms, list classes without sampler data and take legacy rooms only on request.
 /// The class is a real one from the collected data (skipped without schema 11 data). <c>SKUASIM_CORE_ONLY=samplerview</c> runs only these.
 /// </summary>
 internal static class SamplerViewTests
@@ -112,6 +113,24 @@ internal static class SamplerViewTests
         copy.SamplerByPhase = new() { ["farm-aaa"] = copy.SamplerByPhase["farm-aaa"], ["regen"] = copy.SamplerByPhase["regen"] };
         Assert(SamplerView.OfFights(copy) == null && SamplerView.PhasesWithData(copy).Single().Key == "regen", "Without a fight phase there is no view");
 
+        // Each phase stays on its own: its own uses only, and the HP of its monsters (the dummy never died: the damage it took).
+        Assert(view.Fights.Select(f => f.Phase).SequenceEqual(view.Phases) && view.Fights.All(f => Uses(f.Profile) == Uses(cls.SamplerByPhase![f.Phase])), "One fight per phase, not mixed");
+        double Hp(string phase) => view.Fights.Single(f => f.Phase == phase).MonsterHp;
+        Assert(Hp("farm-trygve") == 4000 && Hp("hard") > 100_000 && Hp("solo") > Hp("farm-trygve") && Hp("solo") < 100_000_000, $"Monster HP per phase: {string.Join(", ", view.Fights.Select(f => $"{f.Phase} {f.MonsterHp:N0}"))}");
+        Assert(view.Steady != null && Uses(view.Steady) == Uses(cls.SamplerByPhase!["solo"]), "The pace comes from the solo phase");
+
+        // A phase where the skills never ran (18 phases of the 2026-12-23 data) is unusable, not averaged in.
+        copy = Clone(data).Classes[name];
+        foreach (var bucket in copy.SamplerByPhase!["farm-trygve"].SkillCombatByProfile.Values)
+            foreach (var slot in new[] { "a1", "a2", "a3", "a4" })
+                bucket.ByActRef.Remove(slot);
+        Assert(SamplerView.StoppedPhases(copy).SequenceEqual(["farm-trygve"]) && SamplerView.StoppedPhases(cls).Count == 0 &&
+               SamplerView.OfFights(copy)!.Phases.SequenceEqual(view.Phases.Where(p => p != "farm-trygve")), "A phase of auto attacks only is left out");
+        foreach (var bucket in copy.SamplerByPhase.Values.SelectMany(p => p.SkillCombatByProfile.Values))
+            foreach (var slot in new[] { "a1", "a2", "a3", "a4" })
+                bucket.ByActRef.Remove(slot);
+        Assert(SamplerView.StoppedPhases(copy).Count == 0 && SamplerView.OfFights(copy) != null, "A class that never uses a skill (No Class) keeps its data");
+
         // Too few uses for the damage model: no view (the same minimum as for every captured bucket).
         copy = Clone(data).Classes[name];
         copy.SamplerByPhase = new() { ["solo"] = copy.SamplerByPhase!["solo"] };
@@ -156,22 +175,22 @@ internal static class SamplerViewTests
             var enhancement = gear[part][1..].Split(':');
             return new() { Name = item, Category = category, Id = id, Equipped = true, EnhancementPatternID = int.Parse(enhancement[0]), EnhancementLevel = int.Parse(enhancement[1]) };
         }
-        SimulationReport Fight(GameDatabase db, int rank = 10)
+        SimulationReport Fight(GameDatabase db, int rank = 10, int monsterHp = 100_000_000, string? className = null, string? classCatalog = null)
         {
             var file = Path.Combine(dir, "gamedata.json");
             File.WriteAllText(file, JsonConvert.SerializeObject(db));
             var report = runner.Run(new SimulationRunOptions
             {
-                ScriptPath = script, GameDataPath = file, SeedOverride = 42,
+                ScriptPath = script, GameDataPath = file, SeedOverride = 42, ClassCatalogPath = classCatalog,
                 Scenario = new Scenario
                 {
                     Name = "Sampler view",
-                    Player = new PlayerSetup { Level = 100, Class = name, ClassRank = rank, Invulnerable = true },
+                    Player = new PlayerSetup { Level = 100, Class = className ?? name, ClassRank = rank, Invulnerable = true },
                     Location = new LocationSetup { Map = "bench", Cell = "r1", Pad = "Left" },
-                    Inventory = [Worn(name, "Class", 3), Worn("Blade", "Sword", 2, int.Parse(gear[6][1..])), Worn("Hat", "Helm", 4), Worn("Cloak", "Cape", 5)],
+                    Inventory = [Worn(className ?? name, "Class", 3), Worn("Blade", "Sword", 2, int.Parse(gear[6][1..])), Worn("Hat", "Helm", 4), Worn("Cloak", "Cape", 5)],
                     Maps = new(StringComparer.OrdinalIgnoreCase)
                     {
-                        ["bench"] = new MapSetup { Cells = ["Enter", "r1"], Monsters = [new() { Name = "Dummy", Cell = "r1", Count = 1, MaxHP = 100_000_000, Level = 1 }] }
+                        ["bench"] = new MapSetup { Cells = ["Enter", "r1"], Monsters = [new() { Name = "Dummy", Cell = "r1", Count = 1, MaxHP = monsterHp, Level = 1 }] }
                     },
                     Limits = new LimitsSetup { MaxVirtualMinutes = 10, MaxRealSeconds = 120 }
                 }
@@ -196,8 +215,20 @@ internal static class SamplerViewTests
         reordered.Classes[name].SamplerByPhase = Reversed(reordered.Classes[name].SamplerByPhase!);
         Assert(Fight(reordered).FinalState.TotalDamageDealt == sampled.FinalState.TotalDamageDealt, "The same data in another order must give the same fight");
 
+        // Ten times larger hits in the two rooms of about 4,000 HP only (the gear decides which is closer): such a monster takes them, the dummy does not.
+        var weak = Fight(data, monsterHp: 4000);
+        inflated = Clone(data);
+        foreach (var stats in new[] { "farm-trygve", "farm-icestormunder" }.SelectMany(p => inflated.Classes[name].SamplerByPhase![p].SkillCombatByProfile.Values).SelectMany(b => b.ByActRef.Values))
+            (stats.HitDamageSum, stats.CritDamageSum) = (stats.HitDamageSum * 10, stats.CritDamageSum * 10);
+        var (weakInflated, dummyInflated) = (Fight(inflated, monsterHp: 4000).FinalState, Fight(inflated).FinalState);
+        double PerAttack(WorldSnapshot s) => s.TotalDamageDealt / (double)Math.Max(1, s.PlayerAttacks);
+        Assert(PerAttack(weakInflated) > 4 * PerAttack(weak.FinalState), $"A weak monster takes the hits of the farm phase: {PerAttack(weak.FinalState):N0}, inflated {PerAttack(weakInflated):N0}");
+        Assert(PerAttack(dummyInflated) < 1.5 * PerAttack(sampled.FinalState), $"A lasting fight takes those of the solo phase: {PerAttack(sampled.FinalState):N0}, inflated {PerAttack(dummyInflated):N0}");
+
         // The same file without the phases, as every file before schema 11.
-        var legacy = Clone(inflated);
+        var legacy = Clone(data);
+        foreach (var stats in legacy.Classes[name].SkillCombatByProfile.Values.SelectMany(b => b.ByActRef.Values))
+            (stats.HitDamageSum, stats.CritDamageSum) = (stats.HitDamageSum * 10, stats.CritDamageSum * 10);
         legacy.Classes[name].SamplerByPhase = null;
         var group = Fight(legacy);
         var results = SamplerView.Results(legacy.Classes[name]);
@@ -205,6 +236,25 @@ internal static class SamplerViewTests
         Assert(group.FinalState.TotalDamageDealt > 3 * sampled.FinalState.TotalDamageDealt, "Without sampler data the totals are used");
         Assert(group.ToMarkdown().Contains($"class {name}: no class sampler data") && !group.SynthesizedData.Any(d => d.Description.Contains("sampler data")),
             "The line is in the report and not among the invented data");
+
+        // Witch has only group data and Acolyte, the same class by the wiki, sampler data: the sampler's comes first. Never the other way.
+        var pages = new AqwClassCatalog
+        {
+            Classes = new[] { "acolyte", "witch" }.Select(s => AqwWikiClassPage.ParseClass(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "AqwWiki", s + ".html")), s, new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc))).ToList()
+        };
+        AqwClassClones.Apply(pages);
+        var pagesPath = Path.Combine(dir, "aqw_classes.json");
+        pages.Save(pagesPath);
+        var clones = Clone(data);
+        (clones.Classes["Acolyte"], clones.Classes["Witch"]) = (Clone(data).Classes[name], Clone(legacy).Classes[name]);
+        (clones.Classes["Acolyte"].Name, clones.Classes["Witch"].Name) = ("Acolyte", "Witch");
+        clones.Classes.Remove(name);
+        var witch = Fight(clones, className: "Witch", classCatalog: pagesPath);
+        Assert(Line(witch) is { FromSampler: true, Class: "Witch (clone data of Acolyte)" } && witch.SynthesizedData.Any(s => s.Key == "class-clone-data:witch" && s.Description.Contains("no usable class sampler data")),
+            $"The clone's sampler data comes before own group data: {Line(witch)}");
+        Assert(Line(Fight(clones, className: "Acolyte", classCatalog: pagesPath)) is { FromSampler: true, Class: "Acolyte" }, "Own sampler data wins");
+        clones.Classes["Acolyte"].SamplerByPhase = null;
+        Assert(Line(Fight(clones, className: "Witch", classCatalog: pagesPath)) is { FromSampler: false, Class: "Witch" }, "Own group data comes before a clone's group data");
 
         // The sampler fights at rank 10. A rank 5 character with captured group fights of its rank keeps using those.
         var low = Clone(data);
@@ -239,6 +289,18 @@ internal static class SamplerViewTests
         Assert(farm.Gaps!.NoData.SequenceEqual(["Zz Legacy"]) && farm.LeftOut.Count == 0, "A class without sampler data is listed, its legacy rooms are not used");
         var report = ClassAccuracy.FarmReport(farm);
         Assert(report.Contains("No sampler data, 1 classes") && report.Contains("Zz Legacy") && !report.Contains("| Zz Legacy"), "The report lists it");
+
+        // Out of sample: the room's own phase is hidden, the solo phase predicts it, and the data is whole again afterwards.
+        var predicted = ClassAccuracy.CompareFarm(db, dir, runner, name, outOfSample: true);
+        Assert(predicted.Rows.Single() is { FromSampler: true } p2 && p2.Real == row.Real && p2.Sim != row.Sim && ClassAccuracy.FarmReport(predicted).Contains("hidden from its own prediction"), "Out of sample hides the phase");
+        Assert(Canonical(db) == before, "The hidden phase must come back");
+
+        var stopped = Clone(db);
+        foreach (var slot in new[] { "a1", "a2", "a3", "a4" })
+            stopped.Classes[name].SamplerByPhase!["farm-trygve"].SkillCombatByProfile.Values.Single().ByActRef.Remove(slot);
+        var unusable = ClassAccuracy.CompareFarm(stopped, dir, runner, name);
+        Assert(unusable.Rows.Single() is { SkillsRan: false } && ClassAccuracy.FarmReport(unusable).Contains($"| {name}! |"), "A room without skills is marked");
+        Assert(ClassKpmTable.Render(ClassKpmTable.Build(stopped), null, "test").Contains($"{name} farm-trygve"), "class-kpm lists it too");
 
         var hidden = ClassAccuracy.CompareFarm(db, dir, runner, name, holdout: true).Rows.Single();
         Assert(!hidden.FromSampler, "Holdout hides the tested weapon in the sampler's phases too, and the sampler used no other");

@@ -60,6 +60,9 @@ public static class ClassKpmTable
 
         /// <summary>Classes without any sampler data.</summary>
         public List<string> NoSamplerData { get; init; } = new();
+
+        /// <summary>Sampler phases where the character only auto attacked (<see cref="SamplerView.StoppedPhases"/>): shown, but no measure of the class.</summary>
+        public List<string> StoppedPhases { get; init; } = new();
     }
 
     private sealed record Entry(string Class, string Map, string Cell, int MonId, int Weapon, CapturedBenchRoom Room);
@@ -155,6 +158,7 @@ public static class ClassKpmTable
             Columns = columns,
             LegacyRooms = legacyRooms,
             NoSamplerData = legacyRooms ? [] : [.. db.Classes.Where(c => SamplerView.PhasesWithData(c.Value).Count == 0).Select(c => c.Key).Order(StringComparer.Ordinal)],
+            StoppedPhases = legacyRooms ? [] : [.. db.Classes.OrderBy(c => c.Key, StringComparer.Ordinal).SelectMany(c => SamplerView.StoppedPhases(c.Value).Select(p => $"{c.Key} {p}"))],
             Rows = rows,
             Correlation = correlation,
             Excluded = columns.ToDictionary(c => c, c => excluded.GetValueOrDefault(c)),
@@ -238,6 +242,8 @@ public static class ClassKpmTable
         sb.AppendLine();
         if (r.NoSamplerData.Count > 0)
             sb.AppendLine($"No sampler data, {r.NoSamplerData.Count} classes (left out, never taken from group data): {string.Join(", ", r.NoSamplerData)}.").AppendLine();
+        if (r.StoppedPhases.Count > 0)
+            sb.AppendLine($"Unusable, {r.StoppedPhases.Count} phases: the character only auto attacked in the game, its skills did not run, so the value below is too low. Sample them again: {string.Join("; ", r.StoppedPhases)}.").AppendLine();
         sb.AppendLine("- KPM = fights x 60 / (windows x 10 s) x 170/180 (the last, unfinished window of a phase is never stored). DPS = window damage / (windows x 10 s). Overkill = own damage / HP of the dead monsters.");
         sb.AppendLine($"- Left out, and counted per column below: entries with fewer than {MinWindows} windows{(r.LegacyRooms ? $", and entries with overkill under {MinOverkill.ToString("0.0", ci)} (shared kills: others did the damage)" : "; the sampler fights alone, so there are no shared kills and a room without a kill counts as 0 KPM")}. With several weapons the median is shown and `n` is their number.");
         sb.AppendLine("- Monsters per column, race and respawn come from the captured map (`Maps`), not from constants.");

@@ -171,6 +171,9 @@ public sealed partial class MeasuredClassDamage
     /// <summary>True when the buckets have other enhancements than the character.</summary>
     public required bool Scaled { get; init; }
 
+    /// <summary>How much harder the character hits than the captured ones did (gear and weapon boost), averaged over the uses.</summary>
+    public required double PowerScale { get; init; }
+
     private static string Ref(int slot) => slot == 0 ? "aa" : "a" + slot;
 
     private static long Landed(CapturedSkillUseStats s) => s.Hits + s.Crits;
@@ -179,14 +182,20 @@ public sealed partial class MeasuredClassDamage
     /// The buckets that fit the character best, each normalized to one unit of damage power: exact gear and weapon, the same
     /// gear, the same enhancement patterns, the same weapon enhancement, any gear; always a compatible rank. Null when the
     /// class has no usable bucket.
+    /// <para>
+    /// One phase of the class sampler as <paramref name="captured"/>: its hits and DoT damage per use are its own, <paramref name="wider"/>
+    /// (all phases) fills the slots it hardly used and gives the per-class facts, and <paramref name="steady"/> (the kill-free phase) the
+    /// attack pace and the hit-to-hit variation, which need fights without a kill.
+    /// </para>
     /// </summary>
     public static MeasuredClassDamage? Find(
         CapturedClassProfile? captured, int level, int rank, string signature, int weaponId, bool magic,
         DamagePower characterPower, double critMultiplier, double gearHaste, ClassCategory category,
-        IReadOnlyList<SkillInfo> skills, GameDataCatalog catalog)
+        IReadOnlyList<SkillInfo> skills, GameDataCatalog catalog, CapturedClassProfile? wider = null, CapturedClassProfile? steady = null)
     {
-        if (captured?.SkillCombatByProfile is not { Count: > 0 } profiles || characterPower.Attack <= 0)
+        if (captured?.SkillCombatByProfile is not { Count: > 0 } || characterPower.Attack <= 0)
             return null;
+        wider ??= captured;
 
         var statKey = ClassProfileKeys.StatKey(level, rank, signature);
         var skillKey = ClassProfileKeys.SkillKey(level, rank, signature, weaponId);
@@ -195,35 +204,43 @@ public sealed partial class MeasuredClassDamage
         var maxRef = skills.Count;
         string? Source(int slot) => captured.Skills.FirstOrDefault(s => s.Slot == slot)?.DamageSource;
 
-        var candidates = new List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)>();
-        var hasteSources = new List<(int Tier, CapturedSkillCombat Combat, double GearHaste)>();
-        // Ordinal key order, so sums never depend on the dictionary's insertion order.
-        foreach (var (key, combat) in profiles.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        (List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> Damage, List<(int Tier, CapturedSkillCombat Combat, double GearHaste)> Haste) Buckets(CapturedClassProfile of)
         {
-            var own = ClassProfileKeys.StatKeyOfSkillKey(key);
-            var parts = own.Split('|', 3);
-            if (parts.Length != 3 || !int.TryParse(parts[0], out var capturedLevel) ||
-                !int.TryParse(parts[1].AsSpan(1), out var capturedRank) || !RanksCompatible(capturedRank, rank))
-                continue;
-            if (PowerOf(captured, own, key, catalog) is not { } power)
-                continue;
-            var sig = parts[2];
-            var tier = key == skillKey ? 0
-                : own == statKey ? 1
-                : ClassProfileKeys.PatternsOnly(sig) == patterns ? 2
-                : sig.Split(':')[0] == weaponPattern ? 3
-                : 4;
-            candidates.Add((tier, combat, power));
-            var stats = captured.StatsByProfile[own];
-            hasteSources.Add((tier, combat, CoreStatRatings.Apply(category, capturedLevel,
-                new PrimaryStats(stats.Strength, stats.Endurance, stats.Dexterity, stats.Intellect, stats.Wisdom, stats.Luck)).Haste));
+            var candidates = new List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)>();
+            var hasteSources = new List<(int Tier, CapturedSkillCombat Combat, double GearHaste)>();
+            // Ordinal key order, so sums never depend on the dictionary's insertion order.
+            foreach (var (key, combat) in of.SkillCombatByProfile.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                var own = ClassProfileKeys.StatKeyOfSkillKey(key);
+                var parts = own.Split('|', 3);
+                if (parts.Length != 3 || !int.TryParse(parts[0], out var capturedLevel) ||
+                    !int.TryParse(parts[1].AsSpan(1), out var capturedRank) || !RanksCompatible(capturedRank, rank))
+                    continue;
+                if ((PowerOf(of, own, key, catalog) ?? (key == skillKey ? characterPower : null)) is not { } power) // the same gear needs no scaling
+                    continue;
+                var sig = parts[2];
+                var tier = key == skillKey ? 0
+                    : own == statKey ? 1
+                    : ClassProfileKeys.PatternsOnly(sig) == patterns ? 2
+                    : sig.Split(':')[0] == weaponPattern ? 3
+                    : 4;
+                candidates.Add((tier, combat, power));
+                hasteSources.Add((tier, combat, of.StatsByProfile?.GetValueOrDefault(own) is not { } stats ? gearHaste : CoreStatRatings.Apply(category, capturedLevel,
+                    new PrimaryStats(stats.Strength, stats.Endurance, stats.Dexterity, stats.Intellect, stats.Wisdom, stats.Luck)).Haste));
+            }
+            if (candidates.Where(c => RotationRan(c.Combat)).Sum(c => DirectUses(c.Combat)) >= MinUses)
+            {
+                candidates.RemoveAll(c => !RotationRan(c.Combat));
+                hasteSources.RemoveAll(s => !RotationRan(s.Combat));
+            }
+            return (candidates, hasteSources);
         }
 
-        if (candidates.Where(c => RotationRan(c.Combat)).Sum(c => DirectUses(c.Combat)) >= MinUses)
-        {
-            candidates.RemoveAll(c => !RotationRan(c.Combat));
-            hasteSources.RemoveAll(s => !RotationRan(s.Combat));
-        }
+        var (candidates, hasteSources) = Buckets(captured);
+        var wide = wider == captured ? candidates : Buckets(wider).Damage;
+        var killFree = candidates;
+        if (steady != null && Buckets(steady) is var free && free.Damage.Any(c => WithoutKills(c.Combat)))
+            (killFree, hasteSources) = free;
 
         for (var tier = 0; tier <= 4; tier++)
         {
@@ -244,11 +261,13 @@ public sealed partial class MeasuredClassDamage
                 slots[i] = Measure(set, Ref(i), characterPower, p => p.For(Source(i), magic), critMultiplier);
                 for (var t = tier; t <= 4 && slots[i] == null; t++)
                     slots[i] = Measure(candidates.Where(c => c.Tier <= t), Ref(i), characterPower, p => p.For(Source(i), magic), critMultiplier);
+                for (var t = tier; t <= 4 && slots[i] == null && wide != candidates; t++)
+                    slots[i] = Measure(wide.Where(c => c.Tier <= t), Ref(i), characterPower, p => p.For(Source(i), magic), critMultiplier);
             }
             FillFromCoefficients(slots, skills, critMultiplier);
             for (var i = 0; i < Slots; i++)
                 if (slots[i] is { Measured: true, HitMean: > 0 } slot &&
-                    HitVariation.Find(candidates.Where(c => WithoutKills(c.Combat)).Select(c => c.Combat), Ref(i)) is { } variation)
+                    HitVariation.Find(killFree.Where(c => WithoutKills(c.Combat)).Select(c => c.Combat), Ref(i)) is { } variation)
                 {
                     // The captured average already holds the weak first hits, one ramp per bucket: the full hit is a little larger.
                     var hits = set.Select(c => c.Combat.ByActRef.GetValueOrDefault(Ref(i))?.Hits ?? 0).Where(h => h > 0).DefaultIfEmpty(0).Average();
@@ -258,7 +277,7 @@ public sealed partial class MeasuredClassDamage
 
             for (var i = 0; i < Slots; i++)
                 if (slots[i] is { } slot)
-                    slots[i] = slot with { OtherTargets = OtherTargetShare(captured, i) };
+                    slots[i] = slot with { OtherTargets = OtherTargetShare(wider, i) };
 
             double ticks = 0;
             long uses = 0;
@@ -269,15 +288,17 @@ public sealed partial class MeasuredClassDamage
             }
             var landed = Math.Max(1, LandedUses(set, slots));
             var paceSources = new List<(CapturedSkillCombat Combat, double Weight)>();
-            var autoInterval = MeasureAutoInterval(captured, hasteSources.Select(s => s.Combat), skills, paceSources);
+            var autoInterval = MeasureAutoInterval(wider, hasteSources.Select(s => s.Combat), skills, paceSources);
             var ticksPerHit = ticks / landed * characterPower.For(null, magic);
             var procs = set.SelectMany(c => c.Combat.ByActRef.Keys).Where(k => k.StartsWith('p')).Distinct().Order(StringComparer.Ordinal)
                 .Select(id => new Proc(id, set.Sum(c => c.Combat.ByActRef.GetValueOrDefault(id)?.Uses ?? 0) / landed,
                     Measure(set, id, characterPower, p => p.For(null, magic), critMultiplier, minUses: 1)))
                 .Where(p => p.PerHit > 0).ToList();
-            var dot = ticks <= 0 ? null : MeasuredDot.Find(captured,
+            // A sampler phase with kills has its ticks per landed hit: how long its monsters lived is in them already. With the rate of
+            // the fight without kills the mean DPS error of the farm rooms was 22 instead of 15 % (96 rooms, 2026-12-23).
+            var dot = ticks <= 0 || steady != null && !set.Any(c => WithoutKills(c.Combat)) ? null : MeasuredDot.Find(wider,
                 set.Select(c => (c.Combat, c.Power.For(null, magic))).ToList(),
-                candidates.Select(c => (c.Combat, c.Power.For(null, magic))).ToList(), characterPower.For(null, magic));
+                killFree.Select(c => (c.Combat, c.Power.For(null, magic))).ToList(), characterPower.For(null, magic));
             return new MeasuredClassDamage
             {
                 BySlot = slots,
@@ -285,12 +306,13 @@ public sealed partial class MeasuredClassDamage
                 Procs = procs,
                 Dot = dot,
                 UntimedTicksPerHit = dot == null ? ticksPerHit : 0,
-                Sustain = ClassSustain.Find(captured, set, candidates, tier, characterPower, Source, magic),
+                Sustain = ClassSustain.Find(captured, set, candidates, killFree, tier, characterPower, Source, magic),
                 // The haste is read from the same cooldown, so a wrong cooldown makes it wrong too.
-                Haste = autoInterval == null ? MeasureHaste(captured, hasteSources, tier, gearHaste, skills, paceSources) : null,
+                Haste = autoInterval == null ? MeasureHaste(wider, hasteSources, tier, gearHaste, skills, paceSources) : null,
                 AutoIntervalMs = autoInterval,
                 PaceSources = paceSources,
                 Scaled = tier >= 2,
+                PowerScale = set.Sum(c => DirectUses(c.Combat) * characterPower.For(null, magic) / c.Power.For(null, magic)) / uses,
                 Basis = $"{uses:N0} captured uses, " + tier switch
                 {
                     0 => "same enhancements and weapon",
@@ -386,7 +408,7 @@ public sealed partial class MeasuredClassDamage
     private static bool WithoutKills(CapturedSkillCombat combat) => combat.Fights is { Fights: 0, Windows: > 0 };
 
     /// <summary>False for a bucket of auto attacks with hardly any skill: the buffs of the class's own skills are missing in it.</summary>
-    private static bool RotationRan(CapturedSkillCombat combat)
+    internal static bool RotationRan(CapturedSkillCombat combat)
     {
         var autos = combat.ByActRef.TryGetValue(Ref(0), out var auto) ? auto.Uses : 0;
         var skills = DirectUses(combat) - autos;

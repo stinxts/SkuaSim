@@ -12,6 +12,8 @@ namespace SkuaSim.Core.Runtime;
 /// overkill and damage per second with the same class and weapon in the game (<see cref="CapturedClassProfile.BenchRooms"/> of the
 /// <c>farm-*</c> profiles in <see cref="CapturedClassProfile.SamplerByPhase"/>). <c>--legacy-rooms</c> compares the class totals' Frost
 /// Spirit rooms (/icestormunder r2) instead, as before schema 11: anybody's fights there, with other players' help only filtered by overkill.
+/// <c>--hard</c> takes the boss of the hard phase instead (one target of about 200,000 HP). <c>--out-of-sample</c> hides the compared
+/// phase itself from the simulator, so the prediction comes from the class's other phases.
 /// </summary>
 public static partial class ClassAccuracy
 {
@@ -19,12 +21,12 @@ public static partial class ClassAccuracy
     private static readonly string LegacyRoom = CapturedBenchRoom.RoomKey("icestormunder", "r2", 4019, 0)[..^1];
 
     /// <summary>One farm room of the game: where it is and what the class did there with one weapon.</summary>
-    private sealed record FarmRoom(string Map, string Cell, int MonsterId, int WeaponId, CapturedBenchRoom Room, Dictionary<string, CapturedSkillCombat> Buckets)
+    private sealed record FarmRoom(string Map, string Cell, int MonsterId, int WeaponId, CapturedBenchRoom Room, Dictionary<string, CapturedSkillCombat> Buckets, string Phase)
     {
         /// <summary>From a <see cref="CapturedBenchRoom.RoomKey"/> (<c>map|cell|MonID|wWeapon</c>); null for the older keys.</summary>
-        public static FarmRoom? Of(string key, CapturedBenchRoom room, Dictionary<string, CapturedSkillCombat> buckets) =>
+        public static FarmRoom? Of(string key, CapturedBenchRoom room, Dictionary<string, CapturedSkillCombat> buckets, string phase) =>
             key.Split('|') is [var map, var cell, var id, ['w', .. var weapon]] && int.TryParse(id, out var monster) && int.TryParse(weapon, out var item)
-                ? new(map, cell, monster, item, room, buckets)
+                ? new(map, cell, monster, item, room, buckets, phase)
                 : null;
 
         public string Name => $"{Map} {Cell}";
@@ -33,13 +35,13 @@ public static partial class ClassAccuracy
     /// <summary>
     /// The class's farm rooms. A sampler phase also holds the room the character came from, without a hit: only rooms with own results count.
     /// </summary>
-    private static List<FarmRoom> FarmRooms(CapturedClassProfile cls, bool legacyRooms)
+    private static List<FarmRoom> FarmRooms(CapturedClassProfile cls, bool legacyRooms, bool hardRoom)
     {
-        static IEnumerable<FarmRoom> Of(CapturedClassProfile p) => (p.BenchRooms ?? []).Where(r => r.Value.Hits > 0 || r.Value.Fights.Windows > 0)
-            .OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(r => FarmRoom.Of(r.Key, r.Value, p.SkillCombatByProfile)).OfType<FarmRoom>();
+        static IEnumerable<FarmRoom> Of(CapturedClassProfile p, string phase = "") => (p.BenchRooms ?? []).Where(r => r.Value.Hits > 0 || r.Value.Fights.Windows > 0)
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(r => FarmRoom.Of(r.Key, r.Value, p.SkillCombatByProfile, phase)).OfType<FarmRoom>();
         return legacyRooms
             ? [.. Of(cls).Where(r => CapturedBenchRoom.RoomKey(r.Map, r.Cell, r.MonsterId, 0)[..^1] == LegacyRoom)]
-            : [.. SamplerView.PhasesWithData(cls).Where(p => SamplerView.IsFarmPhase(p.Key)).SelectMany(p => Of(p.Value))];
+            : [.. SamplerView.PhasesWithData(cls).Where(p => hardRoom ? p.Key == SamplerView.HardPhase : SamplerView.IsFarmPhase(p.Key)).SelectMany(p => Of(p.Value, p.Key))];
     }
 
     /// <summary>Fewest 10-second windows of a farm room.</summary>
@@ -91,20 +93,20 @@ public static partial class ClassAccuracy
     /// One farm room. <see cref="Key"/> is the simulated character's bucket, <see cref="OtherKeys"/> how many other enhancement sets
     /// the class has with this weapon; <see cref="Uses"/> the simulated skill uses per minute (slots 0-4).
     /// </summary>
-    public sealed record FarmRow(string Class, int WeaponId, string Key, int OtherKeys, string Mode, FarmSpeed Real, FarmSpeed Sim, double[] Uses, double Deaths, CapturedPace? Pace = null, CapturedPace? RoomPing = null, string Room = "", string DataFrom = SamplerData)
+    public sealed record FarmRow(string Class, int WeaponId, string Key, int OtherKeys, string Mode, FarmSpeed Real, FarmSpeed Sim, double[] Uses, double Deaths, CapturedPace? Pace = null, CapturedPace? RoomPing = null, string Room = "", string DataFrom = SamplerData, bool SkillsRan = true)
     {
         public bool FromSampler => DataFrom == SamplerData;
         public double Ratio => Sim.Kpm / Real.Kpm;
     }
 
     /// <summary>The compared rooms, worst ratio first, and the rooms left out with the reason.</summary>
-    public sealed record FarmResult(IReadOnlyList<FarmRow> Rows, IReadOnlyList<string> LeftOut, SamplerGaps? Gaps = null, bool LegacyRooms = false);
+    public sealed record FarmResult(IReadOnlyList<FarmRow> Rows, IReadOnlyList<string> LeftOut, SamplerGaps? Gaps = null, bool LegacyRooms = false, bool HardRoom = false, bool OutOfSample = false);
 
     public static int RunFarm(string gameDataPath, SimulationRunner runner, string? onlyClass, bool holdout, string? outPath, AccuracyPing? ping = null,
-        bool legacyRooms = false, bool waitsForRespawn = true)
+        bool legacyRooms = false, bool waitsForRespawn = true, bool hardRoom = false, bool outOfSample = false)
     {
         var database = JsonConvert.DeserializeObject<GameDatabase>(File.ReadAllText(gameDataPath))!;
-        var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout, ping: ping, legacyRooms: legacyRooms, waitsForRespawn: waitsForRespawn);
+        var result = CompareFarm(database, Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, runner, onlyClass, holdout, ping: ping, legacyRooms: legacyRooms, waitsForRespawn: waitsForRespawn, hardRoom: hardRoom, outOfSample: outOfSample);
         var text = FarmReport(result, holdout, (ping ?? new()).Describe([.. result.Rows.Select(r => r.RoomPing ?? r.Pace)], "simulated pings; \"room\" = the room's own measured ping"));
         if (outPath != null)
             File.WriteAllText(outPath, text);
@@ -118,7 +120,7 @@ public static partial class ClassAccuracy
     /// sampler that recorded them waited for a dead monster's respawn (6.0 and older).
     /// </summary>
     public static FarmResult CompareFarm(GameDatabase database, string dataFolder, SimulationRunner runner, string? onlyClass = null,
-        bool holdout = false, IReadOnlyList<string>? rotations = null, AccuracyPing? ping = null, bool legacyRooms = false, bool waitsForRespawn = true)
+        bool holdout = false, IReadOnlyList<string>? rotations = null, AccuracyPing? ping = null, bool legacyRooms = false, bool waitsForRespawn = true, bool hardRoom = false, bool outOfSample = false)
     {
         ping ??= new();
         var capture = new CapturePing(database);
@@ -136,9 +138,10 @@ public static partial class ClassAccuracy
             {
                 if (onlyClass != null && !string.Equals(cls.Name, onlyClass, StringComparison.OrdinalIgnoreCase))
                     continue;
-                var farmRooms = FarmRooms(cls, legacyRooms);
+                var farmRooms = FarmRooms(cls, legacyRooms, hardRoom);
                 if (!legacyRooms && farmRooms.Count == 0)
                     (SamplerView.PhasesWithData(cls).Count == 0 ? gaps.NoData : gaps.TooLittle).Add(cls.Name);
+                var stopped = legacyRooms ? [] : SamplerView.StoppedPhases(cls);
                 foreach (var farmRoom in farmRooms)
                 {
                     var (weaponId, room) = (farmRoom.WeaponId, farmRoom.Room);
@@ -158,13 +161,13 @@ public static partial class ClassAccuracy
                         continue;
                     }
                     // The sampler's choice: Farm, else Base; a class without both gets its first mode from Skua itself.
-                    var mode = sets.HasMode(cls.Name, "Farm") ? "Farm" : "Base";
+                    var mode = hardRoom ? "Base" : sets.HasMode(cls.Name, "Farm") ? "Farm" : "Base";
                     var seconds = fights.Windows * 10.0;
                     var real = new FarmSpeed(fights.Fights * 60 / seconds * StoredWindowShare, overkill, fights.WindowDamageSum / seconds, fights.WindowResults * 60 / seconds);
                     // With --ping capture the room runs at its own measured ping; the ping inside the pace (CapturePing) stays what it was.
                     var roomPing = ping.AtCapture && CapturePing.Of(room.Ping) is { } roomMs ? new CapturedPace(roomMs, "room") : null;
-                    var (sim, uses, deaths, pace, dataFrom) = FarmFight(database, cls, farmRoom, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture, waitsForRespawn, roomPing?.PingMs);
-                    rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths, pace, roomPing, farmRoom.Name, dataFrom));
+                    var (sim, uses, deaths, pace, dataFrom) = FarmFight(database, cls, farmRoom, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture, waitsForRespawn, roomPing?.PingMs, outOfSample);
+                    rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths, pace, roomPing, farmRoom.Name, dataFrom, !stopped.Contains(farmRoom.Phase)));
                 }
             }
         }
@@ -172,19 +175,19 @@ public static partial class ClassAccuracy
         {
             try { Directory.Delete(dir, true); } catch (IOException) { }
         }
-        return new FarmResult([.. rows.OrderByDescending(r => Math.Abs(Math.Log(Math.Max(r.Ratio, 1e-3)))).ThenBy(r => r.Class, StringComparer.Ordinal).ThenBy(r => r.Room, StringComparer.Ordinal).ThenBy(r => r.WeaponId)], leftOut, gaps, legacyRooms);
+        return new FarmResult([.. rows.OrderByDescending(r => Math.Abs(Math.Log(Math.Max(r.Ratio, 1e-3)))).ThenBy(r => r.Class, StringComparer.Ordinal).ThenBy(r => r.Room, StringComparer.Ordinal).ThenBy(r => r.WeaponId)], leftOut, gaps, legacyRooms, hardRoom, outOfSample);
     }
 
     private static long DirectUses(CapturedSkillCombat bucket) =>
         Enumerable.Range(0, 5).Sum(i => bucket.ByActRef.TryGetValue(i == 0 ? "aa" : "a" + i, out var s) ? s.Uses : 0);
 
     private static (FarmSpeed Speed, double[] Uses, double Deaths, CapturedPace? Pace, string DataFrom) FarmFight(GameDatabase database, CapturedClassProfile cls, FarmRoom at, Gear gear, string mode,
-        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture, bool waitsForRespawn, int? roomPingMs = null)
+        bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture, bool waitsForRespawn, int? roomPingMs, bool outOfSample)
     {
         var script = Path.Combine(dir, $"ClassAccuracyFarm{mode}.cs");
         if (!File.Exists(script))
             File.WriteAllText(script, FarmScript.Replace("ClassUseMode.MODE", "ClassUseMode." + mode).Replace("ANY", waitsForRespawn ? "true" : "m.HP > 0"));
-        var data = DataOf(database, cls, gear, holdout, dir, small =>
+        var data = DataOf(database, cls, gear, holdout, dir, outOfSample ? at.Phase : null, small =>
         {
             foreach (var (id, monster) in database.Monsters.Where(kv => kv.Value.ID == at.MonsterId))
             {
@@ -241,10 +244,12 @@ public static partial class ClassAccuracy
     public static string FarmReport(FarmResult result, bool holdout = false, string ping = "")
     {
         var ci = CultureInfo.InvariantCulture;
-        var rows = result.Rows;
+        // A room where the skills did not run is no measurement of the class: listed, and counted apart.
+        var rows = result.Rows.Where(r => r.SkillsRan).ToList();
+        var stopped = result.Rows.Where(r => !r.SkillsRan).ToList();
         var text = new StringBuilder();
         text.AppendLine("# Class farm accuracy: simulator against " + (result.LegacyRooms
-            ? "15 Frost Spirits (legacy rooms: anybody's fights, group play only filtered by overkill)" : "the class sampler's farm rooms")).AppendLine();
+            ? "15 Frost Spirits (legacy rooms: anybody's fights, group play only filtered by overkill)" : "the class sampler's " + (result.HardRoom ? "hard phase" : "farm rooms") + (result.OutOfSample ? ", each phase hidden from its own prediction" : ""))).AppendLine();
         if (rows.Count > 0)
         {
             var errors = rows.Select(r => Math.Abs(r.Ratio - 1)).Order().ToList();
@@ -252,6 +257,8 @@ public static partial class ClassAccuracy
                 $"KPM error: median {errors[errors.Count / 2]:P1}, mean {errors.Average():P1}; within 10 %: {errors.Count(e => e <= .10)}, within 25 %: {errors.Count(e => e <= .25)}, " +
                 $"off by more than 2x: {rows.Count(r => r.Ratio is > 2 or < 0.5)}; simulated too fast: {rows.Count(r => r.Ratio > 1)}. " +
                 $"Rank correlation (Spearman) of real and simulated KPM: {Spearman([.. rows.Select(r => r.Real.Kpm)], [.. rows.Select(r => r.Sim.Kpm)]):0.00}. {ping}").AppendLine();
+            var dps = rows.Select(r => Math.Abs(r.Sim.Dps / r.Real.Dps - 1)).Order().ToList();
+            text.AppendLine(ci, $"DPS error: median {dps[dps.Count / 2]:P1}, mean {dps.Average():P1}.").AppendLine();
             if (!result.LegacyRooms)
             {
                 text.AppendLine("| Room | Rooms compared | KPM error median | mean | too fast | off by more than 2x |").AppendLine("|---|---|---|---|---|---|");
@@ -263,7 +270,13 @@ public static partial class ClassAccuracy
                 text.AppendLine();
             }
         }
-        text.Append(result.Gaps?.Text("farm"));
+        if (stopped.Count > 0)
+        {
+            var with = result.Rows.Select(r => Math.Abs(r.Ratio - 1)).Order().ToList();
+            text.AppendLine(ci, $"Unusable, {stopped.Count} rooms (marked !, not in the numbers above): the character only auto attacked in the game, its skills did not run. Sample them again: " +
+                $"{string.Join("; ", stopped.OrderBy(r => r.Class, StringComparer.Ordinal).ThenBy(r => r.Room, StringComparer.Ordinal).Select(r => $"{r.Class} {r.Room}"))}. With them: median {with[with.Count / 2]:P1}, mean {with.Average():P1}.").AppendLine();
+        }
+        text.Append(result.Gaps?.Text(result.HardRoom ? "hard" : "farm"));
         if (!result.LegacyRooms && rows.Any(r => !r.FromSampler))
             text.AppendLine(ci, $"Not simulated from sampler data ({string.Join(", ", rows.Where(r => !r.FromSampler).Select(r => r.DataFrom).Distinct().Order(StringComparer.Ordinal))}), {rows.Count(r => !r.FromSampler)} rooms (marked *): {(holdout ? "the sampler used no other weapon" : "the stats of the sampler's gear are unknown")}.").AppendLine();
         if (result.LeftOut.Count > 0)
@@ -271,8 +284,8 @@ public static partial class ClassAccuracy
         text.AppendLine("\"+n\" after the gear: the class has n other enhancement sets with this weapon; the one with the most uses is taken. Attacks = results on monsters per minute; the game's also count each weapon proc.").AppendLine();
         text.AppendLine("| Class | Room | Gear bucket | Mode | Real KPM | Simulated KPM | Ratio | Overkill real / sim | Farm DPS real / sim | Attacks/min real / sim | Simulated uses/min (slots 0-4) | Simulated ping (source) |");
         text.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|");
-        foreach (var r in rows)
-            text.AppendLine(ci, $"| {r.Class}{(r.FromSampler || result.LegacyRooms ? "" : "*")} | {r.Room} | {r.Key.Replace("|", " ")}{(r.OtherKeys > 0 ? $" +{r.OtherKeys}" : "")} | {r.Mode} | {r.Real.Kpm:0.0} | {r.Sim.Kpm:0.0} | {r.Ratio:0.00} | " +
+        foreach (var r in result.Rows)
+            text.AppendLine(ci, $"| {r.Class}{(r.SkillsRan ? "" : "!")}{(r.FromSampler || result.LegacyRooms ? "" : "*")} | {r.Room} | {r.Key.Replace("|", " ")}{(r.OtherKeys > 0 ? $" +{r.OtherKeys}" : "")} | {r.Mode} | {r.Real.Kpm:0.0} | {r.Sim.Kpm:0.0} | {r.Ratio:0.00} | " +
                 $"{r.Real.Overkill:0.00} / {r.Sim.Overkill:0.00} | {r.Real.Dps:N0} / {r.Sim.Dps:N0} | {r.Real.Attacks:0} / {r.Sim.Attacks:0} | " +
                 $"{string.Join("/", r.Uses.Select(u => u.ToString("0", ci)))}{(r.Deaths > 0 ? string.Create(ci, $" ({r.Deaths:0.#} deaths)") : "")} | {PingCell(r)} |");
         return text.ToString();
