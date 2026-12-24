@@ -32,7 +32,7 @@ using Skua.Core.Options;
 /// </summary>
 public class SkuaSimClassSample
 {
-    public const string Version = "6.2";
+    public const string Version = "6.3";
     private const string Hall = "classhall", HallCell = "Enter", HallPad = "Spawn";
     /// <summary>The most time a phase may add to its own length for deaths, respawns and room changes.</summary>
     private const int ExtraSeconds = 120;
@@ -46,6 +46,12 @@ public class SkuaSimClassSample
     /// attacks again. After so many in a row the phase is given up.
     /// </summary>
     private const int StallSeconds = 20, MaxStalls = 3;
+    /// <summary>
+    /// Skills.Stop comes back before the skill timer ended when the timer waits for a cooldown: that wait does not see the stop
+    /// and lasts up to the rotation's SkillTimeout x 100 ms plus the game calls (100 for most classes, 500 at most in
+    /// UserAdvancedSkills.json, 2026-12-24). A Skills.Start until then does nothing at all.
+    /// </summary>
+    private const int SkillStopSeconds = 90;
     /// <summary>The weapon bought when none is owned: Genesis Sword (iRng 0, level 1, no membership), Free Player Shop in /yulgar.</summary>
     private const int ShopWeapon = 578, ShopWeaponShop = 16, ShopWeaponCost = 5_000;
     /// <summary>The highest iRng of a weapon with fixed damage.</summary>
@@ -390,10 +396,30 @@ public class SkuaSimClassSample
     /// bonus to the Testing Dummy, which doubled their damage) or with a boosted or random weapon. Such a phase is done again and
     /// its record replaced. HP and mana return is the same in any room and with any weapon. The farm rooms of version 6.0 and older
     /// waited for the respawn of a dead monster beside living ones (<see cref="AttackAny"/>), so their kills per minute are too low.
+    /// Version 6.2 fought the phases of <see cref="NoSkills62"/> without skills.
     /// </summary>
     private static bool Outdated(string unit, string phase, JToken? record) =>
+        (string?)record?["scriptVersion"] == "6.2" && NoSkills62.Contains($"{unit.Split('|')[0]}/{phase}") ||
         phase.StartsWith("farm-", StringComparison.Ordinal) && record != null && (string?)record["scriptVersion"] is null or "6.0" || phase != "regen" && ((string?)record?["target"] is { } target && target != TargetFor(phase, unit.Split('|')[0]).Target.Name
                              || (bool?)record?["weaponBoosted"] == true || (int?)record?["weaponRange"] > MaxRange);
+
+    /// <summary>
+    /// The phases version 6.2 saved as done although the skills were missing in the Collector's data (2026-12-24): at most one skill
+    /// use in the whole phase, or for Bard no skills in about half of the time of its 4 runs together. The rotation was started
+    /// while the one before it still ended (<see cref="SkillStopSeconds"/>).
+    /// </summary>
+    private static readonly HashSet<string> NoSkills62 = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Vindicator Of They/farm-icestormunder",
+        "Chaos Shaper/farm-trygve", "Chrono Assassin/farm-trygve", "Exalted Harbinger/farm-trygve", "Flame Dragon Warrior/farm-trygve",
+        "Immortal Chronomancer/farm-trygve", "Yami no Ronin/farm-trygve", "Bard/farm-trygve",
+        "Chrono DataKnight/farm-towerofdoom10", "Dark Legendary Hero/farm-towerofdoom10", "Exalted Soul Cleaver/farm-towerofdoom10",
+        "Hollowborn Vindicator/farm-towerofdoom10", "Legion SwordMaster Assassin/farm-towerofdoom10", "Lycan/farm-towerofdoom10",
+        "Master Ranger/farm-towerofdoom10", "Mythic Elemental Warrior/farm-towerofdoom10", "Naval Commander/farm-towerofdoom10",
+        "TimeKeeper/farm-towerofdoom10",
+        "Phantasm Chronomancer/farm-revenant", "The Collector/farm-revenant", "ShadowStalker of Time/farm-revenant",
+        "Doom Metal Necro/hard",
+    };
 
     private bool HasWork(InventoryItem cls) => PhaseKeys().Any(p => !PhaseDone(Unit(cls), p));
 
@@ -507,12 +533,14 @@ public class SkuaSimClassSample
     /// <summary>
     /// Starts Skua's rotation for the worn class through CoreBots, as any script does. The mode comes from Skua's own skill
     /// file: solo and hard = Base (or the class's first listed mode), farm = Farm, else Base, else the first listed mode.
+    /// False = not started, because the rotation before it never ended.
     /// </summary>
-    private static string StartRotation(string name, bool farm)
+    private bool StartRotation(string name, bool farm)
     {
         var mode = RotationMode(name, farm);
         var useMode = Enum.TryParse<ClassUseMode>(mode, true, out var parsed) ? parsed : ClassUseMode.Base;
-        Bot.Skills.Stop(); // otherwise EquipClass keeps the rotation of the class worn before
+        if (!StopSkills()) // otherwise EquipClass keeps the rotation of the class worn before
+            return false;
         if (farm)
         {
             Core.FarmClass = name;
@@ -525,7 +553,24 @@ public class SkuaSimClassSample
             Core.SoloUseMode = useMode;
             Core.EquipClass(ClassType.Solo);
         }
-        return mode;
+        return true;
+    }
+
+    /// <summary>Stops the rotation and waits until its timer ended (<see cref="SkillStopSeconds"/>), so that the next start works. False = it still runs.</summary>
+    private bool StopSkills()
+    {
+        Bot.Skills.Stop();
+        var wait = Stopwatch.StartNew();
+        while (Bot.Skills.TimerRunning && !Bot.ShouldExit && wait.Elapsed.TotalSeconds < SkillStopSeconds)
+        {
+            Heartbeat();
+            Bot.Sleep(250);
+        }
+        if (!Bot.Skills.TimerRunning)
+            return true;
+        if (!Bot.ShouldExit)
+            Bot.Log($"[ClassSample] Skua's skill timer still runs {SkillStopSeconds} s after its stop: no rotation can be started.");
+        return false;
     }
 
     /// <summary>Skua reads only UserAdvancedSkills.json (made from AdvancedSkills.json when missing). "generic" = class not in it.</summary>
@@ -580,6 +625,13 @@ public class SkuaSimClassSample
         /// <summary>Counted time at the last damage seen, and the counted time lost in fights that had stopped.</summary>
         public TimeSpan LastDamage, Lost;
         public int StallsInRow;
+        /// <summary>Counted time at the last look with the skill timer on, and the part of <see cref="Lost"/> without skills.</summary>
+        public TimeSpan SkillsOn, NoSkills;
+        /// <summary>Times the skill timer was found off, those in a row (each within <see cref="StallSeconds"/> of the one before), real time of the last.</summary>
+        public int SkillStops, SkillStopsInRow;
+        public TimeSpan LastSkillStop;
+        /// <summary>The rotation could not be started or did not stay on: the phase is not good.</summary>
+        public bool SkillsFailed;
         public readonly Dictionary<int, int> MonsterHp = new();
         public double Fought => (Counted.Elapsed - Lost).TotalSeconds;
         public int Seconds => Before + (int)Fought;
@@ -600,14 +652,16 @@ public class SkuaSimClassSample
             SavePhase(unit, kind, record, "skipped", DateTime.UtcNow);
             return;
         }
-        var mode = StartRotation(cls.Name, target.Kind == "farm");
+        var mode = RotationMode(cls.Name, target.Kind == "farm");
         record["mode"] = mode;
-        var run = new PhaseRun { Before = PartialSeconds(unit, kind) };
+        var started = StartRotation(cls.Name, target.Kind == "farm");
+        var run = new PhaseRun { Before = PartialSeconds(unit, kind), SkillsFailed = !started };
         Bot.Log($"[ClassSample] {label}: {target.Name} (/{target.Map} {target.Cell}, {why}), {_phaseSeconds - run.Before} s, {mode} rotation.");
         var start = DateTime.UtcNow;
         try
         {
-            Fight(run, target, _phaseSeconds - run.Before, endAtDeath: kind == "hard");
+            if (started)
+                Fight(run, target, _phaseSeconds - run.Before, endAtDeath: kind == "hard");
         }
         finally
         {
@@ -617,13 +671,20 @@ public class SkuaSimClassSample
             record["deaths"] = run.Deaths;
             if (run.FirstDeathAt != null)
                 record["firstDeathSeconds"] = run.FirstDeathAt;
-            if (run.Lost > TimeSpan.Zero)
-                record["noDamageSeconds"] = (int)run.Lost.TotalSeconds;
+            var noDamage = run.Lost - run.NoSkills;
+            if (noDamage > TimeSpan.Zero)
+                record["noDamageSeconds"] = (int)noDamage.TotalSeconds;
+            if (run.SkillStops > 0)
+            {
+                record["skillStops"] = run.SkillStops;
+                record["noSkillsSeconds"] = Math.Round(run.NoSkills.TotalSeconds, 1);
+            }
             var full = run.Seconds >= _phaseSeconds;
             var (status, reason) = full ? ("done", (string?)null)
                 : kind == "hard" && run.Deaths > 0 ? ("done", $"died after {run.FirstDeathAt} s (the hard phase ends at the first death)")
                 : Bot.ShouldExit ? ("partial", "script stopped")
-                : run.Lost > TimeSpan.Zero ? ("failed", $"the fight stopped: {run.Lost.TotalSeconds:0} s without damage")
+                : run.SkillsFailed ? ("failed", started ? $"the skills stopped {run.SkillStops} times" : "the skills could not be started")
+                : noDamage > TimeSpan.Zero ? ("failed", $"the fight stopped: {noDamage.TotalSeconds:0} s without damage")
                 : ("done", $"time cap reached after {run.Deaths} deaths");
             if (reason != null)
                 record["reason"] = reason;
@@ -648,7 +709,8 @@ public class SkuaSimClassSample
 
     /// <summary>
     /// Fights until the counted time, the time cap (<see cref="ExtraSeconds"/> more), the first death (hard phase), a fight
-    /// that stays stopped, or a stop. Only time alive, alone in the room, in the cell, with a target and with damage counts.
+    /// that stays stopped, skills that do not stay on, or a stop. Only time alive, alone in the room, in the cell, with a
+    /// target, with the skills on and with damage counts.
     /// </summary>
     private void Fight(PhaseRun run, Target target, int seconds, bool endAtDeath)
     {
@@ -681,6 +743,10 @@ public class SkuaSimClassSample
                 Bot.Sleep(500);
                 continue;
             }
+            if (Bot.Skills.TimerRunning)
+                run.SkillsOn = run.Counted.Elapsed;
+            else if (!RestartSkills(run))
+                break;
             if (SawDamage(run, target))
             {
                 run.LastDamage = run.Counted.Elapsed;
@@ -715,6 +781,31 @@ public class SkuaSimClassSample
         return seen;
     }
 
+    /// <summary>
+    /// The skill timer is off in a fight (an error in it ends it without a word): only the auto attack goes on, which still does
+    /// damage. The time since it was last seen on is taken back and the same rotation starts again. False = given up.
+    /// </summary>
+    private static bool RestartSkills(PhaseRun run)
+    {
+        run.Counted.Stop();
+        var off = run.Counted.Elapsed - run.SkillsOn;
+        run.SkillsOn = run.Counted.Elapsed;
+        run.Lost += off;
+        run.NoSkills += off;
+        // Not taken back a second time by Reattack.
+        run.LastDamage = run.LastDamage + off < run.Counted.Elapsed ? run.LastDamage + off : run.Counted.Elapsed;
+        run.SkillStopsInRow = run.SkillStops > 0 && (run.Wall.Elapsed - run.LastSkillStop).TotalSeconds < StallSeconds ? run.SkillStopsInRow + 1 : 1;
+        run.SkillStops++;
+        run.LastSkillStop = run.Wall.Elapsed;
+        run.SkillsFailed = run.SkillStopsInRow >= MaxStalls;
+        Bot.Log($"[ClassSample] The skills were off in the fight ({off.TotalSeconds:0.0} s, not counted): {(run.SkillsFailed ? $"{MaxStalls} times in a row, given up" : "started again")}.");
+        if (run.SkillsFailed)
+            return false;
+        Bot.Skills.Start();
+        Bot.Sleep(1000);
+        return true;
+    }
+
     /// <summary>The fight stopped although a target is selected: that time is taken back and the attack starts anew, on another monster if there is one. False = given up.</summary>
     private static bool Reattack(PhaseRun run, Target target)
     {
@@ -727,8 +818,6 @@ public class SkuaSimClassSample
         if (++run.StallsInRow >= MaxStalls)
             return false;
         Bot.Combat.CancelTarget();
-        if (!Bot.Skills.TimerRunning)
-            Bot.Skills.Start();
         Bot.Sleep(500);
         AttackAny(target, old?.MapID);
         return true;
@@ -754,6 +843,7 @@ public class SkuaSimClassSample
         LastProblem = "";
         if (!EnsureRoom(target.Map))
             return LastProblem = $"could not join an empty /{target.Map} room";
+        StopSkills(); // the wait for the old rotation's end is spent here, not idle in front of the monsters
         Bot.Map.Jump(target.Cell, target.Pad);
         for (var i = 0; i < 16 && !Bot.ShouldExit && !string.Equals(Bot.Player.Cell, target.Cell, StringComparison.OrdinalIgnoreCase); i++)
             Bot.Sleep(250);
@@ -845,6 +935,8 @@ public class SkuaSimClassSample
         var start = DateTime.UtcNow;
         var total = new PhaseRun();
         var finished = false;
+        var skillsFailed = false;
+        bool SpendMana(double below) => !(skillsFailed = !Spend(cls.Name, below));
         try
         {
             if (Enter(RegenDummy) != null)
@@ -854,8 +946,8 @@ public class SkuaSimClassSample
                 SavePhase(unit, "regen", record, "skipped", start);
                 return;
             }
-            Spend(cls.Name, 0.6);
-            Bot.Skills.Stop();
+            if (!SpendMana(0.6) || (skillsFailed = !StopSkills())) // a late skill would not be auto attack only
+                return;
             Step(total, steps, "autoOnly", inCombat: true, seconds, () => Bot.Player.HasTarget || AttackAny(RegenDummy));
             var attacks = 0;
             Step(total, steps, "combatNoAttack", inCombat: true, seconds, () =>
@@ -874,9 +966,11 @@ public class SkuaSimClassSample
                 return Bot.Player.InCombat;
             });
             steps["combatNoAttack"]!["attacks"] = attacks;
-            Spend(cls.Name, 0.65);
+            if (!SpendMana(0.65))
+                return;
             Step(total, steps, "idle", inCombat: false, seconds, OutOfCombat);
-            Spend(cls.Name, 0.65);
+            if (!SpendMana(0.65))
+                return;
             var rests = 0;
             var sinceRest = new Stopwatch();
             Step(total, steps, "manualRest", inCombat: false, seconds, () =>
@@ -892,7 +986,8 @@ public class SkuaSimClassSample
                 return true;
             });
             steps["manualRest"]!["restRequests"] = rests;
-            Spend(cls.Name, 0.65);
+            if (!SpendMana(0.65))
+                return;
             Bot.Options.RestPackets = true;
             Step(total, steps, "restPackets", inCombat: false, seconds, OutOfCombat);
             finished = !Bot.ShouldExit;
@@ -904,7 +999,13 @@ public class SkuaSimClassSample
             {
                 record["seconds"] = total.Seconds;
                 record["deaths"] = total.Deaths;
-                SavePhase(unit, "regen", record, finished ? "done" : "partial", start);
+                skillsFailed &= !Bot.ShouldExit;
+                if (skillsFailed)
+                {
+                    record["reason"] = "the skills that spend the mana could not be started or did not stay on";
+                    Bot.Log($"[ClassSample] {cls.Name}: HP and mana return not finished, {record["reason"]}; left for the next run.");
+                }
+                SavePhase(unit, "regen", record, skillsFailed ? "failed" : finished ? "done" : "partial", start);
             }
         }
     }
@@ -916,16 +1017,18 @@ public class SkuaSimClassSample
         return !Bot.Player.InCombat;
     }
 
-    /// <summary>When mana is not below the share yet: 15 s against the dummy with the farm rotation, then the skills stop.</summary>
-    private void Spend(string name, double below)
+    /// <summary>When mana is not below the share yet: 15 s against the dummy with the farm rotation, then the skills stop. False = without its skills.</summary>
+    private bool Spend(string name, double below)
     {
         if (Bot.Player.Mana < Bot.Player.MaxMana * below)
-            return;
-        StartRotation(name, farm: true);
+            return true;
+        if (!StartRotation(name, farm: true))
+            return false;
         var run = new PhaseRun();
         Fight(run, RegenDummy, 15, endAtDeath: true);
         Bot.Skills.Stop();
         Bot.Combat.CancelTarget();
+        return !run.SkillsFailed;
     }
 
     /// <summary>One measured step: <paramref name="tick"/> keeps the condition and says whether the time counts.</summary>

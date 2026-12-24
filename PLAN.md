@@ -351,15 +351,21 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      data (each with its report line). `class-accuracy`/`class-kpm` read the sampler's rooms (`--legacy-rooms` = the old ones; new `--farm --hard`, `--out-of-sample`).
      Frozen data of 2026-12-23: single target 5 % median, 9.9 % mean DPS error (108 fights; 7 / 11.4 % without ping); farm 9.7 / 18.2 % KPM error (413 rooms,
      14 more than 2x off, 279 too fast). Out of sample: farm 11.9 / 20.3 % KPM, hard 11.0 / 16.3 % DPS (89 classes).*
-   - **Sampler fix before the rerun (open):** in 18 phases the rotation stopped after one skill at most and only the auto attack went on; the progress file
-     says "done" because the stall check looks at damage only. Cause unknown: 16 of the 18 had deaths (102 of the 410 good farm rooms did), but whether a death stops the skills or the missing skills cause the deaths is open. To sample again after the fix:
-     `farm-trygve` Chaos Shaper, Chrono Assassin, Exalted Harbinger, Flame Dragon Warrior, Immortal Chronomancer, Yami no Ronin, and Arachnomancer (5 windows);
+   - **Sampler fix before the rerun (6.3 merged 2026-12-24, not installed; Core tests 101-103):** in 18 phases the rotation stopped after one skill at most and only the auto attack went on; the progress file
+     says "done" because the stall check looks at damage only. Cause found 2026-12-24 in Skua's source (`ScriptSkill.cs`; not reproduced live): `Skills.Stop()` waits only 2 cycles, but a `WaitForCooldown`
+     rotation can be blocked in its cooldown wait for about 10 s; the next `Start()` sees the old timer still "running" and does nothing, then the old one uses one skill and ends.
+     All 19 phases listed at first use `WaitForCooldown`, none of 396 `UseIfAvailable` phases failed; deaths are not the cause. Sampler 6.3 waits for the old timer's end, restarts dead skills in a fight and repeats these 22 phases.
+     The night run of 2026-12-24 added 3: `farm-revenant` ShadowStalker of Time, `farm-towerofdoom10` TimeKeeper, `farm-icestormunder` Vindicator Of They.
+     Before the rerun the bad phases must leave the live `gamedata.json` (a rerun merges into them). To sample again after the fix:
+     `farm-trygve` Chaos Shaper, Chrono Assassin, Exalted Harbinger, Flame Dragon Warrior, Immortal Chronomancer, Yami no Ronin, and Bard (no skills for about half of the time; Arachnomancer was fine);
      `farm-towerofdoom10` Chrono DataKnight, Dark Legendary Hero, Exalted Soul Cleaver, Hollowborn Vindicator, Legion SwordMaster Assassin, Lycan,
      Master Ranger, Mythic Elemental Warrior, Naval Commander; `farm-revenant` Phantasm Chronomancer, The Collector; `hard` Doom Metal Necro;
      ShadowStalker of Time all phases; the classes without sampler data that the user owns.
-   - **Next in the simulator (open):** the mana model (16 classes use under 80 % of their real skills on the dummy: The Collector 0.42, Legion Revenant 0.48,
+   - **Next in the simulator:** the mana model (handed to MoonLord, Opus, 2026-12-24; 16 classes use under 80 % of their real skills on the dummy: The Collector 0.42, Legion Revenant 0.48,
      Naval Commander 0.56; Scion of Flames in the farm rooms 0.19-0.35 of the real KPM); then deaths (rooms with deaths are 37 % off on average, others 12 %).
-   - **Collector (open):** 46 classes have no `StatsByProfile` in any sampler phase; the filter after a gear change drops the snapshots.
+   - **Collector (open, low priority):** 49 of 113 classes have no `StatsByProfile` in any sampler phase (all 49 have class-level stats). Likely cause (read in the code,
+     not tested): when the gear signature changes after the server's stat packet, `NoteGearContextLocked` waits for another full stat packet, which only the next equip brings.
+     *1.16.1 checked with the night run of 2026-12-24:* deaths are counted and private rooms recognized; 113 classes now have all 7 phases.
    - To look at with the first data: in icestormunder Blaze Binder, StoneCrusher, Lord of Order and Dragon of Time explain only 25-42 % of the HP lost.
 
 20. **Ping simulation (asked by the user 2026-12-16; MoonLord, Opus).** The simulator has no network delay; the user plays with about 300 ms.
