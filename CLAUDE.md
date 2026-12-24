@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|tiers|sharing|kpm|farm|range|ping|relic runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -107,7 +107,7 @@ dotnet run --project src\SkuaSim.UI
 - **Verify before parsing:** confirm real packet keys from `packet_schemas.json` samples (allowlist in
   `PacketSchemaSampler.ProtocolCommands`, plus the command census) before writing a parser, and build tests from
   those real anonymized samples, never from invented packets.
-- **`gamedata.json` is versioned** (`GameDatabase.CurrentSchemaVersion`, now 10). A schema change needs a migration step in
+- **`gamedata.json` is versioned** (`GameDatabase.CurrentSchemaVersion`, now 12). A schema change needs a migration step in
   `Storage/GameDatabaseMigrations.cs` (chained by `MigrateToCurrent`); the store writes a dated backup first, and a
   migration only deletes provably wrong records. Quest-gated denominators come from `CreditedKillsByActiveQuestSet` (v4; legacy `KillsByActiveQuestSet`) (never sum
   per-quest counts: a kill made with several required quests active must count once).
