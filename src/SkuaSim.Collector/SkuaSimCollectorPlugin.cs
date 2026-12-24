@@ -220,8 +220,18 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
 
     private void OnFlashCall(string name, object[] args)
     {
-        if (!IsCollectingActive() || args == null || args.Length == 0)
+        if (args == null || args.Length == 0)
             return;
+        if (!IsCollectingActive())
+        {
+            _packetsMissed = true;
+            return;
+        }
+        if (_packetsMissed)
+        {
+            _packetsMissed = false;
+            EnqueueWork(_engine.NotePacketsMissed);
+        }
 
         // This runs on the Flash thread, as the packet arrives: the worker may handle it later.
         var arrivalUtc = DateTime.UtcNow;
@@ -259,6 +269,8 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
             }
         }
     }
+
+    private bool _packetsMissed; // while paused; Flash thread only
 
     private void OnExtensionPacket(ExtensionPacketMessage message)
     {

@@ -130,6 +130,7 @@ public sealed partial class PacketCollectorEngine
                 return;
             _samplerStampUtc = stamp;
             _samplerLastReadUtc = now;
+            NoteAloneReadLocked(playerCount);
             if (SamplerInfoLocked(phase) is { } read)
             {
                 read.MarkedReads++;

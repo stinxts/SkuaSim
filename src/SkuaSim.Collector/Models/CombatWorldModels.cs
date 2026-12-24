@@ -242,6 +242,10 @@ public sealed class MonsterCombatDetail
     /// </summary>
     public Tally Intervals { get; set; } = new(128);
     public long IntervalMsSum { get; set; }
+
+    /// <summary>v12: the part of <see cref="Intervals"/> with nobody else in the room from one swing to the next.</summary>
+    public Tally SoloIntervals { get; set; } = new(128);
+    public long SoloIntervalMsSum { get; set; }
     public Tally Swings { get; set; } = new(12);          // per animation
     public Tally TargetsPerSwing { get; set; } = new(24);
 
@@ -250,6 +254,12 @@ public sealed class MonsterCombatDetail
 
     /// <summary>Key "target|animation"; target = own level band ("L91-100"), "L?" or <see cref="OtherTarget"/>.</summary>
     public Dictionary<string, MonsterHitBucket> Hits { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// v12: <see cref="MonsterHitBucket.HitsByCai"/> over all own buckets, hits taken while alone in the room only: the defense
+    /// that the average hit of <see cref="CapturedMonster.SoloCombat"/> met (allies' buffs change <c>$cai</c>).
+    /// </summary>
+    public Tally SoloHitsByCai { get; set; } = new(32);
     public Tally OwnDotTicks { get; set; } = new(96);
     public Tally OtherDotTicks { get; set; } = new(96);
 
@@ -276,10 +286,13 @@ public sealed class MonsterCombatDetail
         Behave = o.Behave ?? Behave;
         Intervals.Merge(o.Intervals);
         IntervalMsSum += o.IntervalMsSum;
+        SoloIntervals.Merge(o.SoloIntervals);
+        SoloIntervalMsSum += o.SoloIntervalMsSum;
         Swings.Merge(o.Swings);
         TargetsPerSwing.Merge(o.TargetsPerSwing);
         CastMs.Merge(o.CastMs);
         CapturedCombatWorld.MergeRows(Hits, o.Hits, MaxHitBuckets, (a, b) => a.Merge(b));
+        SoloHitsByCai.Merge(o.SoloHitsByCai);
         OwnDotTicks.Merge(o.OwnDotTicks);
         OtherDotTicks.Merge(o.OtherDotTicks);
         OwnKills += o.OwnKills;
