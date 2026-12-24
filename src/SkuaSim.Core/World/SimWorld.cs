@@ -1541,17 +1541,22 @@ public sealed partial class SimWorld
         gap <= 10 ? 1.0 : Math.Max(0.05, 1.0 - 0.1 * (gap - 10));
 
     /// <summary>
-    /// Respawn delay: scenario "world.monsterRespawnSeconds" (when set) > this spawn's measured average > the
-    /// monster's measured average > median of all measured monsters (synthesized) > official 3-5 s (synthesized).
+    /// Respawn delay: scenario "world.monsterRespawnSeconds" (when set) > measured alone in the room, this spawn, then the monster > the
+    /// averages of all measurements in the same order (<see cref="Data.GameDataCatalog.RespawnOf"/>) > median of all measured monsters (synthesized) > official 3-5 s (synthesized).
     /// </summary>
     private long ResolveRespawnMs(SimMonster monster)
     {
         if (Rules.MonsterRespawnSeconds is { } forced)
+        {
+            NoteMonsterData("respawn", "scenario", monster.Name);
             return (long)Math.Round(Math.Max(1, forced) * 1000);
-        if (monster.Spawn?.Respawn is { Samples: > 0 } spawnRespawn && spawnRespawn.AverageMs > 0)
-            return (long)Math.Round(spawnRespawn.AverageMs);
-        if (monster.Data?.Respawn is { Samples: > 0 } monsterRespawn && monsterRespawn.AverageMs > 0)
-            return (long)Math.Round(monsterRespawn.AverageMs);
+        }
+        if (Data.GameDataCatalog.RespawnOf(monster.Spawn, monster.Data) is { } captured)
+        {
+            NoteMonsterData("respawn", captured.Source, monster.Name);
+            return (long)Math.Round(captured.Ms);
+        }
+        NoteMonsterData("respawn", "estimated", monster.Name);
 
         var key = $"respawn:{monster.Name.ToLowerInvariant()}";
         var median = _ctx.Catalog.GlobalRespawnMedianMs;
@@ -2583,6 +2588,8 @@ public sealed partial class SimWorld
                 AuraTickDamage = AuraTickDamage,
                 AuraTickHealing = AuraTickHealing,
                 PlayerDodges = PlayerDodges,
+                PlayerAttacksTaken = PlayerAttacksTaken,
+                PlayerDamageTaken = PlayerDamageTaken,
                 TotalDamageDealt = TotalDamageDealt,
                 TotalHealingDone = TotalHealingDone,
                 Strength = CombatProfile?.Stats.Strength ?? 0,
@@ -2683,6 +2690,10 @@ public sealed class WorldSnapshot
     public long AuraTickDamage { get; init; }
     public long AuraTickHealing { get; init; }
     public long PlayerDodges { get; init; }
+
+    /// <summary>Monster attacks at the player, avoided ones too, and the HP they took.</summary>
+    public long PlayerAttacksTaken { get; init; }
+    public long PlayerDamageTaken { get; init; }
     public long TotalDamageDealt { get; init; }
     public long TotalHealingDone { get; init; }
     public int Strength { get; init; }

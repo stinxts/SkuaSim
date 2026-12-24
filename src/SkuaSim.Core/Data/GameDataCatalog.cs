@@ -26,7 +26,7 @@ public sealed class ItemInfo
 /// <summary>
 /// Read-only game knowledge: the collector database (gamedata.json) plus Skua's QuestData.json.
 /// </summary>
-public sealed class GameDataCatalog
+public sealed partial class GameDataCatalog
 {
     private readonly Dictionary<int, ItemInfo> _itemsById = new();
     private readonly Dictionary<string, ItemInfo> _itemsByName = new(StringComparer.OrdinalIgnoreCase);
@@ -227,9 +227,7 @@ public sealed class GameDataCatalog
         {
             if (mon.Respawn is { Samples: > 0 } respawn)
                 respawnAverages.Add(respawn.AverageMs);
-            var c = mon.Combat;
-            if (mon.WeaponDps > 0 && mon.Level > 0 && c != null && c.Hits + c.Crits >= 10 && c.AverageDamage > 0)
-                _damageCalibration.Add((mon.Level, c.AverageDamage / mon.WeaponDps, c.AverageAttackIntervalMs));
+            CalibrateAttacks(mon);
 
             if (!string.IsNullOrWhiteSpace(mon.Name))
             {
@@ -249,7 +247,7 @@ public sealed class GameDataCatalog
         GlobalRespawnMedianMs = Median(respawnAverages);
     }
 
-    private readonly List<(int Level, double HitPerWeaponDps, double IntervalMs)> _damageCalibration = new();
+    private readonly List<(int Level, double HitPerWeaponDps)> _damageCalibration = new();
 
     /// <summary>Median of the per-monster average respawn delays measured by the collector (0 when none).</summary>
     public double GlobalRespawnMedianMs { get; private set; }
@@ -260,17 +258,15 @@ public sealed class GameDataCatalog
     /// <summary>
     /// Estimates average hit damage and attack interval for a monster with no combat data from its wDPS, using
     /// measured monsters of a similar level (observed hit / wDPS ratio is level-dependent: ~2-3 at low levels,
-    /// ~0.6-0.9 at 65+). Null when there is no calibration data. Results are estimates (report them as synthesized).
+    /// ~0.6-0.9 at 65+). The hit is before the character's own defense, like the captured ones (<see cref="AttacksOf"/>). Null when there is no calibration data. Results are estimates (report them as synthesized).
     /// </summary>
     public (double AverageHit, double IntervalMs, int BasedOn)? EstimateMonsterDamage(int level, int weaponDps)
     {
         if (weaponDps <= 0 || level <= 0 || _damageCalibration.Count == 0)
             return null;
-        var near = _damageCalibration.Where(p => Math.Abs(p.Level - level) <= 10).ToList();
-        if (near.Count < 3)
-            near = _damageCalibration.OrderBy(p => Math.Abs(p.Level - level)).ThenBy(p => p.Level).Take(5).ToList();
+        var near = NearLevel(_damageCalibration, p => p.Level, level);
         var ratio = Median(near.Select(p => p.HitPerWeaponDps).ToList());
-        var interval = Median(near.Where(p => p.IntervalMs > 0).Select(p => p.IntervalMs).ToList());
+        var interval = EstimateAttackIntervalMs(level);
         return (Math.Max(1, ratio * weaponDps), interval > 0 ? interval : 2000, near.Count);
     }
 

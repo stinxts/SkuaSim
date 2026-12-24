@@ -284,7 +284,7 @@ internal static class SamplerViewTests
         var farm = ClassAccuracy.CompareFarm(db, dir, runner);
         var row = farm.Rows.Single();
         var fights = room.Value.Fights;
-        Assert(row.Class == name && row.Room == "trygve r3" && row.FromSampler && Math.Abs(row.Real.Kpm - fights.Fights * 6.0 / fights.Windows * 170 / 180) < 1e-9 && row.Sim.Kpm > 0,
+        Assert(row.Class == name && row.Room == "trygve r3" && row.FromSampler && Math.Abs(row.Real.Kpm - fights.Fights * 6.0 / (fights.Windows * SamplerView.TimeOverWindows(phase))) < 1e-9 && row.Sim.Kpm > 0,
             $"Only the sampler's fought room counts: {row}");
         Assert(farm.Gaps!.NoData.SequenceEqual(["Zz Legacy"]) && farm.LeftOut.Count == 0, "A class without sampler data is listed, its legacy rooms are not used");
         var report = ClassAccuracy.FarmReport(farm);

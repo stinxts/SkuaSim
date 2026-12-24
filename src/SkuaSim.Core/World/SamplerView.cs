@@ -103,6 +103,24 @@ public sealed class SamplerView
         return new SamplerView(view, [.. chosen.Select(p => p.Key)]);
     }
 
+    /// <summary>What the mark of a farm or hard phase covers besides the fight: joining the room (10.0-11.4 s in the runs of 2026-12-24).</summary>
+    private const double JoinSeconds = 10.5;
+
+    /// <summary>Without the marked time: the last unfinished window of a phase of 180 s is never stored (17 of 18), but its kills are.</summary>
+    private const double LongerThanWindows = 180.0 / 170;
+
+    /// <summary>
+    /// The fight's real length over the 10-second windows stored of it. A window that a death or the end cuts short is never stored, but the
+    /// kills in it are. The length is the marked time without joining the room; deaths and the way back are part of it, as in the simulator.
+    /// </summary>
+    public static double TimeOverWindows(CapturedClassProfile? phase)
+    {
+        var windows = (phase?.BenchRooms ?? []).Values.Sum(r => r.Fights.Windows) * 10.0;
+        if (phase?.SamplerInfo is not { MarkedMs: > 0 } info || windows <= 0)
+            return LongerThanWindows;
+        return Math.Max(1, (info.MarkedMs / 1000.0 - Math.Max(1, info.Runs) * JoinSeconds) / windows);
+    }
+
     /// <summary>The class's fight phases where the skills did not run although they did in others: unusable, to be sampled again.</summary>
     public static IReadOnlyList<string> StoppedPhases(CapturedClassProfile? cls)
     {

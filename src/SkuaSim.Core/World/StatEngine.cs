@@ -100,6 +100,8 @@ public sealed class ComputedCombatProfile
     public required double LifestealRatio { get; init; }
     /// <summary>Class and cape together; below 0 when the character takes more damage.</summary>
     public required double DamageReduction { get; init; }
+    /// <summary>How the class took the monsters' attacks in the class sampler; its values are already in the dodge, max HP and <see cref="DamageReduction"/>. Null without sampler data that fits the character.</summary>
+    public MeasuredClassDefense? Defense { get; init; }
     /// <summary>True when <see cref="DamageReduction"/> was captured with the class passives on, so they must not count again.</summary>
     public bool ReductionIncludesPassives { get; init; }
     /// <summary>HP per captured Health Vamp proc; 0 without the proc on the weapon.</summary>
@@ -180,6 +182,12 @@ public static class StatEngine
 
     /// <summary>What a cape enhancement adds to the share of damage taken (Penitence −25 %, Avarice +35 %), also as the server sends it.</summary>
     internal static double CapeDamageTaken(int pattern) => pattern switch { 29 => -0.25, 12 => 0.35, _ => 0 };
+
+    /// <summary>What a weapon with Lacerate (proc 7) does to the monsters' attacks: their hit chance, and their haste as less damage.</summary>
+    internal const double LacerateDodge = 0.10, LacerateDamageTaken = 1.0 / 1.10;
+
+    /// <summary>The stats under the buff of a Valiance weapon (proc 9).</summary>
+    internal static PrimaryStats Valiance(PrimaryStats s) => new(s.Str * 1.30, s.End * 1.30, s.Dex * 1.30, s.Int * 1.30, s.Wis * 1.30, s.Lck * 1.15);
 
     /// <summary>Base HP before Endurance, rounded as the client's getBaseHPByLevel (360 at Lv 1 -> 2,000 at Lv 100).</summary>
     public static double BaseHealthForLevel(int level) => CoreStatRatings.BaseHp(level);
@@ -319,19 +327,14 @@ public static class StatEngine
                     break;
                 case 7: // Lacerate: 2nd skill (2 s cooldown), target -10% Hit Chance and -10% Haste for 15 s (kept up)
                     procDpsFactor *= 1.10;
-                    bonusDodge += 0.10;
-                    incomingDamageMultiplier *= 1.0 / 1.10;
+                    bonusDodge += LacerateDodge;
+                    incomingDamageMultiplier *= LacerateDamageTaken;
                     break;
                 case 8: // Smite: 5th skill (15 s cooldown), 500% hybrid damage
                     procDpsFactor *= 1.14;
                     break;
                 case 9: // Valiance: auto attack, 15 s cooldown, 20 s buff (always up): x1.3 STR/INT/DEX/WIS/END, x1.15 LCK
-                    str *= 1.30;
-                    intl *= 1.30;
-                    end *= 1.30;
-                    dex *= 1.30;
-                    wis *= 1.30;
-                    lck *= 1.15;
+                    (str, end, dex, intl, wis, lck) = Valiance(new(str, end, dex, intl, wis, lck));
                     break;
                 case 10: // Arcana's Concerto: 50% on auto attack, 50% hybrid damage, target -2% resistances per stack (11)
                     procDpsFactor *= 1.22;
@@ -511,6 +514,17 @@ public static class StatEngine
         var restingTaken = MeasuredClassDamage.RestingDamageTaken(classData, rank);
         var totalDr = (restingTaken is { } taken ? 1 - taken : measured != null ? 0 : archetype.DamageReduction) + forgeDrBonus;
 
+        // What really happened to the class in the sampler's rooms comes before all of that, scaled to this character's gear and level.
+        var defense = dataSource is { FromSampler: true } ? MeasuredClassDefense.Of(sampler, catalog, category.Category) : null;
+        if (defense?.DodgeWith(evasion) is { } dodge)
+            evasion = (float)dodge;
+        if (defense?.DamageTakenWith(-forgeDrBonus) is { } share)
+            totalDr = 1 - share;
+        if (defense?.EnduranceHealth is { } health)
+            computedMaxHp = Math.Max(100, CoreStatRatings.MaxHp(lvl, iEnd * health));
+        if (defense != null)
+            dataSource = dataSource! with { Description = dataSource.Description + "; " + defense.Describe() };
+
         // Captured Health Vamp procs heal one by one instead of as a share of all damage.
         var healthVampHeal = weapon is { ProcID: 4 } && measured?.Procs.Any(p => p.Id == "p4") == true
             ? MeasuredClassDamage.HealthVampHeal(MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, 1))
@@ -542,7 +556,8 @@ public static class StatEngine
             CombatHealPerSecond = combatHealPerSec,
             LifestealRatio = lifestealRatio,
             DamageReduction = totalDr,
-            ReductionIncludesPassives = restingTaken != null,
+            ReductionIncludesPassives = restingTaken != null || defense?.DamageTaken != null,
+            Defense = defense,
             HealthVampHeal = healthVampHeal,
             IncomingDamageMultiplier = incomingDamageMultiplier,
             StatModel = CoreStatRatings.ToStatModel(category.Category),

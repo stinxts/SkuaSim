@@ -27,9 +27,60 @@ internal static class CoreTests
             throw new Exception("Assertion failed: " + message);
     }
 
+    /// <summary>
+    /// A suite that was killed leaves its folder (up to 900 MB) behind: removes this suite's own folders that nobody wrote to for 24 hours,
+    /// by their exact name. What cannot be deleted stays.
+    /// </summary>
+    private static void DeleteAbandonedTempFolders()
+    {
+        try
+        {
+            foreach (var folder in new DirectoryInfo(Path.GetTempPath()).EnumerateDirectories("skuasim_core_test_*").ToList())
+                try
+                {
+                    if (System.Text.RegularExpressions.Regex.IsMatch(folder.Name, @"\Askuasim_core_test_[0-9a-f]{32}\z") && folder.LinkTarget == null &&
+                        folder.CreationTimeUtc < DateTime.UtcNow.AddHours(-24) && folder.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-24))
+                        folder.Delete(recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>111. Only this suite's own folders older than 24 hours go: not a fresh one (a run beside this one), nor one with another name.</summary>
+    private static void TestAbandonedTempFolders()
+    {
+        Console.WriteLine("111. Testing the cleanup of abandoned temp folders...");
+        string Folder(string name, int hoursOld)
+        {
+            var folder = Path.Combine(Path.GetTempPath(), name);
+            Directory.CreateDirectory(Path.Combine(folder, "sub"));
+            File.WriteAllText(Path.Combine(folder, "sub", "data.json"), "{}");
+            Directory.SetCreationTimeUtc(folder, DateTime.UtcNow.AddHours(-hoursOld));
+            Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddHours(-hoursOld));
+            return folder;
+        }
+        string old = Folder($"skuasim_core_test_{Guid.NewGuid():N}", 25), fresh = Folder($"skuasim_core_test_{Guid.NewGuid():N}", 23), other = Folder($"skuasim_core_test_{Guid.NewGuid():N}_kept", 25);
+        try
+        {
+            DeleteAbandonedTempFolders();
+            Assert(!Directory.Exists(old), "A folder of 25 hours must go");
+            Assert(File.Exists(Path.Combine(fresh, "sub", "data.json")), "A folder of 23 hours must stay whole");
+            Assert(File.Exists(Path.Combine(other, "sub", "data.json")), "A folder with another name must stay whole");
+        }
+        finally
+        {
+            foreach (var folder in new[] { old, fresh, other })
+                if (Directory.Exists(folder))
+                    Directory.Delete(folder, recursive: true);
+        }
+        Console.WriteLine("   OK: only the old folder of the suite is gone");
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static int RunAll(SkuaInstallation installation)
     {
+        DeleteAbandonedTempFolders();
         var tempDir = Path.Combine(Path.GetTempPath(), $"skuasim_core_test_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         var startDir = Directory.GetCurrentDirectory();
@@ -107,6 +158,22 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "solomonsters") // solo monster data before the mixed totals (109), with the older tests of monster attacks
+            {
+                SoloMonsterDataTests.Run(installation, tempDir);
+                TestEventDrivenCombat(runner, tempDir);
+                MeasuredSustainTests.Run(installation, tempDir);
+                return 0;
+            }
+
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "defense") // how a class takes monster attacks (110), across processes (13) and the cleanup of old folders (111)
+            {
+                ClassDefenseTests.Run(installation, tempDir);
+                TestCrossProcessDeterminism(tempDir);
+                TestAbandonedTempFolders();
+                return 0;
+            }
+
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
             TestSessionPauseResumeAndLiveSnapshot(runner, tempDir);
@@ -171,6 +238,9 @@ internal static class CoreTests
             SkillExecutorTests.Run(installation, tempDir);
             SkillHasteTests.Run(installation, tempDir);
             KillDelayTests.Run(installation, tempDir);
+            SoloMonsterDataTests.Run(installation, tempDir);
+            ClassDefenseTests.Run(installation, tempDir);
+            TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
@@ -4022,7 +4092,8 @@ internal static class CoreTests
             $"gold={fs.Gold}",
             $"hp={fs.Health}",
             $"monIds={string.Join(",", fs.MapMonsters.Select(m => $"{m.MapId}:{m.MonId}:{m.Hp}"))}",
-            $"factions={string.Join(",", fs.Factions.Select(f => $"{f.Id}:{f.TotalRep}"))}"));
+            $"factions={string.Join(",", fs.Factions.Select(f => $"{f.Id}:{f.TotalRep}"))}",
+            $"defense={ClassDefenseTests.Fingerprint(installation, workDir)}"));
         return report.Outcome == SimulationOutcome.Completed ? 0 : 1;
     }
 

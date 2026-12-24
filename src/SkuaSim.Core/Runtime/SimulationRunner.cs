@@ -558,6 +558,7 @@ public sealed class SimulationRunner
                 : null,
             CalendarBoosts = ctx.World.CalendarBoostLog.ToList(),
             ClassData = [.. ctx.World.ClassDataLog.Select(l => new ClassDataLine(l.Class, l.Source.FromSampler, l.Source.Description))],
+            MonsterData = [.. ctx.World.MonsterDataLog.Select(kv => new MonsterDataLine(kv.Key.Quantity, kv.Key.Source, [.. kv.Value]))],
             ServersInfo = ctx.ServersUsed ? ctx.ServersInfo : null
         };
     }

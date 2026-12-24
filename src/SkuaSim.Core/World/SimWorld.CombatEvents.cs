@@ -317,7 +317,7 @@ public sealed partial class SimWorld
                 return;
 
             var (avgDamage, interval) = MonsterAttackProfile(monster);
-            ApplyMonsterRetaliationDamage(avgDamage);
+            ApplyMonsterRetaliationDamage(avgDamage, MonsterMissChance(monster));
             monster.NextAttackMs = Now + interval;
             if (Health <= 0)
             {
@@ -328,52 +328,73 @@ public sealed partial class SimWorld
         }
     }
 
-    /// <summary>Fewest captured hits with a known <c>$cai</c> before they correct a monster's average hit.</summary>
-    private const int MinKnownTakenHits = 50;
-
     /// <summary>
-    /// The captured hits were already reduced by the defense of the characters they landed on. Where the Collector kept that
-    /// (<c>$cai</c> at each hit, 1.11.0 and later), this factor undoes it; 1 otherwise.
+    /// Average hit and attack interval of a monster, each by itself: captured (<see cref="Data.GameDataCatalog.AttacksOf"/>, solo data first),
+    /// else estimated from similar monsters, else assumed.
     /// </summary>
-    private double UnmitigatedFactor(SimMonster monster)
-    {
-        if (monster.Data is not { } data || _ctx.Catalog.Captured.CombatWorld?.Monsters.GetValueOrDefault(data.Key) is not { } detail)
-            return 1;
-        long hits = 0;
-        double taken = 0;
-        foreach (var bucket in detail.Hits.Values)
-            foreach (var (key, count) in bucket.HitsByCai.Counts)
-                if (double.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var cai))
-                {
-                    hits += count;
-                    taken += count * Math.Max(CoreStatRatings.DamageTakenFloor, cai);
-                }
-        return hits >= MinKnownTakenHits ? hits / taken : 1;
-    }
-
-    /// <summary>Average hit and attack interval of a monster: captured, else estimated from similar monsters, else assumed.</summary>
     private (int AvgDamage, int IntervalMs) MonsterAttackProfile(SimMonster monster)
     {
-        var combat = monster.Data?.Combat;
-        if (combat != null && combat.Hits + combat.Crits > 0)
-            return ((int)Math.Max(1, combat.AverageDamage * UnmitigatedFactor(monster)),
-                combat.AverageAttackIntervalMs > 0 ? (int)combat.AverageAttackIntervalMs : 2000);
+        var captured = monster.Data is { } data ? _ctx.Catalog.AttacksOf(data) : null;
+        NoteMonsterData("average hit", captured?.AverageHit != null ? captured.HitSource : "estimated", monster.Name);
+        NoteMonsterData("attack interval", captured?.IntervalMs != null ? captured.IntervalSource : "estimated", monster.Name);
 
-        int avgDamage, interval;
-        if (_ctx.Catalog.EstimateMonsterDamage(monster.Level, monster.WeaponDps) is { } estimate)
+        var estimate = captured?.AverageHit == null ? _ctx.Catalog.EstimateMonsterDamage(monster.Level, monster.WeaponDps) : null;
+        var interval = (int)Math.Round(captured?.IntervalMs ?? estimate?.IntervalMs ?? 0);
+        if (interval <= 0 && captured?.AverageHit != null)
+            interval = (int)Math.Round(_ctx.Catalog.EstimateAttackIntervalMs(monster.Level));
+        if (interval <= 0)
+            interval = 2000;
+        var key = $"combat:{monster.Name.ToLowerInvariant()}";
+        if (captured?.AverageHit is { } hit)
         {
-            avgDamage = (int)Math.Max(1, Math.Round(estimate.AverageHit));
-            interval = (int)Math.Round(estimate.IntervalMs);
-            Trace.Synthesize($"combat:{monster.Name.ToLowerInvariant()}", $"Monster '{monster.Name}' has no captured combat data: estimated {avgDamage} damage every {interval} ms from its wDPS {monster.WeaponDps} and {estimate.BasedOn} measured monster(s) of similar level.");
+            if (captured.IntervalMs == null)
+                Trace.Synthesize(key, $"Monster '{monster.Name}' has captured hits but no attack interval: assuming one attack every {interval} ms, like measured monsters of similar level.");
+            return ((int)Math.Max(1, hit), interval);
+        }
+
+        int avgDamage;
+        if (estimate is { } similar)
+        {
+            avgDamage = (int)Math.Max(1, Math.Round(similar.AverageHit));
+            Trace.Synthesize(key, $"Monster '{monster.Name}' has no captured hits: estimated {avgDamage} damage every {interval} ms from its wDPS {monster.WeaponDps} and {similar.BasedOn} measured monster(s) of similar level.");
         }
         else
         {
             avgDamage = Math.Max(15, Math.Max(1, monster.Level) * 5);
-            interval = 2000;
-            Trace.Synthesize($"combat:{monster.Name.ToLowerInvariant()}", $"Monster '{monster.Name}' has no captured combat data: assuming {avgDamage} damage every {interval} ms.");
+            Trace.Synthesize(key, $"Monster '{monster.Name}' has no captured hits: assuming {avgDamage} damage every {interval} ms.");
         }
-        // Captured intervals in the 2026-11-24 snapshot run from 1,648 ms to 21,108 ms (median 5,785 ms); a
-        // non-positive estimate falls back to the same 2,000 ms default as a captured monster without intervals.
-        return (avgDamage, interval > 0 ? interval : 2000);
+        return (avgDamage, interval);
+    }
+
+    /// <summary>The share of the monster's attacks that miss by themselves: captured, else the usual share of the captured monsters.</summary>
+    private double MonsterMissChance(SimMonster monster)
+    {
+        if (_ctx.Scenario.Player is { DamagePerSecond: not null, MaxHealth: not null }) // the plain fight without avoided attacks
+            return 0;
+        if (monster.Data is { } data && _ctx.Catalog.MissOf(data) is { } captured)
+        {
+            NoteMonsterData("miss chance", captured.Source, monster.Name);
+            return captured.Chance;
+        }
+        if (_ctx.Catalog.EstimateMissChance() is not { } usual)
+            return 0;
+        NoteMonsterData("miss chance", "estimated", monster.Name);
+        Trace.Synthesize($"miss:{monster.Name.ToLowerInvariant()}", string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Monster '{monster.Name}' has too few captured attacks to know how often they miss: assuming {usual:P0}, like the captured monsters."));
+        return usual;
+    }
+
+    /// <summary>
+    /// For the report: which data gave a quantity of which monsters. Solo and mixed totals are both captured, so only the estimates are
+    /// also reported as synthesized (by the code that makes them).
+    /// </summary>
+    public SortedDictionary<(string Quantity, string Source), SortedSet<string>> MonsterDataLog { get; } =
+        new(Comparer<(string Quantity, string Source)>.Create((a, b) => string.CompareOrdinal(a.Quantity, b.Quantity) is not 0 and var c ? c : string.CompareOrdinal(a.Source, b.Source)));
+
+    private void NoteMonsterData(string quantity, string source, string monster)
+    {
+        if (!MonsterDataLog.TryGetValue((quantity, source), out var names))
+            MonsterDataLog[(quantity, source)] = names = new(StringComparer.Ordinal);
+        names.Add(monster);
     }
 }
