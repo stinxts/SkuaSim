@@ -369,7 +369,13 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
    - **User decision 2026-12-24: approximate AQW by slowing the simulator down.** 100 % precision is not possible, so the remaining gap (the simulator is too fast) is
      closed with a delay taken from the captured data, no longer by looking for every cause. This replaces the "no tuning factor" rule.
    - **Respawn is measured on mixed data (found by the user 2026-12-24):** `Spawns[].Respawn` adds army and solo kills. In the four farm rooms the totals say 2.33-2.54 s, the data
-     since 2026-12-19 (mostly the solo sampler) 2.14-2.17 s. The delay is calibrated with the solo value. Open: a Collector split of respawn by players in the room, and other maps.
+     since 2026-12-19 (mostly the solo sampler) 2.14-2.17 s. The delay is calibrated with the solo value. The Collector split came with schema 12 (1.17.0): `SoloRespawn`, `SoloCombat`, `SoloIntervals`, `SoloHitsByCai`.
+   - **Kill delay, done 2026-12-24 (MoonLord):** when the player's target dies, his attacks and all cooldowns stand still for 200 ms (a plain pause changes nothing: the cooldowns
+     hide it). Farm KPM error 8.6 / 17.0 % -> 6.8 / 15.4 % (median / mean, 413 rooms), too fast 315 -> 244; single target unchanged. Check on the 21 farm phases sampled again on 2026-12-24, which the
+     fit never saw: median ratio 1.05 -> 1.00, error 5.7 / 13.2 % -> 4.6 / 11.0 %. Rejected: a delay per killed monster, 250-300 ms (flat, worse in the fast rooms), slower cooldowns for 3-6 s
+     (slightly better, two numbers). Not explained by it: Legion SwordMaster Assassin 1.78, Master Ranger 1.49 (towerofdoom10), ShadowStalker of Time 1.25 (revenant).
+   - **Next: the simulator prefers solo monster data** (respawn, attack interval, hits), then the delay is checked again, then the deaths stage (max HP first: Doom Metal Necro 3,220 against 6,880).
+     Monster attack intervals still come from `Combat.AverageAttackIntervalMs`, which holds the time dead and waiting for the respawn (Frost Spirit 7.2 s, real about 2.5 s), so monsters hit too rarely.
    - **Collector (open, low priority):** 49 of 113 classes have no `StatsByProfile` in any sampler phase (all 49 have class-level stats). Likely cause (read in the code,
      not tested): when the gear signature changes after the server's stat packet, `NoteGearContextLocked` waits for another full stat packet, which only the next equip brings.
      *1.16.1 checked with the night run of 2026-12-24:* deaths are counted and private rooms recognized; 113 classes now have all 7 phases.
