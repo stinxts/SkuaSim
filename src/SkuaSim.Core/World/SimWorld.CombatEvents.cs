@@ -204,6 +204,12 @@ public sealed partial class SimWorld
             return true; // captured, and it never deals damage itself
 
         var targets = sentTo ?? TargetsOf(slot, target);
+        if (measured.MoreTargets is { } aura && aura.Slot == slot)
+        {
+            _moreTargetsUntilMs = Now + aura.DurationMs;
+            Trace.Synthesize("target-aura", $"Skill {slot}'s text gives an aura that lets the damaging skills reach up to {aura.Targets} monsters. The simulator starts it at every use of the skill, " +
+                "also when the text asks for another skill before it.");
+        }
 
         var landed = false;
         var targetsHit = 0;

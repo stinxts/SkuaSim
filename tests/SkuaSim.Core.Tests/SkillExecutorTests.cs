@@ -19,7 +19,8 @@ internal static class SkillExecutorTests
         var dir = Path.Combine(tempDir, "skillexecutor");
         Directory.CreateDirectory(dir);
 
-        long[] Fight(string name, string mode, int timeout, string skills, int firstCooldownMs = 3000, int monsterHp = 100_000_000)
+        double damage = 0;
+        long[] Fight(string name, string mode, int timeout, string skills, int firstCooldownMs = 3000, int monsterHp = 100_000_000, string? firstText = null)
         {
             var script = Path.Combine(dir, name + ".cs");
             File.WriteAllText(script, $$"""
@@ -43,7 +44,7 @@ internal static class SkillExecutorTests
             var rotations = Path.Combine(dir, name + ".json");
             File.WriteAllText(rotations, $$"""{ "Bencher": { "Base": { "skillUseMode": "{{mode}}", "skillTimeout": {{timeout}}, "skills": [ {{skills}} ] } } }""");
             var data = Path.Combine(dir, name + "_gamedata.json");
-            File.WriteAllText(data, JsonSerializer.Serialize(Data(firstCooldownMs)));
+            File.WriteAllText(data, JsonSerializer.Serialize(Data(firstCooldownMs, firstText)));
 
             ItemSetup Worn(string item, string category, int? id = null) => new()
             { Name = item, Category = category, Id = id, Equipped = true, EnhancementLevel = 100, EnhancementPatternID = 9 };
@@ -64,7 +65,8 @@ internal static class SkillExecutorTests
                 }
             });
             Assert(report.FinalState != null, $"The {name} fight must finish: {report.ExceptionText}");
-            return report.FinalState!.SkillUses;
+            damage = report.FinalState!.TotalDamageDealt;
+            return report.FinalState.SkillUses;
         }
 
         // The first poll of an entry on cooldown must not repeat it: Naval Commander's 3 [Wait] | 4 | 2 | 1 uses all four equally often in the game.
@@ -80,10 +82,22 @@ internal static class SkillExecutorTests
         // Every monster dies from one auto attack, long before the 3 s of the Wait rule: the wait goes on and the next monster gets the skill.
         var over = Fight("OverTargets", "UseIfAvailable", 100, """{ "skillId": 1, "rules": [ { "type": "Wait", "timeout": 3000 } ] }""", monsterHp: 50);
         Assert(over[0] >= 10 && over[1] >= 5, $"A wait must outlive the target: {over[1]} uses in {over[0]} auto attacks");
+
+        // 104. Scion of Flames: tgtMax is 1, but an aura of one skill lets every damaging skill reach 3 monsters (2.8 per use in its farm rooms).
+        const string Rotation = """{ "skillId": 1 }, { "skillId": 2 }""";
+        var single = Fight("OneTarget", "UseIfAvailable", 100, Rotation);
+        var singleDamage = damage;
+        var aura = Fight("ThreeTargets", "UseIfAvailable", 100, Rotation, firstText: "Applies Transcending Flames for 20 seconds, causing your damaging skills to target up to 3 foes and Flame of Citrinitas to target up to 6 allies.");
+        double PerSkill(double total, long[] uses) => (total - 100 * uses[0]) / (uses[1] + uses[2]);
+        var ratio = PerSkill(damage, aura) / PerSkill(singleDamage, single);
+        Assert(ratio is > 2.6 and < 3.2, $"104. The aura must let the skills hit three monsters, the auto attack one: {ratio:0.00} times the damage");
+        Fight("AllyText", "UseIfAvailable", 100, Rotation, firstText: "For 20 seconds, Flame of Citrinitas can target up to 6 allies.");
+        Assert(damage == singleDamage, "104. A text about allies must not add targets");
+
         Console.WriteLine($"   OK: in turn {wait[1]}/{wait[2]}, given up {given[1]}/{given[2]}, no limit {patient[1]}/{patient[2]}, over targets {over[1]} uses");
     }
 
-    private static GameDatabase Data(int firstCooldownMs)
+    private static GameDatabase Data(int firstCooldownMs, string? firstText)
     {
         CapturedSkillUseStats Uses(long damage) => new() { Uses = 100, Results = 100, Hits = 100, HitDamageSum = 100 * damage };
         var cls = new CapturedClassProfile
@@ -92,7 +106,7 @@ internal static class SkillExecutorTests
             Skills =
             [
                 new() { Slot = 0, SkillID = 1, Name = "Swing", Type = "aa", Ref = "aa", Damage = 1, CooldownMs = 2000, Auto = true, TargetType = "h", MaxTargets = 1 },
-                new() { Slot = 1, SkillID = 2, Name = "First", Type = "p", Ref = "a1", Damage = 1, CooldownMs = firstCooldownMs, TargetType = "h", MaxTargets = 1 },
+                new() { Slot = 1, SkillID = 2, Name = "First", Description = firstText ?? "", Type = "p", Ref = "a1", Damage = 1, CooldownMs = firstCooldownMs, TargetType = "h", MaxTargets = 1 },
                 new() { Slot = 2, SkillID = 3, Name = "Second", Type = "p", Ref = "a2", Damage = 1, CooldownMs = 3000, TargetType = "h", MaxTargets = 1 }
             ]
         };

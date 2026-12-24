@@ -129,6 +129,9 @@ public sealed partial class MeasuredClassDamage
     /// </summary>
     public required double? Haste { get; init; }
 
+    /// <summary>The class's aura that lets its damaging skills reach more monsters; null without one.</summary>
+    public required TargetAura? MoreTargets { get; init; }
+
     /// <summary>
     /// The least haste that the captured skill uses prove: a skill used every t ms on average has a cooldown of at most t, so the haste
     /// is at least <c>1 - t / base cooldown</c>. The auto attack can be slower than its own cooldown (ArchFiend: every 1.5 s, while its
@@ -321,6 +324,7 @@ public sealed partial class MeasuredClassDamage
                 Sustain = ClassSustain.Find(captured, set, candidates, killFree, tier, characterPower, Source, magic),
                 // The haste is read from the same cooldown, so a wrong cooldown makes it wrong too.
                 Haste = autoInterval == null ? MeasureHaste(wider, hasteSources, tier, gearHaste, skills, paceSources) : null,
+                MoreTargets = TargetAuraOf(captured),
                 SkillHaste = MeasureSkillHaste(hasteSources, tier, gearHaste, skills),
                 AutoIntervalMs = autoInterval,
                 PaceSources = paceSources,
