@@ -96,6 +96,9 @@ public sealed partial class MeasuredClassDamage
     /// <summary>Fewest direct uses a set of buckets needs before it is trusted.</summary>
     public const int MinUses = 40;
 
+    /// <summary>Fewest intervals of a slot for <see cref="SkillHaste"/>. Fewer than <see cref="MinUses"/> is enough: the cooldown is a hard lower limit of each one.</summary>
+    public const int MinSkillIntervals = 20;
+
     /// <summary>Fewest uses of one slot; below it the slot falls back to the next wider set of buckets.</summary>
     public const int MinSlotUses = 5;
 
@@ -125,6 +128,14 @@ public sealed partial class MeasuredClassDamage
     /// automatic or no bucket has enough 10-second windows; the modelled haste then applies.
     /// </summary>
     public required double? Haste { get; init; }
+
+    /// <summary>
+    /// The least haste that the captured skill uses prove: a skill used every t ms on average has a cooldown of at most t, so the haste
+    /// is at least <c>1 - t / base cooldown</c>. The auto attack can be slower than its own cooldown (ArchFiend: every 1.5 s, while its
+    /// skills need 46 % haste), so <see cref="Haste"/> alone would slow the skills down; and a class without an automatic slot 0
+    /// (Scion of Flames) has no other measured haste. Null without enough intervals.
+    /// </summary>
+    public required double? SkillHaste { get; init; }
 
     /// <summary>
     /// The real time between two auto attacks (ms) when the captured cooldown cannot explain it; null otherwise. See
@@ -225,7 +236,8 @@ public sealed partial class MeasuredClassDamage
                     : sig.Split(':')[0] == weaponPattern ? 3
                     : 4;
                 candidates.Add((tier, combat, power));
-                hasteSources.Add((tier, combat, of.StatsByProfile?.GetValueOrDefault(own) is not { } stats ? gearHaste : CoreStatRatings.Apply(category, capturedLevel,
+                // The same enhancements give the same haste: a difference would only be the auras in the captured stat snapshot, which the pace already holds.
+                hasteSources.Add((tier, combat, own == statKey || of.StatsByProfile?.GetValueOrDefault(own) is not { } stats ? gearHaste : CoreStatRatings.Apply(category, capturedLevel,
                     new PrimaryStats(stats.Strength, stats.Endurance, stats.Dexterity, stats.Intellect, stats.Wisdom, stats.Luck)).Haste));
             }
             if (candidates.Where(c => RotationRan(c.Combat)).Sum(c => DirectUses(c.Combat)) >= MinUses)
@@ -309,6 +321,7 @@ public sealed partial class MeasuredClassDamage
                 Sustain = ClassSustain.Find(captured, set, candidates, killFree, tier, characterPower, Source, magic),
                 // The haste is read from the same cooldown, so a wrong cooldown makes it wrong too.
                 Haste = autoInterval == null ? MeasureHaste(wider, hasteSources, tier, gearHaste, skills, paceSources) : null,
+                SkillHaste = MeasureSkillHaste(hasteSources, tier, gearHaste, skills),
                 AutoIntervalMs = autoInterval,
                 PaceSources = paceSources,
                 Scaled = tier >= 2,
@@ -370,6 +383,30 @@ public sealed partial class MeasuredClassDamage
             return null;
         pace.Add((captured.SkillCombat, 1));
         return Math.Clamp(1 - sum / count / cooldown, 0, CoreStatRatings.HasteCap);
+    }
+
+    /// <summary>
+    /// <see cref="SkillHaste"/>: the best bound of the slots, from the kill-free buckets of the nearest gear. A bound above the haste cap is
+    /// no haste (a cooldown reset or a wrong cooldown), so that slot tells nothing.
+    /// </summary>
+    private static double? MeasureSkillHaste(List<(int Tier, CapturedSkillCombat Combat, double GearHaste)> sources, int firstTier, double gearHaste, IReadOnlyList<SkillInfo> skills)
+    {
+        for (var tier = firstTier; tier <= 4; tier++)
+        {
+            double? best = null;
+            foreach (var (_, combat, bucketHaste) in sources.Where(s => s.Tier <= tier && WithoutKills(s.Combat)))
+                for (var i = 0; i < Math.Min(Slots, skills.Count); i++)
+                {
+                    if (skills[i].Auto || skills[i].Cooldown <= 0 || combat.ByActRef.GetValueOrDefault(Ref(i)) is not { IntervalSamples: >= MinSkillIntervals } uses)
+                        continue;
+                    var least = 1 - (double)uses.IntervalSumMs / uses.IntervalSamples / skills[i].Cooldown;
+                    if (least > 0 && least <= CoreStatRatings.HasteCap)
+                        best = Math.Max(best ?? 0, Math.Clamp(least + gearHaste - bucketHaste, 0, CoreStatRatings.HasteCap));
+                }
+            if (best != null)
+                return best;
+        }
+        return null;
     }
 
     /// <summary>

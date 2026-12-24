@@ -317,7 +317,11 @@ public sealed class SkillsApi : ApiBase
 {
     public SkillsApi(SimContext ctx) : base(ctx) { }
 
-    public int SkillTimeout { get; set; } = -1;
+    public int SkillTimeout
+    {
+        get => World.SkillTimeout;
+        set { lock (World.Sync) World.SkillTimeout = value; }
+    }
     public int SkillInterval
     {
         get => World.SkillIntervalMs;

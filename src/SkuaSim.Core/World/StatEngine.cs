@@ -84,11 +84,12 @@ public sealed class ScenarioStatsPreview
 
 /// <summary>
 /// One phase of the class sampler scaled to the character: its damage and healing. <paramref name="MonsterHp"/>: the HP of the monsters it was
-/// measured on. The mana comes from all phases together (<see cref="ComputedCombatProfile.MeasuredMana"/>): a gain is stored against the hit's
-/// damage, so it does not depend on the fight, and one phase of five minutes is too short for it (with it 25 of 105 classes used less than
-/// 80 % of their real skills against the dummy, with all phases 16).
+/// measured on. The mana gains come from all phases together (<see cref="ComputedCombatProfile.MeasuredMana"/>): a gain is stored against the
+/// hit's damage, so it does not depend on the fight, and one phase of five minutes is too short for it. <paramref name="ManaCostFactors"/>: the
+/// average Mana Consumption (<c>$cmc</c>) at each slot's casts, which does depend on it: the auras behind it end with short fights (Frostval
+/// Barbarian pays 0.41 of its costs against the dummy and all of them in the farm rooms). Null for a slot with too few casts.
 /// </summary>
-public sealed record MeasuredFight(string Phase, MeasuredClassDamage Damage, double MonsterHp);
+public sealed record MeasuredFight(string Phase, MeasuredClassDamage Damage, double MonsterHp, IReadOnlyList<double?> ManaCostFactors);
 
 public sealed class ComputedCombatProfile
 {
@@ -492,7 +493,7 @@ public static class StatEngine
         {
             foreach (var (phase, profile, hp) in sampler!.Fights)
                 if (Measured(profile, sampler.Profile, sampler.Steady) is { } damage)
-                    fights.Add(new(phase, damage, hp));
+                    fights.Add(new(phase, damage, hp, MeasuredClassMana.CostFactors(profile)));
             // The longest fight stands for the class outside a fight (DPS estimate, attack pace).
             measured = fights.MaxBy(f => f.MonsterHp)?.Damage ?? measured;
         }

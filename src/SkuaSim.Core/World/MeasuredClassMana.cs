@@ -15,19 +15,32 @@ namespace SkuaSim.Core.World;
 /// crits about 1.5 times that). A straight line per skill, hits and crits apart, covers both: of 523 skill and hit kinds, 27 keep
 /// a median error above 3 mana.
 /// </para>
+/// <para>
+/// The class sampler hits with one fixed-damage weapon (2026-12-23 data), so a proportional gain is one constant value there and looks
+/// like a fixed one, and a large gain often fills the pool, where the server's value no longer tells how much it was: LightCaster's skill 1
+/// has 262 hits of 5 mana and 3 crits of 30, not 7.5. <see cref="IsProportional"/> tells the two families apart by the whole class, and
+/// <see cref="FillGaps"/> gives a kind of hit without own data the class's law, mana = K x damage / own max HP, 1.5 K for a crit.
+/// Where a class has both kinds, K of its hits and of its crits agree (Mage 22/22, ArchFiend 22/23, Classic Dragonlord 31/32).
+/// </para>
 /// </summary>
-public sealed class MeasuredClassMana
+public sealed partial class MeasuredClassMana
 {
     /// <summary>
     /// Mana of one landed hit: <c>Flat + PerOwnHealth × (damage / own max HP)</c>, the ratio kept inside the captured range.
     /// </summary>
     public readonly record struct Gain(double Flat, double PerOwnHealth, double MinRatio, double MaxRatio)
     {
+        /// <summary>Every monster hit gives it (a class with damage-proportional gains); else it counts once per use.</summary>
+        public bool PerTarget { get; init; } = PerOwnHealth > 0;
+
         public double For(double damage, double ownMaxHealth) =>
             Flat + (PerOwnHealth == 0 || ownMaxHealth <= 0 ? 0 : PerOwnHealth * Math.Clamp(damage / ownMaxHealth, MinRatio, MaxRatio));
 
+        /// <summary>In proportion to the damage, whatever it is.</summary>
+        public static Gain Proportional(double perOwnHealth, double flat = 0) => new(flat, perOwnHealth, 0, double.PositiveInfinity);
+
         /// <summary>A hit kind without own data: crits gave about 1.5 times a hit in both families.</summary>
-        public Gain Times(double factor) => new(Flat * factor, PerOwnHealth * factor, MinRatio, MaxRatio);
+        public Gain Times(double factor) => this with { Flat = Flat * factor, PerOwnHealth = PerOwnHealth * factor };
     }
 
     /// <summary>
@@ -38,6 +51,12 @@ public sealed class MeasuredClassMana
 
     /// <summary>Slots 0-4; null = the class was never seen using it with a known mana change.</summary>
     public required IReadOnlyList<Slot?> BySlot { get; init; }
+
+    /// <summary>
+    /// The own max HP behind the captured gains when the character's level, rank and enhancements were captured, else null. The computed max HP
+    /// lacks what a class's passives and auras add (Doom Metal Necro 6,880 in the game, 3,220 computed), which would double its gains.
+    /// </summary>
+    public required int? OwnMaxHealth { get; init; }
 
     /// <summary>
     /// Average mana per monster attack: the fixed gain per landed and per avoided one, weighted with the dodges seen in the real
@@ -80,10 +99,20 @@ public sealed class MeasuredClassMana
             return null;
 
         var slots = new Slot?[Slots];
+        var measures = new Measure?[Slots];
         for (var i = 0; i < Slots; i++)
             if (causes.TryGetValue(ManaCauses.CastPrefix + (i == 0 ? "aa" : "a" + i), out var bucket) &&
                 captured.Skills.FirstOrDefault(s => s.Slot == i) is { } skill)
-                slots[i] = Measure(bucket, skill.MpCost);
+                measures[i] = new Measure(bucket, skill.MpCost, Damages(captured, skill), FlatOnHit(skill.Description));
+        var key = ClassProfileKeys.CombatKey(level, rank, signature);
+        var ownGear = captured.CombatByProfile?.ContainsKey(key) == true;
+        var proportional = IsProportional(measures);
+        var classK = proportional ? ClassK(measures) : null;
+        var separate = causes.GetValueOrDefault(ManaCauses.Uotls)?.Histogram;
+        for (var i = 0; i < Slots; i++)
+            slots[i] = measures[i] is { } measure
+                ? FillGaps(measure, proportional, classK, ownGear, inOwnPacket: separate?.GetValueOrDefault(measure.FlatOnHit) >= MinSamples)
+                : null;
         if (slots[0] is null)
             return null;
 
@@ -91,7 +120,6 @@ public sealed class MeasuredClassMana
         var perHitTaken = taken == null ? 0 : FixedGain(taken.ByOwnHpRatio.Where(kv => kv.Key > 0).Select(kv => kv.Value));
         var perDodge = taken?.AllAvoided == null ? 0 : FixedGain([taken.AllAvoided]);
 
-        var key = ClassProfileKeys.CombatKey(level, rank, signature);
         if (captured.ManaByProfile?.GetValueOrDefault(key)?.ByCause is { } own && own.GetValueOrDefault(ManaCauses.CastPrefix + "aa")?.Samples >= MinOwnSamples)
         {
             causes = own;
@@ -109,12 +137,29 @@ public sealed class MeasuredClassMana
         return new MeasuredClassMana
         {
             BySlot = slots,
+            OwnMaxHealth = ownGear ? UsualMaxHealth(captured.Mana.ByCause.Values) : null,
             PerProc = captured.Mana.ByCause.Where(kv => kv.Key.StartsWith(ManaCauses.CastPrefix + "p", StringComparison.Ordinal) && kv.Value.Samples > 0)
-                .ToDictionary(kv => kv.Key[ManaCauses.CastPrefix.Length..], kv => kv.Value.DeltaSum / (double)kv.Value.Samples, StringComparer.Ordinal),
+                .ToDictionary(kv => kv.Key[ManaCauses.CastPrefix.Length..], kv => PerProcMana(captured, kv.Key[ManaCauses.CastPrefix.Length..], kv.Value), StringComparer.Ordinal),
             TicksPerUse = uses >= MinSamples ? Math.Max(0, ticks) / (double)uses : 0,
             PerMonsterAttack = dodged * perDodge + (1 - dodged) * perHitTaken
         };
     }
+
+    /// <summary>
+    /// Average mana of a weapon proc: its gain per hit and per crit, weighted with its results. The plain average of its changes also counts the
+    /// procs on a full pool as 0 (FireLord Summoner: 6 per hit and 26 per crit, 2.7 on average), so it is used only without enough hits.
+    /// </summary>
+    private static double PerProcMana(CapturedClassProfile captured, string proc, CapturedManaBucket bucket)
+    {
+        var (hits, crits) = (new Kind(bucket, 0, crit: false), new Kind(bucket, 0, crit: true));
+        return captured.SkillCombat?.ByActRef.GetValueOrDefault(proc) is { Results: > 0 } results && (hits.Line != null || crits.Line != null)
+            ? (results.Hits * (hits.Line != null ? hits.Mean : crits.Mean / CritOverHit) + results.Crits * (crits.Line != null ? crits.Mean : hits.Mean * CritOverHit)) / results.Results
+            : bucket.DeltaSum / (double)bucket.Samples;
+    }
+
+    private static int? UsualMaxHealth(IEnumerable<CapturedManaBucket> buckets) =>
+        buckets.SelectMany(b => b.HpRelTuples ?? []).Where(t => t.Length >= 5 && t[1] > 0).GroupBy(t => t[1])
+            .OrderByDescending(g => g.Count()).ThenBy(g => g.Key).FirstOrDefault()?.Key;
 
     /// <summary>
     /// The share of the cost paid with the character's gear. Only a skill with a fixed gain shows it in its mana changes; a
@@ -135,7 +180,118 @@ public sealed class MeasuredClassMana
         return Math.Clamp((gain - casts.DeltaSum / (double)casts.Samples) / cost, 0, 2);
     }
 
-    private static Slot? Measure(CapturedManaBucket bucket, int cost)
+    /// <summary>
+    /// The changes of one slot with their costs added back. <paramref name="damages"/>: it hits monsters. <paramref name="flatOnHit"/>: the
+    /// fixed mana its text gives.
+    /// </summary>
+    private sealed class Measure(CapturedManaBucket bucket, int cost, bool damages, int flatOnHit)
+    {
+        public CapturedManaBucket Bucket => bucket;
+        public int Cost => cost;
+        public bool Damages => damages;
+        public int FlatOnHit => flatOnHit;
+        public double CostFactor { get; } = AverageCostFactor(bucket);
+        public Kind Hits { get; } = new(bucket, cost, crit: false);
+        public Kind Crits { get; } = new(bucket, cost, crit: true);
+    }
+
+    /// <summary>The hits or the crits of a slot, with the damage of each: <see cref="Line"/> null with fewer than <see cref="MinSamples"/>.</summary>
+    private sealed class Kind
+    {
+        public Kind(CapturedManaBucket bucket, int cost, bool crit)
+        {
+            var samples = (bucket.HpRelTuples ?? []).Where(t => t.Length >= 5 && t[0] > 0 && t[1] > 0 && t[2] != 0 == crit)
+                .Select(t => (Ratio: t[0] / (double)t[1], Gain: t[3] + Math.Round(cost * (t[4] >= 0 ? t[4] / 1000.0 : 1)))).ToList();
+            Line = MeasuredClassMana.Line(samples);
+            if (Line == null)
+                return;
+            Ratio = samples.Average(s => s.Ratio);
+            Mean = Math.Max(0, Line is { PerOwnHealth: > 0 } ? samples.Average(s => s.Gain) : Line.Value.Flat); // the constant one, without the passive +3 of some samples
+            K = Mean / Ratio / (crit ? CritOverHit : 1);
+        }
+
+        public Gain? Line { get; }
+        public double Ratio { get; }
+        public double Mean { get; }
+
+        /// <summary>Mana of a hit worth the whole own HP (a crit's gain without its 1.5).</summary>
+        public double K { get; }
+    }
+
+    /// <summary>The slot landed a hit in the captured fights.</summary>
+    private static bool Damages(CapturedClassProfile captured, CapturedClassSkill skill) =>
+        captured.SkillCombat?.ByActRef.GetValueOrDefault(skill.Slot == 0 ? "aa" : "a" + skill.Slot) is { } use && use.Hits + use.Crits > 0;
+
+    /// <summary>"Recovers 15 mana on hit" (Legion Revenant, Arcana Invoker, Naval Commander's 5, Chaos Avenger's 60).</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"\brecovers? (\d+) mana (?:on|per) hit\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex FlatOnHitText();
+
+    internal static int FlatOnHit(string? text) =>
+        FlatOnHitText().Match(text ?? "") is { Success: true } match ? int.Parse(match.Groups[1].ValueSpan, System.Globalization.CultureInfo.InvariantCulture) : 0;
+
+    /// <summary>
+    /// Whether the class gains mana in proportion to its damage. A slot whose hits and crits both have data decides: a crit deals a multiple of
+    /// a hit's damage, so its mana grows with it, or stays at 1.5 times (the nearer of the two on a log scale). Without such a slot
+    /// the class is proportional when a skill gives mana and the slots agree better on K than on the mana itself (Dragon of Time gives 2 mana
+    /// on every hit of every skill).
+    /// </summary>
+    private static bool IsProportional(IReadOnlyList<Measure?> measures)
+    {
+        var known = measures.OfType<Measure>().ToList();
+        var both = known.Where(m => m.Hits.Mean > 0 && m.Crits.Mean > 0).ToList();
+        if (both.Count > 0)
+            return both.Count(m => m.Crits.Mean / m.Hits.Mean > CritOverHit * Math.Sqrt(m.Crits.Ratio / m.Hits.Ratio)) * 2 > both.Count;
+
+        if (!measures.Skip(1).Any(m => m != null && (m.Hits.Mean > 0 || m.Crits.Mean > 0)))
+            return false;
+        var gains = known.SelectMany(m => new[] { (m.Hits.K, Mana: m.Hits.Mean), (m.Crits.K, Mana: m.Crits.Mean / CritOverHit) }).Where(k => k.Mana > 0).ToList();
+        return gains.Count == 1 || gains.Max(g => g.K) / gains.Min(g => g.K) < gains.Max(g => g.Mana) / gains.Min(g => g.Mana);
+    }
+
+    /// <summary>K for a slot without own data: the middle one of the skills, else the auto attack's.</summary>
+    private static double? ClassK(IReadOnlyList<Measure?> measures)
+    {
+        List<double> Of(IEnumerable<Measure?> slots) => [.. slots.OfType<Measure>().SelectMany(m => new[] { m.Hits, m.Crits }).Where(k => k.Mean > 0).Select(k => k.K).Order()];
+        var known = Of(measures.Skip(1)) is { Count: > 0 } skills ? skills : Of(measures.Take(1));
+        return known.Count == 0 ? null : (known[(known.Count - 1) / 2] + known[known.Count / 2]) / 2;
+    }
+
+    /// <summary>
+    /// The gains of a slot. In a proportional class a constant gain is kept for the character it was captured with (<paramref name="ownGear"/>:
+    /// the server's own rounding is in it), for any other it is K x the damage; a kind without data takes the K of the other kind, and a damaging slot with neither the class's K plus the fixed mana of its text (Legion Revenant's auto attack: its
+    /// hits always fill the pool, so only its misses would be left to measure). Crits give 1.5 times both parts.
+    /// <paramref name="inOwnPacket"/>: the fixed mana of the text was seen in packets with nothing but the player's mana, apart from the cast
+    /// (Arcana Invoker's skill 2: 185 uses that change nothing and 183 packets of +15, crits included).
+    /// </summary>
+    private static Slot? FillGaps(Measure m, bool proportional, double? classK, bool ownGear, bool inOwnPacket)
+    {
+        if (m is { FlatOnHit: > 0, Hits.Mean: 0, Crits.Mean: 0 } && inOwnPacket && !proportional)
+            return new Slot(new Gain(m.FlatOnHit, 0, 0, 0), new Gain(m.FlatOnHit, 0, 0, 0), 0, m.CostFactor);
+        if (!proportional)
+            return m.Hits.Line != null || m.Crits.Line != null
+                ? new Slot(m.Hits.Line ?? m.Crits.Line!.Value.Times(1 / CritOverHit), m.Crits.Line ?? m.Hits.Line!.Value.Times(CritOverHit), 0, m.CostFactor)
+                : PerCast(m.Bucket, m.Cost, m.CostFactor);
+
+        if (m.Hits.Line == null && m.Crits.Line == null)
+            return m.Damages && classK is { } k
+                ? new Slot(Gain.Proportional(k, m.FlatOnHit), Gain.Proportional(k * CritOverHit, m.FlatOnHit * CritOverHit), 0, m.CostFactor)
+                : PerCast(m.Bucket, m.Cost, m.CostFactor);
+
+        Gain Of(Kind own, Kind other, double factor) =>
+            own.Line is not { } line ? Gain.Proportional(other.K * factor)
+            : line.PerOwnHealth > 0 || ownGear ? line with { PerTarget = true }
+            : Gain.Proportional(own.K * factor);
+        return new Slot(Of(m.Hits, m.Crits, 1), Of(m.Crits, m.Hits, CritOverHit), 0, m.CostFactor);
+    }
+
+    /// <summary>Per slot 0-4, the average Mana Consumption at its casts; null with fewer than <see cref="MinSamples"/>.</summary>
+    public static IReadOnlyList<double?> CostFactors(CapturedClassProfile captured) =>
+    [
+        .. Enumerable.Range(0, Slots).Select(i => captured.Mana?.ByCause.GetValueOrDefault(ManaCauses.CastPrefix + (i == 0 ? "aa" : "a" + i)) is { } bucket &&
+            bucket.Context?.ByManaConsumption.Values.Sum(c => c.Samples) >= MinSamples ? AverageCostFactor(bucket) : (double?)null)
+    ];
+
+    private static double AverageCostFactor(CapturedManaBucket bucket)
     {
         // $cmc at the casts; intervals from before the first $cmc of a session count as 1, like the client.
         double samples = 0, consumption = 0;
@@ -144,22 +300,14 @@ public sealed class MeasuredClassMana
             samples += cell.Samples;
             consumption += cell.Samples * (double.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var cmc) ? cmc : 1);
         }
-        var costFactor = samples > 0 ? consumption / samples : 1;
+        return samples > 0 ? consumption / samples : 1;
+    }
 
-        var hits = new List<(double Ratio, double Gain)>();
-        var crits = new List<(double Ratio, double Gain)>();
-        foreach (var t in bucket.HpRelTuples ?? [])
-            if (t.Length >= 5 && t[0] > 0 && t[1] > 0)
-                (t[2] != 0 ? crits : hits).Add((t[0] / (double)t[1], t[3] + Math.Round(cost * (t[4] >= 0 ? t[4] / 1000.0 : 1))));
-
-        var hit = Line(hits);
-        var crit = Line(crits);
-        if (hit != null || crit != null)
-            return new Slot(hit ?? crit!.Value.Times(1 / CritOverHit), crit ?? hit!.Value.Times(CritOverHit), 0, costFactor);
+    /// <summary>No damage to relate to: the usual change of one cast, else the average one. Null with too few samples.</summary>
+    private static Slot? PerCast(CapturedManaBucket bucket, int cost, double costFactor)
+    {
         if (bucket.Samples < MinSamples)
             return null;
-
-        // No damage to relate to: the usual change of one cast, else the average one.
         var mode = bucket.Histogram.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).FirstOrDefault();
         var change = mode.Value >= FixedShare * bucket.Samples ? mode.Key : bucket.DeltaSum / (double)bucket.Samples;
         return new Slot(null, null, change + cost * costFactor, costFactor);

@@ -91,6 +91,16 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "skills") // the skill executor and the captured mana only (36, 37, 54, 101-103)
+            {
+                TestRealCooldownsAndMana(runner, tempDir);
+                TestAutoAttackAfterSkillAurasAndRules(runner, tempDir);
+                MeasuredManaTests.Run(installation, tempDir);
+                SkillExecutorTests.Run(installation, tempDir);
+                SkillHasteTests.Run(installation, tempDir);
+                return 0;
+            }
+
             TestEndToEndAndDeterminism(runner, tempDir);
             TestCompileAndInspectScript(runner, tempDir);
             TestSessionPauseResumeAndLiveSnapshot(runner, tempDir);
@@ -152,6 +162,8 @@ internal static class CoreTests
             PingTests.Run(installation, tempDir);
             RelicOfChaosScriptTests.Run(installation, runner, tempDir);
             SamplerViewTests.Run(installation, runner, tempDir);
+            SkillExecutorTests.Run(installation, tempDir);
+            SkillHasteTests.Run(installation, tempDir);
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
             return 0;
