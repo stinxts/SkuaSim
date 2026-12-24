@@ -391,7 +391,7 @@ Not fixes (graphify artifacts): the 2,191 weakly connected nodes (DTO properties
 communities, and the 243 dangling / 25 self-loop edges from extraction.
 
 ## 4. Data and collection backlog
-- **Collector 1.16.1 (Calamitas, merged 2026-12-23; not installed or released):** own deaths counted by the fall of the own HP to 0
+- **Collector 1.16.1 (Calamitas, merged and installed 2026-12-23; not released):** own deaths counted by the fall of the own HP to 0
   (`playerDeath.userID` is never the own entity ID), the server's 5-digit private rooms (90000-99999) recognized, update check every
   4 hours instead of once a day. Collector tests 40-41. To confirm in the game: a sampler phase with a death.
 - **Next Collector batch:** `CharacterState.Deaths` files own deaths as `other`; find what `playerDeath.userID` is by recording only its
