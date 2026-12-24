@@ -35,10 +35,13 @@ dotnet run --project src\SkuaSim.UI
   6.5 % mean DPS error (each fight is the average of 5 fixed seeds, about 5-10 min per run).
 - **Kills per minute (KPM) is the main metric, DPS the second** (user decision 2026-12-16; `World/KpmTracker.cs`, `Runtime/SimulationReport.cs`).
   `skuasim class-kpm` prints the captured KPM and DPS per class (`Runtime/ClassKpmTable.cs`; shared kills left out). `skuasim class-accuracy --farm`
-  compares the sampler's farm rooms with the simulator in KPM (`Runtime/ClassAccuracy.Farm.cs`), `--farm --hard` the hard boss: farm 6.8 % median and
-  15.4 % mean error, 11 of 413 rooms more than 2x off, 244 too fast (same data). `--out-of-sample` hides the compared room: farm 9.0 / 17.2 %, hard 14.7 / 27.9 % KPM.
+  compares the sampler's farm rooms with the simulator in KPM (`Runtime/ClassAccuracy.Farm.cs`), `--farm --hard` the hard boss. **Judge by `--own-healing`** (the class heals itself and can die,
+  as in the real KPM; without it the room heals 100 % HP per second): farm 7.3 % median and 11.4 % mean error, 175 of 454 rooms too fast, 288 simulated deaths against about 235; hard 15.2 / 24.6 %.
+  `--out-of-sample` hides the compared room: farm 8.7 / 13.9 %, hard 15.5 / 29.2 %. Without `--own-healing`: 7.0 / 16.7 % and 14.3 / 23.2 % (data `data\reports\frozen-2026-12-24-solo`; deaths per 180 s,
+  the real ones counted from the sampler's progress file because Collector 1.16.0 counted none).
   The kill delay (`World/SimWorld.KillDelay.cs`, 200 ms, on by default; `world.killDelayMs`, `--kill-delay`) is calibrated on these farm rooms with the solo respawn of 2.15 s: attacks and cooldowns stand still after the target dies. Recheck it after any change to pace or respawn.
   The solo part of SkuaSim is based on solo data, monsters included (user decision 2026-12-24): never calibrate it on totals that hold army fights.
+  Monsters use solo data first (`Data/GameDataCatalog.MonsterData.cs`: respawn, attack interval, hit, misses). A sampler class takes damage as measured in its own phases (`World/MeasuredClassDefense.cs`: dodge, damage per landed hit, max HP).
   Judge a change by this one too. User decision 2026-12-24: no more chase for exact causes; the simulator is slowed down to come close to the real pace (PLAN item 19).
 - `skuasim bug-report <diagnostic.json>` runs a diagnostic made in Skua by `tools\skua\SkuaSim_Diagnostic.cs` and writes the
   filled `docs\BUG_REPORT_TEMPLATE.md` (`Runtime/BugReportWriter.cs`). Core test 26 runs that Skua script inside the

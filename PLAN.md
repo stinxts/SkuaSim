@@ -374,8 +374,11 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      hide it). Farm KPM error 8.6 / 17.0 % -> 6.8 / 15.4 % (median / mean, 413 rooms), too fast 315 -> 244; single target unchanged. Check on the 21 farm phases sampled again on 2026-12-24, which the
      fit never saw: median ratio 1.05 -> 1.00, error 5.7 / 13.2 % -> 4.6 / 11.0 %. Rejected: a delay per killed monster, 250-300 ms (flat, worse in the fast rooms), slower cooldowns for 3-6 s
      (slightly better, two numbers). Not explained by it: Legion SwordMaster Assassin 1.78, Master Ranger 1.49 (towerofdoom10), ShadowStalker of Time 1.25 (revenant).
-   - **Next: the simulator prefers solo monster data** (respawn, attack interval, hits), then the delay is checked again, then the deaths stage (max HP first: Doom Metal Necro 3,220 against 6,880).
-     Monster attack intervals still come from `Combat.AverageAttackIntervalMs`, which holds the time dead and waiting for the respawn (Frost Spirit 7.2 s, real about 2.5 s), so monsters hit too rarely.
+   - **Damage taken, done 2026-12-24 (MoonLord, two stages merged together):** respawn, attack interval, hit and misses of a monster come from solo data first; intervals from the swing histograms (the old averages held
+     the time dead, about 2.3 times too long); a sampler class dodges, takes damage and has max HP as measured in its own phases. Damage taken is now 1.05 x the real one. Farm with own healing: KPM error 7.2 / 14.4 % ->
+     7.3 / 11.4 %, deaths per 180 s 475 -> 288 (real about 235, counted from the sampler's progress file: Collector 1.16.0 counted none). Hard: 21.8 / 41.0 % -> 15.2 / 24.6 %, deaths 77 -> 10 (real 4). Real KPM now uses each
+     phase's marked time instead of a fixed 170/180. The main comparison is `--own-healing` from now on. The 200 ms delay was checked again and stays.
+   - **Next: healing of the classes (approved by the user 2026-12-24).** Necromancer, Legion DoomKnight, Exalted Soul Cleaver, Dragonslayer General and others heal nothing in the simulator but do in the game; Dragon of Time heals too little.
    - **Collector (open, low priority):** 49 of 113 classes have no `StatsByProfile` in any sampler phase (all 49 have class-level stats). Likely cause (read in the code,
      not tested): when the gear signature changes after the server's stat packet, `NoteGearContextLocked` waits for another full stat packet, which only the next equip brings.
      *1.16.1 checked with the night run of 2026-12-24:* deaths are counted and private rooms recognized; 113 classes now have all 7 phases.
