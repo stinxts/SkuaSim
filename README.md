@@ -274,6 +274,10 @@ In the UI, use the "CoreBots Settings (CBO)" section of the scenario editor (**L
 - Every run gets its own temporary options folder (and `%APPDATA%` stand-in), deleted afterwards, so scripts do not read or write your Skua options. A script that expects a file there finds nothing.
 - Skua options that have no effect in SkuaSim and were changed by the script are listed in the report.
 
+### No network, no changes to your Skua files
+
+A simulated script cannot reach the network: web requests, sockets, DNS, ping, mail and `Process.Start` fail at once, as on a PC without internet, and the report lists them under "Blocked network calls" (API and host only). Files it writes, moves or deletes in the Skua/VibeSkua folders go to a temporary copy of that run; the real files are still read. Not covered: reflection, `dynamic` objects, native code and third-party DLLs a script references, so this protects against ordinary scripts, not against hostile ones.
+
 ### 5. Run the Automated Test Suites
 ```powershell
 dotnet run --project tests\SkuaSim.Collector.Tests\SkuaSim.Collector.Tests.csproj

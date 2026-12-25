@@ -299,6 +299,13 @@ public sealed class ScriptCompiler
 
         var asmName = $"SkuaSimScript_{Sanitize(System.IO.Path.GetFileNameWithoutExtension(node.Path))}_{Hash(node.Source + string.Join(",", refs.Select(r => r.AssemblyName)))[..8]}";
         var compilation = CSharpCompilation.Create(asmName, new[] { _globalUsingsTree, tree }, metadata, _compilationOptions);
+        // No network and no writes in the Skua folders (Runtime/RunSandbox.cs).
+        var sandboxed = SandboxRewriter.Rewrite(compilation, tree);
+        if (sandboxed != tree)
+        {
+            compilation = compilation.ReplaceSyntaxTree(tree, sandboxed);
+            tree = sandboxed;
+        }
 
         using var pe = new MemoryStream();
         using var pdb = new MemoryStream();

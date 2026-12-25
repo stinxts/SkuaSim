@@ -46,6 +46,11 @@ public static class SimHooks
         set => _privateAppData.Value = value;
     }
 
+    /// <summary>The running script's sandbox (network refusals, file overlay), null outside a run.</summary>
+    public static RunSandbox? Sandbox => RunAppData is { } appData ? Sandboxes.GetOrAdd(appData, a => new RunSandbox(Path.Combine(a, "overlay"))) : null;
+
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RunSandbox> Sandboxes = new(StringComparer.OrdinalIgnoreCase);
+
     // A thread that did not inherit the run's context still never gets the user's folder while a simulation runs.
     private static string? RunAppData => _privateAppData.Value ?? (_source == null ? null : DetachedAppData);
 

@@ -14,6 +14,8 @@ namespace SkuaSim.Core.Runtime;
 
 public sealed class SimulationRunOptions
 {
+    /// <summary>Folders the script may read but not change, besides the Skua installation's (Runtime/RunSandbox.cs).</summary>
+    public IReadOnlyList<string> ProtectedDirectories { get; init; } = Array.Empty<string>();
     public required string ScriptPath { get; init; }
     public Scenario Scenario { get; init; } = new();
     public int? SeedOverride { get; init; }
@@ -84,7 +86,7 @@ public sealed class SimulationRunner
         var loadContext = new SimScriptLoadContext();
         var instProp = typeof(IScriptInterface).GetProperty(nameof(IScriptInterface.Instance), BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
         object? dummyBot = null;
-        using var folders = new ScriptFolders();
+        using var folders = new ScriptFolders(_installation.UserDataDirectory, _installation.ScriptsDirectory);
         var previousAppData = SkuaSim.Runtime.SimHooks.PrivateAppData;
         SkuaSim.Runtime.SimHooks.PrivateAppData = folders.AppData;
 
@@ -386,8 +388,10 @@ public sealed class SimulationRunner
         // (the first script seeds, in creation order) and DateTime.Now/Stopwatch fields read virtual time.
         // The run's private stand-in for %APPDATA%, with its CBO file when the scenario gives CoreBots settings. Set before
         // the script's first field initializer; it flows into the script thread and its flows.
-        using var folders = new ScriptFolders();
+        using var folders = new ScriptFolders(_installation.UserDataDirectory, _installation.ScriptsDirectory);
         trace.PrivateFolder = folders.AppData;
+        folders.Sandbox.Protect(options.ProtectedDirectories.ToArray());
+        folders.Sandbox.OnBlocked = call => trace.World($"Blocked network call: {call}");
         var previousAppData = SkuaSim.Runtime.SimHooks.PrivateAppData;
         SkuaSim.Runtime.SimHooks.PrivateAppData = folders.AppData;
         WriteCboFile(ctx, folders);
@@ -557,6 +561,7 @@ public sealed class SimulationRunner
             MissingUnlockItems = ctx.World.MissingUnlockItems(),
             EndScenario = ctx.World.ExportScenario(Path.GetFileNameWithoutExtension(scriptFullPath)),
             SynthesizedData = trace.Synthesized.Values.OrderBy(s => s.FirstVirtualMs).ToList(),
+            BlockedNetworkCalls = folders.Sandbox.BlockedCalls.ToList(),
             UnimplementedCalls = trace.Unimplemented.ToDictionary(k => k.Key, k => k.Value),
             TopApiCalls = trace.CallCounts.OrderByDescending(kv => kv.Value).Take(25).ToDictionary(k => k.Key, k => k.Value),
             ScriptLogs = trace.ScriptLog.ToList(),
