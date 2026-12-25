@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -36,8 +36,8 @@ dotnet run --project src\SkuaSim.UI
 - **Kills per minute (KPM) is the main metric, DPS the second** (user decision 2026-12-16; `World/KpmTracker.cs`, `Runtime/SimulationReport.cs`).
   `skuasim class-kpm` prints the captured KPM and DPS per class (`Runtime/ClassKpmTable.cs`; shared kills left out). `skuasim class-accuracy --farm`
   compares the sampler's farm rooms with the simulator in KPM (`Runtime/ClassAccuracy.Farm.cs`), `--farm --hard` the hard boss. **Judge by `--own-healing`** (the class heals itself and can die,
-  as in the real KPM; without it the room heals 100 % HP per second): farm 7.3 % median and 11.4 % mean error, 175 of 454 rooms too fast, 288 simulated deaths against about 235; hard 15.2 / 24.6 %.
-  `--out-of-sample` hides the compared room: farm 8.7 / 13.9 %, hard 15.5 / 29.2 %. Without `--own-healing`: 7.0 / 16.7 % and 14.3 / 23.2 % (data `data\reports\frozen-2026-12-24-solo`; deaths per 180 s,
+  as in the real KPM; without it the room heals 100 % HP per second): farm 6.8 % median and 10.8 % mean error, 188 of 454 rooms too fast, 253 simulated deaths against about 235; hard 14.3 / 22.4 %.
+  `--out-of-sample` hides the compared room: farm 8.7 / 12.8 %, hard 15.4 / 27.2 %. Without `--own-healing` (before the healing stage, not measured again): 7.0 / 16.7 % and 14.3 / 23.2 % (data `data\reports\frozen-2026-12-24-solo`; deaths per 180 s,
   the real ones counted from the sampler's progress file because Collector 1.16.0 counted none).
   The kill delay (`World/SimWorld.KillDelay.cs`, 200 ms, on by default; `world.killDelayMs`, `--kill-delay`) is calibrated on these farm rooms with the solo respawn of 2.15 s: attacks and cooldowns stand still after the target dies. Recheck it after any change to pace or respawn.
   The solo part of SkuaSim is based on solo data, monsters included (user decision 2026-12-24): never calibrate it on totals that hold army fights.
@@ -66,7 +66,7 @@ dotnet run --project src\SkuaSim.UI
   - `World/` — `SimWorld` (all game state and mechanics), `StatEngine` (AQW stat formulas). Combat is event-driven
     (`SimWorld.CombatEvents.cs`: one event per damage source with its own roll, the monster's own attack chain, same-ms
     events in a stable key order). A captured class deals its measured damage per skill (`MeasuredClassDamage.cs`, scaled to the
-    gear; its averages already include the class's own auras; weapon procs, DoT ticks and the weaker first hits run on their own: `MeasuredClassDamage.Variation.cs`, `SimWorld.MeasuredExtras.cs`) pays its mana costs with its captured mana gains (`MeasuredClassMana.cs`) and heals and pays HP costs as captured (`MeasuredClassDamage.Sustain.cs`, `MeasuredClassDamage.SkillTexts.cs`, `SimWorld.MeasuredSustain.cs`); any other class deals the invented class DPS split over the sources that fire (`SimWorld.AutoAttack.cs`:
+    gear; its averages already include the class's own auras; weapon procs, DoT ticks and the weaker first hits run on their own: `MeasuredClassDamage.Variation.cs`, `SimWorld.MeasuredExtras.cs`) pays its mana costs with its captured mana gains (`MeasuredClassMana.cs`) and heals and pays HP costs as captured (`MeasuredClassDamage.Sustain.cs`, `MeasuredClassDamage.SoloHealing.cs` (sampler classes: all phases together), `MeasuredClassDamage.SkillTexts.cs`, `SimWorld.MeasuredSustain.cs`); any other class deals the invented class DPS split over the sources that fire (`SimWorld.AutoAttack.cs`:
     auto attack loop, a non-automatic slot 0, the skill executor and the rotation loaded from Skua's
     (User)AdvancedSkills.json by `SkillRotation.cs`; a class with no known skill damage gets one class-level block).
   - `Scenarios/` — scenario JSON model + real AQW boost-gear and enhancement-unlock catalogs.
