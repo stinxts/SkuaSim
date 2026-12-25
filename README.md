@@ -309,7 +309,7 @@ dotnet run --project src\SkuaSim.Cli -- experiment scenarios\experiments\sandsea
 In a value, objects are merged, a list replaces the base's list, `"inventory+": [...]` adds to it, and `null` removes a field. A field the scenario
 does not have is an error, and so are two parts that set the same field. A run succeeds when the scenario's `asserts` pass, or without any when the script completed.
 
-- The table has one line per combination: runs, success rate, typical, best and worst virtual time, KPM, deaths. A difference that is not larger than it varies from seed to seed is marked **not decided**.
+- The table has one line per combination: runs, success rate, typical, best and worst virtual time, KPM, deaths. A difference that luck alone could explain (paired t-test over the seeds, 95 %) is marked **not decided**; more seeds decide smaller differences.
 - Failed runs are counted by cause, with a command that repeats one of them (`--only <combination> --seed <n> --timeline <file>`).
 - `step` drops clearly bad values after a few seeds and tests the best ones with more. It does not prove that its best is the best of all; the report says how many combinations were tested.
 - A line marked * rests on data the simulator made up; the report lists it.

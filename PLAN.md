@@ -107,8 +107,9 @@ Out of the plan: perfecting each class's DPS (only if stage 7 shows that it chan
 | Before 1: Skua's waits, wiki item data | Done 2026-12-25 (Core tests 117, 118) |
 | 1 | Done 2026-12-25 (Core test 119) |
 | 5, Collector part | Built 2026-12-25 (Collector 1.18.0, Collector test 47): fight recordings; not installed, not tried on a live client |
-| 2 | In work (MoonLord) |
-| 3, 4, 5, 6, 7, 8 | Planned |
+| 2 | Done 2026-12-25 (Core tests 120, 121) |
+| 3 | In work (MoonLord: coverage, confidence, all scripts; Calamitas: packet archives) |
+| 4, 5, 6, 7, 8 | Planned |
 
 Open points kept from before: a second elixir or tonic adds up today, and no wiki page tells whether it replaces the first; Skua's join fails
 in 92 of 209 logged joins on this PC, about 10 s each, and the simulator does not imitate that on its own; the relogin default differs from Skua

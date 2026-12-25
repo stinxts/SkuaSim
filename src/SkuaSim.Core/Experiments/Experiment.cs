@@ -94,10 +94,10 @@ public sealed class Experiment(ExperimentFile file, ExperimentRunner runner)
                 var choices = Enumerable.Range(0, file.Parts[part].Values.Count).Select(v => With(best, part, v)).ToList();
                 Ensure(choices, few);
                 var rows = choices.Select(Row).ToList();
-                // Against the best of these few seeds; twice the spread, because few seeds say little.
+                // Against the best of these few seeds; Stand asks for more when there are few.
                 var leader = rows.Order(Comparer<ExperimentRow>.Create((a, b) => Compare(a, b, few))).First();
                 foreach (var row in rows.Where(r => r.Runs.Count < all))
-                    row.Dropped = Stand(row, leader, few, spreads: 2) == Standing.Worse;
+                    row.Dropped = Stand(row, leader, few) == Standing.Worse;
                 Ensure(choices.Where(c => !Row(c).Dropped), all);
                 var top = rows.Where(r => !r.Dropped).Order(Comparer<ExperimentRow>.Create(Compare)).First().Combination.Choice;
                 moved |= !top.SequenceEqual(best);
@@ -171,10 +171,10 @@ public sealed class Experiment(ExperimentFile file, ExperimentRunner runner)
     }
 
     /// <summary>
-    /// The first goal in which the two differ decides, on the seeds both ran. A difference counts when its mean is larger than its own spread
-    /// from seed to seed (the standard deviation) times <paramref name="spreads"/>; one seed alone decides nothing.
+    /// The first goal in which the two differ decides, on the seeds both ran: a paired t-test at 95 %. Few seeds need a difference well above its
+    /// own spread from seed to seed, many seeds show a small one too; one seed alone decides nothing.
     /// </summary>
-    private Standing Stand(ExperimentRow row, ExperimentRow other, int seeds = int.MaxValue, double spreads = 1)
+    private Standing Stand(ExperimentRow row, ExperimentRow other, int seeds = int.MaxValue)
     {
         if (row == other)
             return Standing.Same;
@@ -197,8 +197,17 @@ public sealed class Experiment(ExperimentFile file, ExperimentRunner runner)
                 return Standing.NotDecided;
             var mean = differences.Average();
             var spread = Math.Sqrt(differences.Sum(d => (d - mean) * (d - mean)) / (differences.Count - 1));
-            return Math.Abs(mean) <= spread * spreads ? Standing.NotDecided : mean > 0 ? Standing.Better : Standing.Worse;
+            return Math.Abs(mean) <= T95(differences.Count - 1) * spread / Math.Sqrt(differences.Count) ? Standing.NotDecided : mean > 0 ? Standing.Better : Standing.Worse;
         }
         return Standing.Same;
     }
+
+    private static readonly double[] T95Table =
+    [
+        12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131,
+        2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042
+    ];
+
+    /// <summary>Student's t, two-sided 95 %; above 30 degrees of freedom the value of 30, a little on the careful side.</summary>
+    private static double T95(int degrees) => T95Table[Math.Min(degrees, T95Table.Length) - 1];
 }
