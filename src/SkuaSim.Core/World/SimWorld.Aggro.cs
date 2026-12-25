@@ -68,9 +68,10 @@ public sealed partial class SimWorld
     }
 
     /// <summary>Removes every aura and DoT from a monster; their ticks stop by themselves.</summary>
-    private static void ClearEffects(SimMonster monster)
+    private void ClearEffects(SimMonster monster)
     {
         monster.Auras.ClearAll();
+        Record.AurasRemoved(monster.Auras);
         monster.MeasuredDotUntilMs = -1;
         monster.MeasuredDotChain++;
     }

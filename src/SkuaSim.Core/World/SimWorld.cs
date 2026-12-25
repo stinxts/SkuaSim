@@ -620,6 +620,7 @@ public sealed partial class SimWorld
         {
             _recentQueries.TryGetValue(key, out var prev);
             _recentQueries[key] = (Now, Math.Max(quantity, prev.Time > Now - 20_000 ? prev.Quantity : 0), fromTemp || prev.FromTemp, !fromTemp || prev.FromInventory);
+            NoteWantedItem(key, name, id, _recentQueries[key].Quantity, fromTemp);
         }
     }
 
@@ -696,22 +697,28 @@ public sealed partial class SimWorld
                 if (existing.Quantity >= existing.MaxStack)
                 {
                     Trace.World($"{info.Name} is at max stack ({existing.MaxStack}); {reason} gave nothing.");
+                    RecordFailure("item", $"at max stack; {reason} gave nothing", info.Name);
                     return false;
                 }
                 existing.Quantity = Math.Min(existing.MaxStack, existing.Quantity + quantity);
                 Trace.World($"+{quantity} {info.Name} ({reason}) -> {existing.Quantity}");
+                RecordItem(info.Name, info.ID, quantity, reason);
+                ItemsGained(info.Name, info.ID);
                 return true;
             }
 
             if (Inventory.Count >= _ctx.Scenario.Player.InventorySlots)
             {
                 Trace.Warn($"Inventory full ({Inventory.Count}/{_ctx.Scenario.Player.InventorySlots}): could not add {info.Name} ({reason}).");
+                RecordFailure("item", $"inventory full ({reason})", info.Name);
                 return false;
             }
 
             var item = NewInventoryItem(info, quantity);
             Inventory.Add(item);
             Trace.World($"+{item.Quantity} {info.Name} ({reason}) -> {item.Quantity}");
+            RecordItem(info.Name, info.ID, item.Quantity, reason);
+            ItemsGained(info.Name, info.ID);
             return true;
         }
     }
@@ -725,6 +732,8 @@ public sealed partial class SimWorld
                 existing.Quantity = Math.Min(Math.Max(existing.MaxStack, 1), existing.Quantity + quantity);
             else
                 TempInventory.Add(NewItemBase(info, Math.Min(quantity, Math.Max(1, info.MaxStack))));
+            RecordItem(info.Name, info.ID, quantity, "temporary");
+            ItemsGained(info.Name, info.ID);
         }
     }
 
@@ -740,6 +749,7 @@ public sealed partial class SimWorld
                 t.Quantity -= quantity;
                 if (t.Quantity <= 0)
                     TempInventory.Remove(t);
+                RecordItem(t.Name, t.ID, -quantity, reason);
                 return true;
             }
 
@@ -754,6 +764,7 @@ public sealed partial class SimWorld
                     Trace.World($"{inv.Name} was equipped and is now gone.");
             }
             Trace.World($"-{quantity} {inv.Name} ({reason})");
+            RecordItem(inv.Name, inv.ID, -quantity, reason);
             return true;
         }
     }
@@ -781,6 +792,7 @@ public sealed partial class SimWorld
             if (item == null)
             {
                 Trace.World($"Equip failed: item #{id} is not in the inventory.");
+                RecordFailure("equip", "not in the inventory", $"#{id}");
                 return false;
             }
             EquipInternal(item, log: true);
@@ -810,6 +822,8 @@ public sealed partial class SimWorld
             TakeOverItemSlot(itemReadyMs);
         if (log)
             Trace.World($"Equipped {item.Name} ({item.CategoryString}).");
+        if (log)
+            Record.Add(new RunEvent(RunEventKind.Equip) { Item = item.Name, ItemId = item.ID });
     }
 
     public InventoryItem? CurrentClass
@@ -829,12 +843,14 @@ public sealed partial class SimWorld
             if (inv.Equipped)
             {
                 Trace.World($"Cannot bank {inv.Name}: it is equipped.");
+                RecordFailure("bank", "it is equipped", inv.Name);
                 return false;
             }
             var existing = Bank.FirstOrDefault(i => i.ID == id);
             if (existing == null && !inv.Coins && BankUsedSlots >= _ctx.Scenario.Player.BankSlots)
             {
                 Trace.Warn($"Bank full ({BankUsedSlots}/{_ctx.Scenario.Player.BankSlots}): could not bank {inv.Name}.");
+                RecordFailure("bank", "bank full", inv.Name);
                 return false;
             }
             Inventory.Remove(inv);
@@ -843,6 +859,7 @@ public sealed partial class SimWorld
             else
                 Bank.Add(inv);
             Trace.World($"Banked {inv.Name} x{inv.Quantity}.");
+            Record.Add(new RunEvent(RunEventKind.Bank) { Item = inv.Name, ItemId = id, Quantity = inv.Quantity });
             return true;
         }
     }
@@ -867,6 +884,7 @@ public sealed partial class SimWorld
             if (existing == null && Inventory.Count >= _ctx.Scenario.Player.InventorySlots)
             {
                 Trace.Warn($"Inventory full: could not unbank {bank.Name}.");
+                RecordFailure("unbank", "inventory full", bank.Name);
                 return false;
             }
             Bank.Remove(bank);
@@ -875,6 +893,8 @@ public sealed partial class SimWorld
             else
                 Inventory.Add(bank);
             Trace.World($"Unbanked {bank.Name} x{bank.Quantity}.");
+            Record.Add(new RunEvent(RunEventKind.Unbank) { Item = bank.Name, ItemId = id, Quantity = bank.Quantity });
+            ItemsGained(bank.Name, id);
             return true;
         }
     }
@@ -945,6 +965,10 @@ public sealed partial class SimWorld
             if (Map.Synthesized)
                 SynthesizedMapsVisited.Add(name);
             Trace.World($"Joined {name}-{RoomNumber} at {finalCell}/{finalPad} ({DescribeMapSource(Map)}, {Map.Monsters.Count} monsters, {Map.Cells.Count} cells)");
+            Record.Add(new RunEvent(RunEventKind.Map) { Map = name, Cell = finalCell });
+            if (MapLoaded)
+                Record.Add(new RunEvent(RunEventKind.MapLoaded) { Map = name });
+            LifeChanged();
         }
 
         void Loaded()
@@ -953,6 +977,8 @@ public sealed partial class SimWorld
             {
                 if (load != _mapLoads)
                     return; // another join or a logout came first
+                if (!MapLoaded)
+                    Record.Add(new RunEvent(RunEventKind.MapLoaded) { Map = name });
                 MapLoaded = true;
             }
             if (raiseEvents)
@@ -1163,6 +1189,7 @@ public sealed partial class SimWorld
                 });
                 nextMapId++;
             }
+            LifeChanged();
 
             // Remember it so re-joining this map spawns it again.
             if (!_ctx.ScriptMonsterHints.TryGetValue(Map.Name, out var hints))
@@ -1216,7 +1243,10 @@ public sealed partial class SimWorld
         LeaveCombatByMoving(); // the client does it for every moveToCell, also into the own cell
         if (!MapName.StartsWith("battleon", StringComparison.OrdinalIgnoreCase) || Eq(MapName, "battleontown"))
             BankWindowOpen = false; // moveToCell closes the menus, not in battleon (World.as 2881-2945)
+        if (!Eq(Cell, known))
+            Record.Add(new RunEvent(RunEventKind.Cell) { Map = MapName, Cell = known });
         Cell = known;
+        LifeChanged();
         Pad = string.IsNullOrWhiteSpace(pad) ? "Spawn" : pad;
         if (raiseEvents)
             _ctx.RaiseEvent("CellChanged", MapName, Cell, Pad);
@@ -1322,6 +1352,7 @@ public sealed partial class SimWorld
             if (startAutoAttack)
                 AutoAttacking = true;
             Target = monster;
+            NoteAttacked(monster);
             AddAggro(monster);
             if (!_combatTickerActive)
             {
@@ -1361,6 +1392,9 @@ public sealed partial class SimWorld
     {
         monster.HP = 0;
         monster.Deaths++;
+        LifeChanged();
+        WantedItemUnasked();
+        Record.Add(new RunEvent(RunEventKind.MonsterDeath) { Target = monster.Name, TargetId = monster.MapID, Cell = monster.Cell });
         DropAggro(monster); // the last one ends the combat in the same instant
         ClearEffects(monster);
         Kills++;
@@ -1390,8 +1424,11 @@ public sealed partial class SimWorld
             {
                 lock (Sync)
                 {
-                    if (Map == map)
-                        monster.HP = monster.MaxHP;
+                    if (Map != map)
+                        return;
+                    monster.HP = monster.MaxHP;
+                    LifeChanged();
+                    Record.Add(new RunEvent(RunEventKind.Respawn) { Target = monster.Name, TargetId = monster.MapID, Cell = monster.Cell });
                 }
             });
         }
@@ -1409,6 +1446,9 @@ public sealed partial class SimWorld
 
     private void OnPlayerDeath(SimMonster killer)
     {
+        Record.Death(killer.Name, MapName, Cell);
+        Record.Add(new RunEvent(RunEventKind.PlayerDeath) { Source = killer.Name, SourceId = killer.MapID, Target = RunEvent.Player, Map = MapName, Cell = Cell });
+        _killedBy = killer.Name;
         Health = 0;
         Target = null;
         AutoAttacking = false;
@@ -1418,6 +1458,7 @@ public sealed partial class SimWorld
         ResetRotation(); // AdvancedSkillProvider.OnPlayerDeath
         ResetStackRamp();
         SelfAuras.ClearTemporary();
+        Record.AurasRemoved(SelfAuras);
         RefreshAttributeBuff();
         ResetAreaRemoval();
         DeadUntilMs = Now + Math.Max(1, Rules.PlayerRespawnSeconds) * 1000L;
@@ -1432,6 +1473,7 @@ public sealed partial class SimWorld
                 Health = MaxHealth;
                 RefillMana();
                 Trace.World($"Player respawned at {SpawnCell}/{SpawnPad}.");
+                Record.Add(new RunEvent(RunEventKind.PlayerRespawn) { Target = RunEvent.Player, Map = MapName, Cell = SpawnCell });
                 if (!Eq(Cell, SpawnCell))
                     JumpInternal(SpawnCell, SpawnPad, raiseEvents: true);
             }
@@ -1599,6 +1641,7 @@ public sealed partial class SimWorld
                 RecalculateStats(healToFullOnIncrease: true);
             }
             Trace.World($"Level up! Reached Lv. {Level} (MaxHP {MaxHealth}, DPS {(int)CombatProfile.EffectiveDps}).");
+            Record.Add(new RunEvent(RunEventKind.LevelUp) { Quantity = Level });
         }
 
         XP = Level >= MaxLevel ? 0 : (int)Math.Min(int.MaxValue, pool);
@@ -1729,6 +1772,7 @@ public sealed partial class SimWorld
     private void GiveDrop(ItemInfo info, int quantity, string source)
     {
         DropsByItem[info.Name] = DropsByItem.GetValueOrDefault(info.Name) + quantity;
+        Record.Add(new RunEvent(RunEventKind.Drop) { Item = info.Name, ItemId = info.ID, Quantity = quantity, Reason = info.Temp ? "temporary" : "waits for the pickup" });
         if (info.Temp)
         {
             AddTemp(info, quantity);
@@ -1764,11 +1808,13 @@ public sealed partial class SimWorld
             if (Bank.Any(b => b.ID == drop.ID))
             {
                 SendServerString("warning", ServerMessageTexts.PickupInBank);
+                RecordFailure("pickup", ServerMessageTexts.PickupInBank, drop.Name);
                 return false;
             }
             if (Inventory.FirstOrDefault(i => i.ID == drop.ID) is { } owned && owned.Quantity >= owned.MaxStack)
             {
                 SendServerString("warning", ServerMessageTexts.PickupFullStack);
+                RecordFailure("pickup", ServerMessageTexts.PickupFullStack, drop.Name);
                 return false;
             }
             if (!AddToInventory(InfoOf(drop), drop.Quantity, "pickup"))
@@ -1788,6 +1834,7 @@ public sealed partial class SimWorld
             {
                 DropStack.Remove(drop);
                 Trace.World($"Rejected drop {drop.Name}.");
+                Record.Add(new RunEvent(RunEventKind.DropRejected) { Item = drop.Name, ItemId = drop.ID, Quantity = drop.Quantity });
             }
         }
     }
@@ -1811,6 +1858,7 @@ public sealed partial class SimWorld
                 if (captured.RequiredQuestIds.Count > 0 && !captured.RequiredQuestIds.Any(ActiveQuests.Contains))
                 {
                     Trace.World($"GetMapItem({mapItemId}) on '{MapName}' gave nothing: requires one of quest(s) {string.Join(", ", captured.RequiredQuestIds.OrderBy(q => q))} to be active.");
+                    RecordFailure("map item", "none of its quests is active", $"#{mapItemId}");
                     return;
                 }
                 foreach (var itemId in captured.GrantedItemIDs)
@@ -1827,6 +1875,7 @@ public sealed partial class SimWorld
             }
 
             Trace.Warn($"GetMapItem({mapItemId}) on '{MapName}': unknown map item and no item being farmed; nothing was given.");
+            RecordFailure("map item", "unknown", $"#{mapItemId}");
         }
     }
 
@@ -1990,7 +2039,10 @@ public sealed partial class SimWorld
             if (reason != null)
             {
                 if (log)
+                {
                     Trace.World($"Accept quest {id} ({q.Name}) failed: {reason}.");
+                    RecordFailure("quest accept", reason, quest: id);
+                }
                 return false;
             }
 
@@ -1998,6 +2050,9 @@ public sealed partial class SimWorld
             _questAcceptOrder[id] = ++_questAcceptCounter;
             QuestsAcceptedCount++;
             Trace.World($"Accepted quest {id} ({q.Name}).");
+            Record.Add(new RunEvent(RunEventKind.QuestAccept) { QuestId = id, Quest = q.Name });
+            QuestsChanged(id);
+            NoteQuestItems(id);
         }
         SendAcceptQuestResult(id);
         _ctx.RaiseEvent("QuestAccepted", id);
@@ -2036,6 +2091,7 @@ public sealed partial class SimWorld
             {
                 if (log)
                 {
+                    // Skua's registered quests ask without a log and look first; this is a turn-in the script asked for.
                     var reason = !ActiveQuests.Contains(id)
                         ? "quest not accepted"
                         : "missing " + string.Join(", ", q.Requirements
@@ -2045,6 +2101,7 @@ public sealed partial class SimWorld
                                 ? $"{r.Name} (in the bank; it must be in the inventory)"
                                 : $"{r.Name} (accept requirement)")));
                     Trace.World($"Complete quest {id} ({q.Name}) failed: {reason}.");
+                    RecordFailure("quest turn-in", reason, quest: id);
                 }
                 return false;
             }
@@ -2054,8 +2111,10 @@ public sealed partial class SimWorld
                 return false;
 
             var once = q.Once || !string.IsNullOrWhiteSpace(q.Field);
+            var turnedIn = 0;
             for (var n = 0; n == 0 || (n < turnIns && !once && CanComplete(id)); n++)
             {
+                turnedIn++;
                 foreach (var req in q.Requirements)
                     RemoveItem(req.Name, req.ID, Math.Max(1, req.Quantity), req.Temp, $"quest {id} turn-in");
 
@@ -2096,6 +2155,8 @@ public sealed partial class SimWorld
             if (!string.IsNullOrWhiteSpace(q.Field))
                 DailiesCompleted.Add(id);
             ActiveQuests.Remove(id);
+            Record.Add(new RunEvent(RunEventKind.QuestTurnIn) { QuestId = id, Quest = q.Name, Quantity = turnedIn });
+            QuestsChanged(id);
         }
         // Bot.Lite.ReacceptQuest is the client's "Reaccept Quest After Turn-In" (Game.as, ccqr): accept it again unless it
         // is a one-time quest; AcceptQuest refuses it when its requirements are not met.
@@ -2180,6 +2241,7 @@ public sealed partial class SimWorld
             CurrentShop = cached;
             BankWindowOpen = false;
             Trace.World($"Loaded shop {shopId} ({cached.Name}, {cached.Items.Count} items).");
+            Record.Add(new RunEvent(RunEventKind.Shop) { Item = cached.Name, ItemId = shopId });
             return cached;
         }
     }
@@ -2206,6 +2268,7 @@ public sealed partial class SimWorld
         int charItemId;
         int boughtId;
         int boughtQty;
+        string boughtName;
         string? serverRefusal = null;
         var faultShopItem = CurrentShop?.Items.FirstOrDefault(i => shopItemId > 0 ? i.ShopItemID == shopItemId : Matches(i, name, itemId));
         if (FaultRefuses("buy", faultShopItem?.Name ?? name ?? itemId?.ToString(),
@@ -2222,11 +2285,13 @@ public sealed partial class SimWorld
                 if (shop == null)
                 {
                     Trace.World($"BuyItem({name ?? itemId?.ToString()}) failed: no shop loaded.");
+                    RecordFailure("buy", "no shop loaded", name ?? $"#{itemId}");
                     return false;
                 }
                 if (!Rules.LenientShops)
                 {
                     Trace.World($"BuyItem({name ?? itemId?.ToString()}) failed: item not in shop {shop.ID}.");
+                    RecordFailure("buy", $"not in shop {shop.ID}", name ?? $"#{itemId}");
                     return false;
                 }
                 var info = ResolveItem(name, itemId);
@@ -2235,6 +2300,7 @@ public sealed partial class SimWorld
                 AddToInventory(info, qty, $"bought from shop {shop.ID}");
                 charItemId = Inventory.FirstOrDefault(i => i.ID == info.ID)?.CharItemID ?? 0;
                 boughtId = info.ID;
+                boughtName = info.Name;
                 boughtQty = qty;
             }
             else
@@ -2246,11 +2312,13 @@ public sealed partial class SimWorld
                 if (reason != null)
                 {
                     Trace.World($"Buy '{item.Name}' failed: {reason}.");
+                    RecordFailure("buy", reason, item.Name);
                     if (serverRefusal != null)
                         SendBuyResult(item.ID, qty, 0, serverRefusal);
                     return false;
                 }
                 boughtId = item.ID;
+                boughtName = item.Name;
                 boughtQty = qty;
 
                 foreach (var req in item.Requirements ?? new List<ItemBase>())
@@ -2266,6 +2334,7 @@ public sealed partial class SimWorld
                 charItemId = Inventory.FirstOrDefault(i => i.ID == item.ID)?.CharItemID ?? 0;
             }
         }
+        Record.Add(new RunEvent(RunEventKind.Buy) { Item = Record.Clean(boughtName), ItemId = boughtId, Quantity = boughtQty });
         SendBuyResult(boughtId, boughtQty, charItemId, failure: null);
         Signal(ClientSignal.ItemBought);
         _ctx.RaiseEvent("ItemBought", charItemId);
@@ -2381,6 +2450,7 @@ public sealed partial class SimWorld
                 return false;
             sold = quantity > 0 ? Math.Min(quantity, item.Quantity) : item.Quantity;
             RemoveItem(item.Name, item.ID, sold, false, "sold");
+            Record.Add(new RunEvent(RunEventKind.Sell) { Item = item.Name, ItemId = item.ID, Quantity = sold });
             SellReturn(item, sold);
         }
         Signal(ClientSignal.ItemSold);
@@ -2405,6 +2475,7 @@ public sealed partial class SimWorld
             _pickupsSent.Clear();
             LeaveCombatByMoving();
             Trace.World("Logged out.");
+            Record.Add(new RunEvent(RunEventKind.Logout));
         }
         _ctx.RaiseEvent("Logout");
         if (!autoRelogin)
@@ -2420,6 +2491,7 @@ public sealed partial class SimWorld
             LoggedIn = true;
             Relogins++;
             Trace.World("Logged back in.");
+            Record.Add(new RunEvent(RunEventKind.Login));
         }
         Join("battleon", "Enter", "Spawn", raiseEvents: true);
         return true;

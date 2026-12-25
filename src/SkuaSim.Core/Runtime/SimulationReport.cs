@@ -16,7 +16,7 @@ public enum SimulationOutcome
     Stalled
 }
 
-public sealed class SimulationReport
+public sealed partial class SimulationReport
 {
     public required string ScriptPath { get; init; }
     public string? ScenarioName { get; init; }
@@ -159,6 +159,8 @@ public sealed class SimulationReport
         sb.AppendLine($"- **Total API Calls:** `{TotalApiCalls:N0}`");
         if (!string.IsNullOrEmpty(TraceFilePath))
             sb.AppendLine($"- **Full Trace File:** `{TraceFilePath}`");
+        if (!string.IsNullOrEmpty(TimelineFilePath))
+            sb.AppendLine($"- **Timeline File:** `{Path.GetFileName(TimelineFilePath)}` ({TimelineEvents:N0} events{(TimelineCut == null ? "" : $"; **cut: {TimelineCut}**, later events are missing")})");
         sb.AppendLine();
 
         if (Assertions.Count > 0)
@@ -188,6 +190,9 @@ public sealed class SimulationReport
             sb.AppendLine("```");
             sb.AppendLine();
         }
+
+        AppendWhatLedToIt(sb);
+        AppendTime(sb);
 
         if (ScenarioProblems.Count > 0)
         {

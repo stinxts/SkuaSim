@@ -1,3 +1,5 @@
+using SkuaSim.Core.Runtime;
+
 namespace SkuaSim.Core.World;
 
 /// <summary>
@@ -15,12 +17,13 @@ public sealed partial class SimWorld
         _ctx.Scenario.Player.RegenPercentPerSecond.HasValue ? null : MeasuredDamage?.Sustain;
 
     /// <summary>Heals the player, at most to the maximum.</summary>
-    private void HealPlayer(double amount)
+    private void HealPlayer(double amount, string reason = "class")
     {
         var gained = Alive ? Math.Min(MaxHealth - Health, (int)Math.Round(amount * (1 + ConsumablePercent(Data.SpecStat.HealIn) / 100.0))) : 0;
         if (gained <= 0)
             return;
         Health += gained;
+        RecordHeal(Health - gained, reason);
         TotalHealingDone += gained;
     }
 
@@ -51,7 +54,10 @@ public sealed partial class SimWorld
         if (price >= Health)
             Trace.Synthesize($"hp-cost-floor:{CurrentClass?.Name.ToLowerInvariant()}",
                 $"Class '{CurrentClass?.Name}': a skill cost more HP than was left. The captured data does not tell what happens then; SkuaSim leaves 1 HP.");
-        Health = Math.Max(1, Health - price);
+        var paid = Health - Math.Max(1, Health - price);
+        Health -= paid;
+        if (paid > 0)
+            Record.Add(new RunEvent(RunEventKind.HpCost) { Source = RunEvent.Player, Skill = slot, SkillName = SkillNameOf(slot), Amount = paid, HpLeft = Health });
     }
 
     /// <summary>One use of a slot: its HP cost and direct heal, and any skill puts the class's heal ticks on the player or starts their time again.</summary>
@@ -92,7 +98,7 @@ public sealed partial class SimWorld
             {
                 AuraTicks++;
                 var before = Health;
-                HealPlayer(hot.TickMean * Pick(hot.Shape) * ConsumableHealing(-1));
+                HealPlayer(hot.TickMean * Pick(hot.Shape) * ConsumableHealing(-1), "heal over time");
                 AuraTickHealing += Health - before;
             }
             return true;

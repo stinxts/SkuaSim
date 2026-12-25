@@ -22,6 +22,9 @@ if (args.Length >= 2 && args[0] == CboTests.ChildArg)
     return CboTests.RunChild(installation, args[1]);
 
 // Child-process mode used by the determinism test of the waits.
+if (args.Length >= 2 && args[0] == RecordTests.ChildArg)
+    return RecordTests.RunChild(installation, args[1]);
+
 if (args.Length >= 2 && args[0] == WaitsTests.ChildArg)
     return WaitsTests.RunChild(installation, args[1]);
 
@@ -230,6 +233,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "record") // the record of a run: time accounting, timeline, what led to it (119)
+            {
+                RecordTests.Run(installation, tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "area") // skills that remove the area of effect only (113)
             {
                 AreaRemovalTests.Run(installation, tempDir);
@@ -317,6 +326,7 @@ internal static class CoreTests
             IsolationTests.Run(installation, tempDir);
             WaitsTests.Run(installation, tempDir);
             WikiItemsTests.Run(tempDir);
+            RecordTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");

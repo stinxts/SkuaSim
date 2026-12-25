@@ -1,3 +1,4 @@
+using SkuaSim.Core.Runtime;
 using Skua.Core.Models.Items;
 using SkuaSim.Core.Data;
 
@@ -82,6 +83,7 @@ public sealed partial class SimWorld
                 return false;
             item.Owned.Equipped = false;
             Trace.World($"Unequipped {item.Owned.Name}.");
+            Record.Add(new RunEvent(RunEventKind.Unequip) { Item = item.Owned.Name, ItemId = id });
             return true;
         }
     }
@@ -144,6 +146,7 @@ public sealed partial class SimWorld
     {
         TrySpendMana(ItemSlot);
         SkillUses[ItemSlot]++;
+        RecordSkill(ItemSlot, target);
         var index = _consumablesUsed.FindIndex(c => c.Item.ItemId == item.ItemId);
         if (index < 0)
         {
@@ -157,18 +160,21 @@ public sealed partial class SimWorld
         if (item.RestoresAllMana)
             RefillMana();
         if (item.RestoresAllHealth)
-            HealPlayer(MaxHealth);
+            HealPlayer(MaxHealth, item.Name);
         foreach (var aura in item.Auras)
         {
             if (aura.DurationMs is not { } duration || (aura.OnTarget ? target?.Auras : SelfAuras) is not { } on)
                 continue;
             var source = $"item '{item.Name}'";
             if (on.Find(aura.Name, Now) is { } same && same.Source != source)
+            {
                 on.Remove(aura.Name, Now); // another item with the same aura: its numbers count now
+                Record.AurasRemoved(on);
+            }
             if (on.Active(Now).FirstOrDefault(a => a.Consumable == item.Kind && !Eq(a.Name, aura.Name) && a.Source != source) is { } other)
                 Trace.Synthesize("consumable-stacking", $"Two {item.Kind}s run at the same time ('{other.Name}' and '{aura.Name}'). No packet shows whether the second one replaces the first; " +
                     "SkuaSim lets both run and adds their numbers up.");
-            on.Apply(aura.Name, Now, duration, null, 1, aura.StatMods, source, consumable: item.Kind, persist: item.Persists);
+            PutAura(on, aura.Name, duration, null, 1, aura.StatMods, source, consumable: item.Kind, persist: item.Persists);
             if (aura.StatMods.Any(m => AttributeStats.Contains(m.Stat)))
                 _ctx.Clock.Scheduler.Schedule(Now + duration, "aura:attributes", () =>
                 {

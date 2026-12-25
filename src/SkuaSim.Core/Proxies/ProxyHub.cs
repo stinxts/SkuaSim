@@ -82,6 +82,22 @@ public sealed class ProxyHub
         Context.NotePostStopApiCall(member);
         var count = trace.CountCall(member);
 
+        if (resolution.Kind is not (ResolutionKind.HandlerMethod or ResolutionKind.DefaultBody) || !Context.Clock.IsMainThread)
+            return Run(state, method, args, resolution, member, count);
+        var outer = Context.Record.Enter(member);
+        try
+        {
+            return Run(state, method, args, resolution, member, count);
+        }
+        finally
+        {
+            Context.Record.Leave(outer);
+        }
+    }
+
+    private object? Run(ProxyState state, MethodInfo method, object?[] args, Resolution resolution, string member, long count)
+    {
+        var trace = Context.Trace;
         object? result;
         switch (resolution.Kind)
         {

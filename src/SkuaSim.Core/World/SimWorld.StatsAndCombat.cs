@@ -1,3 +1,4 @@
+using SkuaSim.Core.Runtime;
 using Skua.Core.Models.Items;
 using Skua.Core.Models.Players;
 using Skua.Core.Models.Shops;
@@ -588,7 +589,7 @@ public sealed partial class SimWorld
     }
 
     /// <summary>One attack of a monster. <paramref name="missChance"/>: how often it misses by itself, before the character's dodge.</summary>
-    private void ApplyMonsterRetaliationDamage(int avgDamage, double missChance)
+    private void ApplyMonsterRetaliationDamage(SimMonster monster, int avgDamage, double missChance)
     {
         PlayerAttacksTaken++;
         GainMana(MeasuredMana?.PerMonsterAttack ?? 0);
@@ -599,6 +600,7 @@ public sealed partial class SimWorld
             if (_ctx.MonsterRng.NextDouble() < 1 - (1 - missChance) * (1 - Math.Clamp(CombatProfile.Stats.EvasionChance + ConsumablePercent(Data.SpecStat.Dodge) / 100.0, 0, 1)))
             {
                 PlayerDodges++;
+                Record.Add(new RunEvent(RunEventKind.Miss) { Source = monster.Name, SourceId = monster.MapID, Target = RunEvent.Player });
                 ApplyHpGain(MeasuredSustain?.AvoidGain);
                 return;
             }
@@ -624,6 +626,7 @@ public sealed partial class SimWorld
         }
         PlayerDamageTaken += dealt;
         Health -= dealt;
+        Record.Add(new RunEvent(RunEventKind.Hit) { Source = monster.Name, SourceId = monster.MapID, Target = RunEvent.Player, Amount = dealt, HpLeft = Math.Max(0, Health) });
     }
 
     private static int InferEnhPatternFromShopId(int shopId) => shopId switch

@@ -252,6 +252,7 @@ public sealed partial class SimWorld
             return false;
         _skillUsedAtMs[slot] = Now;
         SkillUses[slot]++;
+        RecordSkill(slot, target);
         if (slot < Skills.Length)
             Skills[slot].LastUse = Now;
         if (!auto)
@@ -373,6 +374,7 @@ public sealed partial class SimWorld
             }
             _skillUsedAtMs[0] = Now;
             SkillUses[0]++;
+            RecordSkill(0, target);
             if (Skills.Length > 0)
                 Skills[0].LastUse = Now;
             if (!DealSourceDamage(0, target) || !AutoAttacking || chain != _autoAttackChain)

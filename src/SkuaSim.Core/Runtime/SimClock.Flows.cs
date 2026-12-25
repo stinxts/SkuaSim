@@ -294,6 +294,20 @@ public sealed partial class SimClock
     public bool PumpUntil(Func<bool> done, long timeoutMs)
     {
         const int step = 50;
+        var outer = IsMainThread ? Context?.Record.Enter(null, "waiting for a background task") : null;
+        try
+        {
+            return Pump(done, timeoutMs, step);
+        }
+        finally
+        {
+            if (outer is { } call)
+                Context!.Record.Leave(call);
+        }
+    }
+
+    private bool Pump(Func<bool> done, long timeoutMs, int step)
+    {
         var start = NowMs;
         while (!done())
         {

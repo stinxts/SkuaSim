@@ -153,6 +153,7 @@ Terminal interface for scripting and automated regression runs: `db-stats`, `com
 | `--calendar <path>` | Calendar file (default `ae_calendar.json` next to `gamedata.json`) |
 | `--report, -o <file.md\|.json>` | Save the execution report |
 | `--trace <file.jsonl>` | Stream the full API trace |
+| `--timeline <file.jsonl>` | Write what happened in the run, one event per line (see [Where the time went](#where-the-time-went)) |
 | `--export-scenario <file.json>` | Save the character at the end of the run as a new scenario, to chain scripts |
 | `--gamedata <path>` | Use another `gamedata.json` |
 
@@ -275,6 +276,17 @@ In the UI, use the "CoreBots Settings (CBO)" section of the scenario editor (**L
 - Classes and gear named by the settings must be in the scenario's inventory or bank. Missing ones are listed under "Scenario Problems" in the report and are not added.
 - Every run gets its own temporary options folder (and `%APPDATA%` stand-in), deleted afterwards, so scripts do not read or write your Skua options. A script that expects a file there finds nothing.
 - Skua options that have no effect in SkuaSim and were changed by the script are listed in the report.
+
+### Where the time went
+
+Every report splits the virtual time of the run: fighting, waiting for a respawn, dead, changing map, Skua's own waits (by API call), the
+script's own sleeps and the rest. Each millisecond counts once, so the lines add up to the run. The same time is also shown by map, monster,
+wanted item (the item the script keeps asking for) and active quest; quests that cannot be told apart share one line.
+"What led to it" lists the last events before each death, stall, script exception or failed run; deaths with the same cause are counted together.
+
+`--timeline <file.jsonl>` writes the events themselves (skills, hits, misses, heals, auras, deaths, respawns, drops, quests, maps, waits, failures).
+The first line describes the run, the last one holds the full time tables. The file has no character name, no folder path and no PC time, does not
+change the result, and is byte-identical for the same script, scenario, seed and data. It stops after 1,000,000 events and then says so, as does the report.
 
 ### Potions, elixirs, tonics and scrolls
 

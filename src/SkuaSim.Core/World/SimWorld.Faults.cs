@@ -112,6 +112,7 @@ public sealed partial class SimWorld
                 var line = $"[{_ctx.Clock.Format(Now)}] {firing.Kind} on {action} #{firing.Occurrences}{(target != null ? $" ({target})" : "")}";
                 InjectedFaults.Add(line);
                 Trace.Warn($"Injected fault: {line}.");
+                RecordFailure(action, $"scenario fault {firing.Kind}", target);
             }
         }
         return firing;

@@ -378,7 +378,16 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
             _spinNoted = true;
             Context?.Trace.Warn("Script is polling the API in a tight loop without sleeping; the clock is auto-advanced by 250 ms every 500 calls.");
         }
-        Advance(250);
+        var outer = Context?.Record.Enter(null, "polling the API without a sleep");
+        try
+        {
+            Advance(250);
+        }
+        finally
+        {
+            if (outer is { } call)
+                Context!.Record.Leave(call);
+        }
     }
 
     public void WaitBackground(long milliseconds)
@@ -457,5 +466,10 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
         }
     }
 
-    private void SetNow(long value) => Interlocked.Exchange(ref _nowMs, value);
+    /// <summary>The only place where virtual time moves.</summary>
+    private void SetNow(long value)
+    {
+        Context?.Record.Pass(NowMs, value);
+        Interlocked.Exchange(ref _nowMs, value);
+    }
 }
