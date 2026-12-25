@@ -22,6 +22,9 @@ if (args.Length >= 2 && args[0] == CboTests.ChildArg)
     return CboTests.RunChild(installation, args[1]);
 
 // Child-process mode used by the determinism test of the waits.
+if (args.Length >= 2 && args[0] == RecordTests.ChildArg)
+    return RecordTests.RunChild(installation, args[1]);
+
 if (args.Length >= 2 && args[0] == WaitsTests.ChildArg)
     return WaitsTests.RunChild(installation, args[1]);
 
