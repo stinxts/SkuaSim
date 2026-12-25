@@ -488,6 +488,8 @@ Order: CBO and Skua options (item 2) with live swaps (item 3), consumables (item
 **Done 2026-12-25 (Calamitas; Core test 114, `SKUASIM_CORE_ONLY=cbo`): CBO settings (scenario `cbo`/`cboFile`, `run --cbo`, UI section), Skua options that change results, live class and enhancement swaps.** `Map.Join` now tries `JoinMapTries` times and waits `ActionDelay` (800 ms) as Skua does.
 Open from it: (a) scripts can still use the real network in a run (CoreBots' `CollectData` posts to a Google form when the user consented, file downloads) and write into the real `SkuaDIR` (`OneTimeMessages.txt`, `QuestData.json` repair): block both, next small stage;
 (b) the 800 ms come on top of the simulator's own `JoinDelayMs` (1,500 ms, origin unknown): settle it in the stage on Skua's waits; (c) the Collector's `ArmyMapCaps.txt` is not visible to army scripts in a run: Army stage; (d) `AggroAllMonsters` only reaches the own cell.
+**Paused 2026-12-25 by the user, nothing written yet:** consumables (item 4, MoonLord, Core test 115) and "no network and no writes into SkuaDIR in a run" (Calamitas, Core test 116). The full stage prompts are in `data\handoff\` (local, not in git).
+Still to do after the CBO merge: `class-accuracy` single target and `--farm --own-healing` must equal the results before it (farm 6.6 / 10.1 %).
 **After the features: a validation round of the whole simulator** (user, same day): new fights and script runs in the game against SkuaSim, on a new `gamedata.json` / snapshot if needed.
 **Open decision before the Army:** a clock coordinator for up to 20 clients (today one script thread drives
 `SimClock`) and per-account RNG streams so multi-client runs stay deterministic; start with 2 clients.
