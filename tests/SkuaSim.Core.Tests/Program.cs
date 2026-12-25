@@ -3574,7 +3574,8 @@ internal static class CoreTests
         }
         """);
 
-        SimulationReport Run() => runner.Run(new SimulationRunOptions
+        // One try by default here, so the script sees the refused join; Skua itself tries JoinMapTries (3) times.
+        SimulationReport Run(int joinTries = 1) => runner.Run(new SimulationRunOptions
         {
             ScriptPath = script,
             GameDataPath = gameDataPath,
@@ -3584,7 +3585,8 @@ internal static class CoreTests
                 Player = new PlayerSetup { Username = "Tester", Level = 50, Gold = 1000, CompleteEquipment = false, MaxHealth = 10_000, DamagePerSecond = 5_000 },
                 BotOptions = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["AutoRelogin"] = System.Text.Json.JsonDocument.Parse("true").RootElement
+                    ["AutoRelogin"] = System.Text.Json.JsonDocument.Parse("true").RootElement,
+                    ["JoinMapTries"] = System.Text.Json.JsonSerializer.SerializeToElement(joinTries)
                 },
                 Faults = new List<FaultSetup>
                 {
@@ -3615,6 +3617,9 @@ internal static class CoreTests
             $"6 faults must fire and the unknown kind must be reported: {string.Join(" / ", report.InjectedFaults)}");
         var again = Run();
         Assert(again.InjectedFaults.SequenceEqual(report.InjectedFaults), "The same scenario must inject the same faults at the same times");
+        var retried = Run(joinTries: 3);
+        Assert(retried.ScriptLogs.Any(l => l.Text.Contains("join1=zzgemmap")) && retried.InjectedFaults.Any(f => f.Contains("joinFail")),
+            $"With Skua's 3 tries one refused join must be recovered inside Map.Join: {string.Join(" / ", retried.InjectedFaults)}");
         Console.WriteLine($"   OK: {report.InjectedFaults.Count} faults fired, script effects as expected, identical on a second run");
     }
 
