@@ -74,14 +74,18 @@ internal static class InboxTests
             });
             holder.Start();
             held.Wait();
-            var other = new GameDatabaseStore(path) { MutexName = TestMutex.Name, MergeInterval = TimeSpan.Zero };
-            var watch = Stopwatch.StartNew();
-            other.SaveDelta(Delta("second"));
-            var merged = other.MergeInboxIfDue();
-            var elapsed = watch.ElapsedMilliseconds;
+            // The lock stays held until both calls are back, so a call that waits for it never returns. The minute only
+            // ends a hanging test; a slow disk or a busy PC does not fail it.
+            var other = new GameDatabaseStore(path) { MutexName = TestMutex.Name, MergeInterval = TimeSpan.Zero, MutexWait = Timeout.InfiniteTimeSpan };
+            var client = Task.Run(() =>
+            {
+                other.SaveDelta(Delta("second"));
+                return other.MergeInboxIfDue();
+            });
+            var returned = Task.WhenAny(client, Task.Delay(TimeSpan.FromMinutes(1))).Result == client;
             release.Set();
             holder.Join();
-            assert(merged == null && elapsed < 2000 && other.HasPendingDelta, $"A busy database does not hold the client ({elapsed} ms)");
+            assert(returned && client.Result == null && other.HasPendingDelta, "A busy database does not hold the client");
             // That client closes here; another one merges its file.
             assert(Shared(Store(path).MergeInboxNow()!) == 2, "The file of a closed client is merged by the next one");
             store.SaveDelta(Delta("third"));
@@ -101,6 +105,36 @@ internal static class InboxTests
                 "A file is deleted once gamedata.json and its .bak both hold it");
         }
 
+        // Somebody reads gamedata.json (SkuaSim, a client that starts) while it is saved twice: the open file is the .bak by then.
+        {
+            var path = NewDatabase("reader");
+            var folder = Path.GetDirectoryName(path)!;
+            var store = Store(path);
+            FileStream Open(string file, FileShare share) => new(file, FileMode.Open, FileAccess.Read, share);
+            store.FlushDelta(Delta("a"));
+            store.FlushDelta(Delta("b"));
+            var before = File.ReadAllBytes(path);
+            using (var reader = Open(path, FileShare.ReadWrite | FileShare.Delete))
+            {
+                store.FlushDelta(Delta("c"));
+                var third = File.ReadAllBytes(path);
+                assert(Shared(store.FlushDelta(Delta("d"))) == 4 && Shared(store.FlushDelta(Delta("e"))) == 5, "A reader does not stop the saves");
+                assert(!third.SequenceEqual(before) && Shared(GameDatabaseStore.ReadSharedFile(path + ".bak")) == 4, "The .bak is the save before the last");
+                using var copy = new MemoryStream();
+                reader.CopyTo(copy);
+                assert(copy.ToArray().SequenceEqual(before), "The reader reads the file it opened to its end");
+            }
+            assert(Directory.GetFiles(folder, "*.tmp").Length == 0, "The .bak that stepped aside is deleted");
+
+            // A program that does not share the .bak: that save fails, nothing changes, and the next one takes the data.
+            var (primary, backup) = (File.ReadAllBytes(path), File.ReadAllBytes(path + ".bak"));
+            var failed = false;
+            using (Open(path + ".bak", FileShare.Read))
+                try { store.FlushDelta(Delta("f")); } catch (IOException) { failed = true; }
+            assert(failed && File.ReadAllBytes(path).SequenceEqual(primary) && File.ReadAllBytes(path + ".bak").SequenceEqual(backup) &&
+                   store.HasPendingDelta && Shared(store.MergeInboxNow()!) == 6, "A .bak that cannot be moved costs no data");
+        }
+
         // Files that cannot be merged are kept and do not stop the others.
         {
             var path = NewDatabase("bad");
@@ -112,7 +146,7 @@ internal static class InboxTests
                 $"{{\"SchemaVersion\":{GameDatabase.CurrentSchemaVersion + 1}}}");
             var orphans = new[]
             {
-                path + ".14272-20261214044552.tmp", store.MirrorFilePaths[0] + ".1-20261214044552.tmp",
+                path + ".14272-20261214044552.tmp", path + ".bak.14272-20261214044552.tmp", store.MirrorFilePaths[0] + ".1-20261214044552.tmp",
                 Path.Combine(store.InboxDirectory, "x.json.tmp")
             };
             var kept = new[] { path + ".99-20261214044552.tmp", Path.Combine(Path.GetDirectoryName(path)!, "mine.tmp") };

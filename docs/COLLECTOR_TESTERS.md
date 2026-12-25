@@ -10,6 +10,8 @@ Thanks for helping. The SkuaSim Collector is a Skua/VibeSkua plugin that writes 
 - Since 1.15.0 it also measures your ping: the time between a skill you use and the server's answer to it, in milliseconds. It sends nothing for this, and keeps no server name, address or time of day. The **SkuaSim Collector** window shows the current value.
 - Since 1.11.0 it also keeps an anonymized copy of the quest, item, shop and drop packets in the folder `archive` next to the data (256 MB at most; the oldest files are deleted first), so a later version can read them again. **This folder never leaves your PC**: it is not part of the export. You can turn it off in the options.
 
+- Since 1.18.0 it also records whole fights in the folder `fights` next to the data: a monster's attacks, warnings, animations, auras, health and mana in the order they came, with the map, the cell and the monsters. Every fight with a boss is recorded (100,000 HP or more, or ten times what is usual for its level; the 10 newest per party size and player), and the first 3 fights with any other monster; 512 MB at most. Players are only numbers (`p1` is you) with class, level and rank, and the numbers start over in every fight. Names, IDs, guilds, chat and positions are left out. **This folder never leaves your PC** and is not part of the export. You can turn it off in the options.
+
 ## Install
 
 1. **Close Skua/VibeSkua.** The plugin file is locked while the client runs.
@@ -162,6 +164,7 @@ Send a new export whenever you like. The newest one always replaces the previous
 | Mirror File Path | empty | An extra copy of the data file. Testers leave it empty |
 | Packet Schema Sampler | On | Anonymized packet samples that help verify new game data |
 | Raw Packet Archive | On | The local `archive` folder (256 MB at most, never shared) |
+| Fight Recordings | On | The local `fights` folder with recorded fights (512 MB at most, never shared) |
 | Check for Updates | On | Looks for a new Collector on GitHub every 4 hours and tells you |
 | Install Updates Automatically | Off | Installs a new Collector without asking; it is used from the next client start |
 

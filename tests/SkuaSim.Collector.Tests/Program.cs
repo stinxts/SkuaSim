@@ -38,7 +38,7 @@ var pluginTypes = pluginAsm.DefinedTypes.Where(t => typeof(ISkuaPlugin).IsAssign
 Assert(pluginTypes.Count == 1, $"Expected 1 ISkuaPlugin in assembly, found {pluginTypes.Count}");
 var pluginInstance = (ISkuaPlugin)Activator.CreateInstance(pluginTypes[0])!;
 Assert(pluginInstance.Name == "SkuaSim Collector", "Plugin name mismatch");
-Assert(pluginInstance.Options!.Count == 8, "Expected 8 plugin options");
+Assert(pluginInstance.Options!.Count == 9, "Expected 9 plugin options");
 Console.WriteLine($"   OK: {pluginInstance.Name} ({pluginInstance.Options.Count} options)");
 
 Console.WriteLine("2. Testing packet capture (moveToArea, ct, dropItem, getMapItem, loadShop, getQuests, ccqr)...");
@@ -3013,6 +3013,7 @@ try
     BenchDetailTests.Run(Assert, tempDir);
     PingTests.Run(Assert, tempDir);
     SamplerTests.Run(Assert, tempDir);
+    FightTests.Run(Assert, tempDir);
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }

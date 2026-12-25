@@ -363,6 +363,7 @@ public sealed partial class PacketCollectorEngine
         {
             foreach (var turnIn in _openTurnIns.ToList())
                 CommitTurnInLocked(turnIn);
+            EndFightLocked("closed");
         }
     }
 

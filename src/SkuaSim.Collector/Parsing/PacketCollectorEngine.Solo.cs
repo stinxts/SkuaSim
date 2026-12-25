@@ -53,7 +53,10 @@ public sealed partial class PacketCollectorEngine
     public void NotePacketsMissed()
     {
         lock (_sync)
+        {
             EndAloneLocked();
+            EndFightLocked("gap");
+        }
     }
 
     private bool IsOwnName(JToken? name) =>

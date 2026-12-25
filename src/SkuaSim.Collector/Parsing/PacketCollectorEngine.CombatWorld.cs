@@ -179,6 +179,7 @@ public sealed partial class PacketCollectorEngine
         _lastMoveUtc = CombatClockUtc();
         RestartSwingSeriesLocked();
         RenewPresenceLocked();
+        NoteFightPositionLocked();
     }
 
     private void ResetWorldCharacterLocked()

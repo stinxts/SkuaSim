@@ -27,6 +27,7 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
     private const string OptMirrorFile = "mirror_file_path";
     private const string OptPacketSchemas = "dev_capture_packet_schemas";
     private const string OptRawArchive = "raw_packet_archive";
+    private const string OptFightRecordings = "fight_recordings";
     private const string OptCheckUpdates = "check_for_updates";
     private const string OptAutoUpdate = "install_updates_automatically";
 
@@ -43,6 +44,7 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
         new Option<string>(OptMirrorFile, "Mirror File Path (Optional)", "Extra file path to mirror gamedata.json (e.g., a SkuaSim workspace data folder). Empty by default; more paths can be listed in mirror_paths.txt in the data folder.", string.Empty),
         new Option<bool>(OptPacketSchemas, "Packet Schema Sampler", "Accumulates strictly anonymized sample payloads per combat/boss/event packet type into packet_schemas.json across sessions (zero personal data).", true),
         new Option<bool>(OptRawArchive, "Raw Packet Archive", "Keeps a local, anonymized copy of quest, item, shop and drop packets (folder \"archive\", 256 MB at most) so new Collector versions can read them again. Never shared.", true),
+        new Option<bool>(OptFightRecordings, "Fight Recordings", "Keeps whole fights with bosses and the first fights with other monsters: attacks, warnings, auras, health and mana in order. Players are only numbers with class, level and rank; no names, IDs or chat. Local (folder \"fights\", 512 MB at most). Never shared.", true),
         new Option<bool>(OptCheckUpdates, "Check for Updates", "Looks for a new Collector on the project's GitHub page every 4 hours and tells you. Nothing about you or the game is sent.", true),
         new Option<bool>(OptAutoUpdate, "Install Updates Automatically", "Installs a new, signed Collector without asking. It is used from the next client start.", false)
     };
@@ -99,6 +101,11 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
             Path.Combine(Path.GetDirectoryName(_store.PrimaryFilePath) ?? GetPrimaryDataDirectory(), RawPacketArchive.DirectoryName), CollectorInfo.Version)
         {
             Enabled = GetBoolOption(OptRawArchive, true)
+        };
+        _engine.Fights = new FightRecordingStore(
+            Path.Combine(Path.GetDirectoryName(_store.PrimaryFilePath) ?? GetPrimaryDataDirectory(), FightRecordingStore.DirectoryName))
+        {
+            Enabled = GetBoolOption(OptFightRecordings, true)
         };
 
         _workChannel = Channel.CreateUnbounded<Action>(new UnboundedChannelOptions
@@ -655,6 +662,8 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
                 _engine.SchemaSampler.Enabled = GetBoolOption(OptPacketSchemas, true);
                 if (_engine.Archive != null)
                     _engine.Archive.Enabled = GetBoolOption(OptRawArchive, true);
+                if (_engine.Fights != null)
+                    _engine.Fights.Enabled = GetBoolOption(OptFightRecordings, true);
                 if (IsCollectingActive() && _bot is { Player.LoggedIn: true })
                 {
                     CaptureLivePlayerSnapshot(_bot);
@@ -733,6 +742,7 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
 
             // The game data goes first and waits for nobody: a client that is being closed may not get to the rest.
             var saved = SaveGameData(store, final, mergeNow);
+            WriteFights();
 
             if (final ? _engine.SchemaSampler.HasUnsavedData : _engine.SchemaSampler.HasPendingFlush)
             {
@@ -762,6 +772,23 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
         {
             Log($"[SkuaSim Collector] Save error: {ex.GetType().Name}: {ex.Message}");
             return null;
+        }
+    }
+
+    private void WriteFights()
+    {
+        try
+        {
+            _engine.SettleFights();
+            _engine.Fights?.Flush();
+            _lastFightProblem = null;
+        }
+        catch (Exception ex)
+        {
+            var problem = $"{ex.GetType().Name}: {ex.Message}";
+            if (problem != _lastFightProblem)
+                Log($"[SkuaSim Collector] Fight recordings not written, tried again at every save (collection goes on): {problem}");
+            _lastFightProblem = problem;
         }
     }
 
@@ -807,6 +834,7 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
 
     private volatile string? _lastFlushProblem;
     private volatile string? _lastArchiveProblem;
+    private volatile string? _lastFightProblem;
     private volatile string? _lastSchemaProblem;
     private volatile string? _lastStoreWarning;
 
@@ -863,6 +891,7 @@ public sealed partial class SkuaSimCollectorPlugin : ISkuaPlugin
                     $"• Visited Maps: {_engine.SessionMapsVisited}\n" +
                     $"• Recorded Kills: {_engine.SessionKillsRecorded}\n" +
                     $"• Recorded Drops: {_engine.SessionDropsRecorded}\n" +
+                    $"• Fight Recordings: {(_engine.Fights is { Enabled: true } fights ? $"ON ({fights.Written} written)" : "OFF")}\n" +
                     $"• Ping (median of the last skill uses): {(_engine.CurrentPingMs is { } ping ? $"{ping} ms" : "not measured yet")}\n\n" +
                     $"Collector {CollectorInfo.Version}\nPrimary File:\n{store.PrimaryFilePath}";
 

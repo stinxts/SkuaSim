@@ -33,6 +33,7 @@ internal static class OfflineTools
             case ["--check-release"]: CheckRelease(); return true;
             case ["--sign-release", var zip]: SignRelease(zip); return true;
             case [InboxTests.ClientArgument, var database, var mutex, var id, var saves]: InboxTests.RunClient(database, mutex, id, int.Parse(saves)); return true;
+            case [FightTests.ClientArgument, var folder, var id, var fights]: FightTests.RunClient(folder, int.Parse(id), int.Parse(fights)); return true;
             default: return false;
         }
     }
