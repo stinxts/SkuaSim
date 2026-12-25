@@ -126,7 +126,7 @@ public sealed partial class SimWorld
                 return true; // this source has no damage of its own: no roll, no hit
 
             var perUse = fraction * SourceIntervalMs(slot) / 1000.0;
-            var damage = (int)Math.Round(RollCombatDamageTick(target, out var isCrit) * perUse * AuraDamageMultiplier(target));
+            var damage = (int)Math.Round(RollCombatDamageTick(target, out var isCrit) * perUse * AuraDamageMultiplier(target) * InventedHasteGain);
             isCrit &= damage > 0;
             AddAggro(target);
             if (BossMechanics.ProtectorFor(MapName, target, Map?.Monsters) is { } protector)
@@ -217,8 +217,9 @@ public sealed partial class SimWorld
         double? variation = null; // one per use: the stacks are the class's, not the monster's
         foreach (var monster in targets)
         {
-            var avoided = _ctx.CombatRng.NextDouble() < source.AvoidChance;
-            var isCrit = _ctx.CombatRng.NextDouble() < source.CritChance;
+            var buff = ConsumableBuff(slot, monster);
+            var avoided = _ctx.CombatRng.NextDouble() < source.AvoidChance - buff.Hit;
+            var isCrit = _ctx.CombatRng.NextDouble() < (source.CritChance > 0 ? source.CritChance + buff.CritChance : 0);
             var spread = CoreStatRatings.RangeFactor(WeaponRangePercent, _ctx.CombatRng.NextDouble());
             if (monster != target)
                 AddAggro(monster);
@@ -231,12 +232,13 @@ public sealed partial class SimWorld
                 PlayerCrits++;
             var race = CombatProfile.GearBoosts.GetRaceMultiplier(monster.Race);
             variation ??= HitVariationFactor(source, slot, isCrit);
-            var damage = Math.Max(1, (int)Math.Round((isCrit ? source.CritMean : source.HitMean) * spread * race * variation.Value * (monster == target ? 1 : source.OtherTargets)));
+            var damage = Math.Max(1, (int)Math.Round((isCrit ? source.CritMean : source.HitMean) * spread * race * variation.Value * (monster == target ? 1 : source.OtherTargets)
+                * buff.Damage * (isCrit ? buff.CritMean : 1)));
             if ((isCrit ? ManaSlot(slot)?.Crit : ManaSlot(slot)?.Hit) is { } gain && (monster == target || gain.PerTarget))
                 GainMana(gain.For(damage, MeasuredMana!.OwnMaxHealth ?? MaxHealth)); // a fixed gain counts once per use, one in proportion to the damage per target
             if (monster == target)
             {
-                damage += RollProcs(measured, race) + (int)Math.Round(measured.UntimedTicksPerHit * race);
+                damage += RollProcs(measured, race, monster) + (int)Math.Round(measured.UntimedTicksPerHit * race * ConsumableBuff(-1, monster).Damage);
                 if (slot > 0)
                     ApplyMeasuredDot(measured, monster);
             }

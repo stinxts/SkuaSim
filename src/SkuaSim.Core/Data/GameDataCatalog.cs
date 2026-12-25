@@ -42,9 +42,15 @@ public sealed partial class GameDataCatalog
     /// <summary>Shared data from other testers merged into <see cref="Captured"/> (the contrib folder next to gamedata.json; empty when none).</summary>
     public IReadOnlyList<GameDataContribution> Contributions { get; private init; } = Array.Empty<GameDataContribution>();
 
+    private readonly Lazy<UsableItemCatalog> _usables;
+
+    /// <summary>What the potions, elixirs, tonics and scrolls do.</summary>
+    public UsableItemCatalog Usables => _usables.Value;
+
     private GameDataCatalog(GameDatabase captured, string? capturedPath, Dictionary<int, QuestData> quests, string? questDataPath)
     {
         Captured = captured;
+        _usables = new(() => new UsableItemCatalog(captured));
         CapturedPath = capturedPath;
         Quests = quests;
         QuestDataPath = questDataPath;

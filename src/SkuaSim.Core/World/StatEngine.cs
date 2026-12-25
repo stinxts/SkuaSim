@@ -147,6 +147,12 @@ public sealed class ComputedCombatProfile
     /// <c>World.testAction</c> target switch, Game4000r9.swf); empty when not captured.
     /// </summary>
     public IReadOnlyList<string> SkillTargetKinds { get; init; } = [];
+    /// <summary>Per slot 0-5, the captured damage type (sAct <c>typ</c>: p, m, pm, aa) and damage source (<c>dsrc</c>); empty when not captured.</summary>
+    public IReadOnlyList<(string Type, string Source)> SkillPowers { get; init; } = [];
+    /// <summary>The class's category is one of the casters: its codes without a known power use the spell power.</summary>
+    public bool MagicClass { get; init; }
+    /// <summary>What attributes raised by consumables change for the captured numbers; null without any.</summary>
+    public AttributeBuff? Attributes { get; init; }
     public string EnhancementSummary { get; init; } = string.Empty;
     public GearBoostProfile GearBoosts { get; init; } = new();
     public bool UsesCapturedClassData { get; init; }
@@ -173,6 +179,8 @@ public sealed class ComputedCombatProfile
 /// </summary>
 public static class StatEngine
 {
+    private static int RoundStat(double value) => Math.Max(1, (int)Math.Round(value));
+
     /// <summary>AQW Wiki level stat pool: 15 + 747 * (Level - 1) / 99 (15 at Lv 1 -> 762 at Lv 100).</summary>
     public static double StatPoolForLevel(int level)
     {
@@ -199,7 +207,8 @@ public static class StatEngine
         IEnumerable<InventoryItem> equippedItems,
         GameDataCatalog catalog,
         ClassCategoryIndex? categoryIndex = null,
-        AqwClassCatalog? classCatalog = null)
+        AqwClassCatalog? classCatalog = null,
+        PrimaryStats? attributePercent = null)
     {
         var lvl = Math.Clamp(level, 1, 100);
         var rank = Math.Clamp(classRank, 1, 10);
@@ -362,6 +371,16 @@ public static class StatEngine
             }
         }
 
+        // Consumables raise the attributes in percent (tonics). The captured damage was measured without them, so the class's data is
+        // read with the plain stats and AttributeBuff says what the higher ones change.
+        PrimaryStats? plainStats = null;
+        if (attributePercent is { } pct)
+        {
+            plainStats = new(RoundStat(str), RoundStat(end), RoundStat(dex), RoundStat(intl), RoundStat(wis), RoundStat(lck));
+            (str, end, dex, intl, wis, lck) = (str * (1 + pct.Str / 100), end * (1 + pct.End / 100), dex * (1 + pct.Dex / 100),
+                intl * (1 + pct.Int / 100), wis * (1 + pct.Wis / 100), lck * (1 + pct.Lck / 100));
+        }
+
         // Round primary stats (minimum 1)
         var iStr = Math.Max(1, (int)Math.Round(str));
         var iInt = Math.Max(1, (int)Math.Round(intl));
@@ -379,6 +398,7 @@ public static class StatEngine
         var derived = CoreStatRatings.Apply(category.Category, lvl, new PrimaryStats(iStr, iEnd, iDex, iInt, iWis, iLck));
         var ap = derived.AttackPower;
         var sp = derived.SpellPower;
+        var plain = plainStats is { } p0 ? CoreStatRatings.Apply(category.Category, lvl, p0) : derived;
         const double MaxChance = 1.0;
         var haste = (float)(derived.Haste + bonusHaste);
         var critChance = (float)Math.Clamp(derived.Crit + bonusCrit, 0.0, MaxChance);
@@ -479,8 +499,10 @@ public static class StatEngine
         // The damage the class's skills really dealt replaces the invented class DPS. The class sampler's fights only when they fit this
         // character (compatible class rank, gear with known stats), else all captured fights, which also hold group play. Never both together.
         var magic = category.Category is ClassCategory.C1 or ClassCategory.C2 or ClassCategory.C3;
+        var plainCritMult = plainStats == null ? critMult : (float)Math.Max(1.0, plain.CritMultiplier + bonusCritMult);
+        var plainPower = MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, plain.AttackPower, plain.SpellPower, gearBoosts.DamageAllMultiplier);
         MeasuredClassDamage? Measured(CapturedClassProfile? source, CapturedClassProfile? wider = null, SamplerView? view = null) => MeasuredClassDamage.Find(source, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
-            MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, gearBoosts.DamageAllMultiplier), critMult, derived.Haste, category.Category, skills, catalog, wider, view?.Steady, view);
+            plainPower, plainCritMult, plain.Haste, category.Category, skills, catalog, wider, view?.Steady, view);
         var sampler = catalog.SamplerFights(skillSource);
         var measured = Measured(sampler?.Profile, null, sampler);
         // A clone has the same skills, and the sampler's data is only the class: better than the class's own group data (user decision).
@@ -579,6 +601,12 @@ public static class StatEngine
             SkillTargetKinds = Enumerable.Range(0, 6)
                 .Select(i => skillSource?.Skills.FirstOrDefault(s => s.Slot == i)?.TargetType ?? "")
                 .ToArray(),
+            SkillPowers = Enumerable.Range(0, 6)
+                .Select(i => skillSource?.Skills.FirstOrDefault(s => s.Slot == i) is { } s ? (s.Type ?? "", s.DamageSource ?? "") : ("", ""))
+                .ToArray(),
+            MagicClass = magic,
+            Attributes = plainStats == null ? null : AttributeBuff.Of(plainPower,
+                MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, gearBoosts.DamageAllMultiplier), plain, derived, critMult / plainCritMult),
             EnhancementSummary = enhSig,
             GearBoosts = gearBoosts,
             UsesCapturedClassData = capturedClass != null,

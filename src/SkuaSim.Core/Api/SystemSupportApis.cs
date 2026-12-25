@@ -389,6 +389,12 @@ public sealed class SendApi : ApiBase
                     World.MoveToCellNumber(cellNumber);
                 break;
 
+            case "unequipItem":
+                // %xt%zm%unequipItem%<room>%<ItemID>% — scripts take a potion out of slot 5 with it.
+                if (parts.Length >= 5 && int.TryParse(parts[4], out var unequipId))
+                    World.UnequipUsable(unequipId);
+                break;
+
             case "acceptQuest":
                 if (parts.Length >= 5 && int.TryParse(parts[4], out var acceptQuestId))
                     World.AcceptQuest(acceptQuestId);
@@ -564,6 +570,31 @@ public sealed class FlashApi : ApiBase
         return def;
     }
 
+    /// <summary>
+    /// "world.actions.active" slot 5 (CoreBots.UsePotion): the client's action object exists even while the slot is empty. Every other array
+    /// stays unknown.
+    /// </summary>
+    private JObject? ArrayObject(string path, int index)
+    {
+        if (!string.Equals(path, "world.actions.active", StringComparison.OrdinalIgnoreCase) || index != SkuaSim.Core.World.SimWorld.ItemSlot)
+            return null;
+        lock (World.Sync)
+        {
+            if (World.Skills.Length <= index)
+                return null;
+            var (slot, item) = (World.Skills[index], World.ItemInSlot);
+            return new JObject
+            {
+                ["ref"] = "i1", ["nam"] = slot.Name, ["typ"] = slot.Type, ["cd"] = slot.Cooldown, ["mp"] = slot.MP, ["isOK"] = true, ["auto"] = false,
+                ["sArg1"] = item is { } used ? used.Owned.ID.ToString(System.Globalization.CultureInfo.InvariantCulture) : "",
+                ["tgt"] = item is { Usable.NeedsTarget: true } ? "h" : "s"
+            };
+        }
+    }
+
+    public string? GetArrayObject(string path, int index) => ArrayObject(path, index)?.ToString(Formatting.None);
+    public T? GetArrayObject<T>(string path, int index, T? def) => ArrayObject(path, index) is { } found ? found.ToObject<T>() : def;
+
     public string GetGameObjectStatic(string path) => "true";
     public T GetGameObjectStatic<T>(string path, T def) => def;
     public void SetGameObject(string path, object value) { }
@@ -595,6 +626,19 @@ public sealed class FlashApi : ApiBase
                     World.Buy(null, itemId, shopItemId, qty);
             }
             catch { }
+            return "true";
+        }
+
+        // CoreBots.UsePotion passes a copy of the slot's action. In the client a copy starts the cooldown of the copy, not of the slot;
+        // the server still refuses an early use, so the simulator keeps the one cooldown.
+        if (string.Equals(path, "world.testAction", StringComparison.OrdinalIgnoreCase) && args is { Length: > 0 } && args[0] is { } action)
+        {
+            try
+            {
+                if (JObject.FromObject(action).Value<string>("ref") == "i1")
+                    World.UseItemSlot();
+            }
+            catch (Exception e) when (e is JsonException or ArgumentException) { }
             return "true";
         }
 
@@ -777,7 +821,7 @@ public sealed class AurasApi : ApiBase
         Stacks = a.Stacks,
         Duration = a.ExpiresMs is { } end ? (end - a.AppliedMs) / 1000.0 : 0,
         RemainingTime = a.ExpiresMs is { } e ? Math.Max(0, (e - Ctx.Clock.NowMs) / 1000.0) : 0,
-        Persistent = a.Permanent
+        Persistent = a.Permanent || a.Persist
     };
 
     public List<Aura> Auras => Active().Select(ToAura).ToList();

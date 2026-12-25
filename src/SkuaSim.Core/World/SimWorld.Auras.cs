@@ -139,12 +139,19 @@ public sealed partial class SimWorld
             pct += AuraStatPercent(SpecStat.PhysicalDamageOut);
         else if (kind == ClassDamageKind.Magic)
             pct += AuraStatPercent(SpecStat.MagicalDamageOut);
+        else
+            pct += (ConsumablePercent(SpecStat.PhysicalDamageOut) + ConsumablePercent(SpecStat.MagicalDamageOut)) / 2;
         var taken = target != null ? StatPercentOf(target.Auras, SpecStat.DamageIn) : 0;
         if (pct == 0 && taken == 0)
             return 1.0;
         ReportBelowDisplayCap("all-out", 1 + pct / 100.0, CoreStatRatings.DisplayAllOutFloor, "all-out damage", "0.1 all-out floor");
         return Math.Max(0, 1 + pct / 100.0) * Math.Max(0, 1 + taken / 100.0);
     }
+
+    /// <summary>An uncaptured class deals a fixed DPS however fast it attacks: the haste of a consumable raises it.</summary>
+    private double InventedHasteGain => ConsumablePercent(SpecStat.Haste) is not 0 and var more && ((CombatProfile?.Stats.Haste ?? 0) + AuraStatPercent(SpecStat.Haste) / 100.0) is var haste
+        ? CoreStatRatings.HasteCooldownCoefficient(haste - more / 100.0) / CoreStatRatings.HasteCooldownCoefficient(haste)
+        : 1;
 
     // ---------------------------------------------------------------- effects
 

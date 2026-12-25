@@ -20,6 +20,10 @@ public sealed class AuraInstance
     public IReadOnlyList<StatMod> StatMods { get; init; } = [];
     /// <summary>True for an aura that never expires on its own (a passive).</summary>
     public bool Permanent { get; init; }
+    /// <summary>The kind of the consumable that applied it (tonic, elixir, potion, scroll); null for a class aura.</summary>
+    public string? Consumable { get; init; }
+    /// <summary>Kept when the auras are cleared (death): the server's <c>persist</c> flag, seen on every tonic and elixir.</summary>
+    public bool Persist { get; init; }
     /// <summary>Id of the aura's running tick chain (a re-application keeps the chain, a new instance gets a new one).</summary>
     internal long TickChain { get; set; }
 
@@ -56,7 +60,7 @@ public sealed class AuraState
     /// 1 when unknown) with its duration started again. Returns the instance and whether it is new.
     /// </summary>
     public (AuraInstance Aura, bool IsNew) Apply(string name, long nowMs, long? durationMs, int? maxStacks, int stacks,
-        IReadOnlyList<StatMod> statMods, string source, bool permanent = false)
+        IReadOnlyList<StatMod> statMods, string source, bool permanent = false, string? consumable = null, bool persist = false)
     {
         var existing = Find(name, nowMs);
         var cap = Math.Max(1, maxStacks ?? 1);
@@ -76,7 +80,9 @@ public sealed class AuraState
             MaxStacks = maxStacks,
             Source = source,
             StatMods = statMods,
-            Permanent = permanent
+            Permanent = permanent,
+            Consumable = consumable,
+            Persist = persist
         };
         _auras.Add(aura);
         return (aura, true);
@@ -101,20 +107,20 @@ public sealed class AuraState
         return aura != null && _auras.Remove(aura);
     }
 
-    /// <summary>Drops every aura except the permanent ones (passives), e.g. on death.</summary>
-    public void ClearTemporary() => _auras.RemoveAll(a => !a.Permanent);
+    /// <summary>Drops every aura except the permanent ones (passives) and those the server keeps, e.g. on death.</summary>
+    public void ClearTemporary() => _auras.RemoveAll(a => !a.Permanent && !a.Persist);
 
     public void ClearAll() => _auras.Clear();
 
     /// <summary>Removes the permanent auras that came from <paramref name="sourcePrefix"/> (a class change drops its passives).</summary>
     public void RemovePermanent(Func<AuraInstance, bool> match) => _auras.RemoveAll(a => a.Permanent && match(a));
 
-    /// <summary>Sum of a stat's known amounts in percent points (per stack where the spec says so); unknown amounts are skipped. Permanent auras only with <paramref name="passives"/>.</summary>
-    public double StatPercent(string stat, long nowMs, Action<AuraInstance, StatMod>? unknown = null, bool passives = true)
+    /// <summary>Sum of a stat's known amounts in percent points (per stack where the spec says so); unknown amounts are skipped. Permanent auras only with <paramref name="passives"/>, consumables alone with <paramref name="consumables"/>.</summary>
+    public double StatPercent(string stat, long nowMs, Action<AuraInstance, StatMod>? unknown = null, bool passives = true, bool consumables = false)
     {
         Purge(nowMs);
         var total = 0.0;
-        foreach (var aura in _auras.Where(a => passives || !a.Permanent))
+        foreach (var aura in _auras.Where(a => (passives || !a.Permanent) && (!consumables || a.Consumable != null)))
             foreach (var mod in aura.StatMods)
             {
                 if (!string.Equals(mod.Stat, stat, StringComparison.Ordinal))
@@ -127,6 +133,15 @@ public sealed class AuraState
                 total += mod.PerStack ? v * aura.Stacks : v;
             }
         return total;
+    }
+
+    /// <summary>True while an aura of a consumable is on.</summary>
+    public bool AnyConsumable(long nowMs)
+    {
+        foreach (var aura in _auras)
+            if (aura.Consumable != null && aura.ActiveAt(nowMs))
+                return true;
+        return false;
     }
 
     private void Purge(long nowMs) => _auras.RemoveAll(a => !a.ActiveAt(nowMs));

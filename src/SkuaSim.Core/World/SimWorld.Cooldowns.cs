@@ -61,11 +61,11 @@ public sealed partial class SimWorld
     /// (<c>$tha</c> is the summed stat the server sends; the client recomputes the GCD on every change).
     /// </summary>
     internal double HasteMultiplier => Math.Min(AutoHasteMultiplier,
-        MeasuredDamage?.SkillHaste is { } proven ? CoreStatRatings.HasteCooldownCoefficient(proven) : double.MaxValue);
+        MeasuredDamage?.SkillHaste is { } proven ? CoreStatRatings.HasteCooldownCoefficient(proven + ConsumableHaste) : double.MaxValue);
 
     /// <summary>The auto attack's own multiplier: its measured pace holds even when the skills prove more haste.</summary>
     private double AutoHasteMultiplier => MeasuredDamage?.Haste is { } measured
-        ? CoreStatRatings.HasteCooldownCoefficient(measured + CapturedPingHaste) // the class's own haste auras are already in it
+        ? CoreStatRatings.HasteCooldownCoefficient(measured + CapturedPingHaste + ConsumableHaste) // the class's own haste auras are already in it
         : CoreStatRatings.HasteCooldownCoefficient((CombatProfile?.Stats.Haste ?? 0) + AuraStatPercent(Data.SpecStat.Haste) / 100.0);
 
     /// <summary>The measured haste comes from the auto attack's intervals, so the testers' ping made it look lower by this much.</summary>
@@ -74,8 +74,16 @@ public sealed partial class SimWorld
     internal int GlobalCooldownMs => (int)Math.Round(BaseGlobalCooldownMs * HasteMultiplier);
 
     internal int EffectiveCooldownMs(int slot) =>
-        IsAutoSlot(slot) && MeasuredDamage?.AutoIntervalMs is { } measured ? measured - CapturedPingShareMs // haste already in it
+        IsAutoSlot(slot) && MeasuredDamage?.AutoIntervalMs is { } measured ? FasterByConsumables(measured - CapturedPingShareMs) // haste already in it
         : slot >= 0 && slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].Cooldown) * (IsAutoSlot(slot) ? AutoHasteMultiplier : HasteMultiplier)) : 0;
+
+    private int FasterByConsumables(int intervalMs)
+    {
+        if (ConsumableHaste is not (not 0 and var more))
+            return intervalMs;
+        var own = (CombatProfile?.Stats.Haste ?? 0) - (CombatProfile?.Attributes?.HasteGain ?? 0);
+        return (int)Math.Round(intervalMs * CoreStatRatings.HasteCooldownCoefficient(own + more) / CoreStatRatings.HasteCooldownCoefficient(own));
+    }
 
     private bool IsAutoSlot(int slot) => slot == 0 && (Skills.Length == 0 || Skills[0].Auto);
 
@@ -123,6 +131,11 @@ public sealed partial class SimWorld
         {
             if (!Alive || slot is < 0 or > 5 || Now < SkillReadyAtMs(slot))
                 return false;
+            if (slot == ItemSlot)
+            {
+                UseItemSlot();
+                return true; // as in the client: the call went through, whatever testAction did with it
+            }
             RecordManualSkillUse(slot);
             if (SlotUnlocked(slot) && Target is { Alive: true } target && Eq(target.Cell, Cell))
             {
@@ -190,8 +203,9 @@ public sealed partial class SimWorld
     private bool TrySpendMana(int slot, bool spend = true)
     {
         // $cmc: the average at the captured casts (of the sampler phase like this fight when known), own auras included, else what the simulated self auras change. Rounded like the client.
-        var cmc = (ManaSlot(slot) is null ? null : MeasuredFight?.ManaCostFactors.ElementAtOrDefault(slot)) ?? ManaSlot(slot)?.CostFactor ?? Math.Max(0, 1 + AuraStatPercent(Data.SpecStat.ManaCost) / 100.0);
-        var cost = slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].MP) * cmc) : 0;
+        var cmc = (ManaSlot(slot) is null ? null : MeasuredFight?.ManaCostFactors.ElementAtOrDefault(slot)) ?? ManaSlot(slot)?.CostFactor;
+        cmc = cmc is { } own ? Math.Max(0, own + ConsumablePercent(Data.SpecStat.ManaCost) / 100.0) : Math.Max(0, 1 + AuraStatPercent(Data.SpecStat.ManaCost) / 100.0);
+        var cost = slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].MP) * cmc.Value) : 0;
         if (cost == 0)
             return true;
         if (!ManaModelled)
@@ -227,6 +241,8 @@ public sealed partial class SimWorld
     /// </summary>
     private bool TryFireSkill(int slot, SimMonster target)
     {
+        if (slot == ItemSlot)
+            return UseItemSlot();
         var auto = IsAutoSlot(slot);
         if (auto ? (_autoAttackChainActive && AutoAttacking) || Now < AutoAttackReadyAtMs : Now < SkillReadyAtMs(slot))
             return false;
@@ -317,6 +333,7 @@ public sealed partial class SimWorld
         DropSentActions();
         _autoAttackDueMs = _attacksHeldUntilMs = NeverUsedMs;
         ResetAreaRemoval();
+        _itemLockedUntilMs = NeverUsedMs;
         Array.Fill(_skillUsedAtMs, NeverUsedMs);
         _autoAttackChain++;
         _autoAttackChainActive = false;
