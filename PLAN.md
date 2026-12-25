@@ -61,7 +61,7 @@ Accuracy to keep: `class-accuracy` single target 4 % median DPS error; farm with
 - Every map, monster, class and item gets a record: what is known, from where, how often seen, what is missing.
 - `skuasim coverage <script>` tells before a run what the script uses and which data is missing. A list ranks what to capture next by the
   number of scripts that need it.
-- The raw packet archives already on disk are read again to fill the records.
+- The raw packet archives already on disk are read again to fill the records of quests, drops, maps and shops (they hold no fights).
 - Confidence in the report: how much of the time and result came from invented or rarely seen data.
 - A run of all solo scripts, repeated after each stage: finished, stuck, error or missing data. What stops most scripts is fixed first.
 - **Done when:** every result shows what it rests on, and the run of all scripts gives a number to follow.
@@ -75,7 +75,8 @@ Accuracy to keep: `class-accuracy` single target 4 % median DPS error; farm with
 - Any effect (damage, heal, aura, shield, stun, taunt, less healing) from anyone to anyone: player, ally, monster.
 - A monster has a list of attacks as data: when (time, order, health, phase, message), at whom, with which effect, how it is avoided.
 - The cues scripts listen to (messages, animations, zones) come at the right moment. The Escherion rule in `World/BossMechanics.cs` becomes data.
-- Collector: records a fight as a sequence (attack, cue, target, aura, health), not only totals; new schema version with migration and backup.
+- Collector: keeps whole fights as redacted packet recordings (attack, cue, target, aura, health in order), read by the simulator's own reader.
+  Recording first, meaning later: a rule found later can be read from old fights. No change to the `gamedata.json` schema is needed for it.
   **This part starts early**, so that data comes in while the user plays.
 - Known limit: the Ultra bosses were captured in very few fights (Ultra Nulgath: 3 attacks). They have to be fought again with the new Collector.
 - **Done when:** the UltrasLW scripts run without code for any boss, and the compositions proven in the game also win here.
