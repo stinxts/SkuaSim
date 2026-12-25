@@ -34,6 +34,7 @@ internal static class CliEntry
             "servers-update" => RunServersUpdate(rest, installation),
             "servers-show" => RunServersShow(rest, installation),
             "classes-update" => RunClassesUpdate(rest, installation),
+            "items-update" => RunItemsUpdate(rest, installation),
             "class-specs" => RunClassSpecs(rest, installation),
             "whatif" => RunWhatIf(rest, installation),
             "import-data" => RunImportData(rest, installation),
@@ -188,6 +189,45 @@ internal static class CliEntry
 
     private static string ServersPathFor(string[] args, SkuaInstallation installation) =>
         GetOption(args, "--servers") ?? new SimulationRunner(installation).FindDefaultServersPath();
+
+    /// <summary>
+    /// Builds data\aqw_items.json from AQW Wiki item pages, for the usable items the collected data does not fully tell.
+    /// </summary>
+    private static int RunItemsUpdate(string[] args, SkuaInstallation installation)
+    {
+        var runner = new SimulationRunner(installation);
+        var dataDir = Path.GetDirectoryName(Path.GetFullPath(runner.FindDefaultCalendarPath()))!;
+        var gameData = GetOption(args, "--gamedata") ?? runner.FindDefaultGameDataPath();
+        var itemsPath = GetOption(args, "--items") ?? Path.Combine(dataDir, UsableItemWiki.DefaultFileName);
+        var cacheDir = GetOption(args, "--cache") ?? Path.Combine(dataDir, AqwClassCatalog.DefaultCacheFolderName);
+        var budget = AqwClassCatalogUpdater.HardMaxRequests;
+        if (GetOption(args, "--max-requests") is { } maxText && (!int.TryParse(maxText, out budget) || budget < 0))
+        {
+            Console.Error.WriteLine($"--max-requests must be a whole number from 0 to {AqwClassCatalogUpdater.HardMaxRequests}.");
+            return 1;
+        }
+        budget = Math.Min(budget, AqwClassCatalogUpdater.HardMaxRequests);
+        if (args.Any(a => string.Equals(a, "--offline", StringComparison.OrdinalIgnoreCase)))
+            budget = 0;
+        if (gameData == null || !File.Exists(gameData))
+        {
+            Console.Error.WriteLine("No gamedata.json (the Collector writes it).");
+            return 1;
+        }
+
+        // Without the wiki file, so items an earlier update answered are looked up again.
+        var catalog = new UsableItemCatalog(GameDataCatalog.Load(gameData, null).Captured);
+        var wiki = UsableItemWiki.TryLoad(itemsPath) ?? new UsableItemWiki();
+        using var fetcher = new AqwWikiFetcher(cacheDir, budget);
+        var result = wiki.UpdateAsync(catalog, fetcher).GetAwaiter().GetResult();
+        wiki.Save(itemsPath);
+        foreach (var skipped in result.Skipped)
+            Console.WriteLine($"  not used: {skipped}");
+        Console.WriteLine($"{result.Written} of {result.Wanted} actions written to {itemsPath}; {fetcher.RequestsMade} requests.");
+        if (fetcher.StopReason != null)
+            Console.WriteLine($"Stopped: {fetcher.StopReason}");
+        return 0;
+    }
 
     /// <summary>
     /// Builds the AQW Wiki class catalog (data\aqw_classes.json). The only command that reads class pages from the wiki:
@@ -1004,6 +1044,9 @@ internal static class CliEntry
         Console.WriteLine("                         [--offline] [--no-captured] [--classes <path>] [--cache <dir>] [--coverage <file.md>]");
         Console.WriteLine("                                 Build data\\aqw_classes.json from AQW Wiki class pages (captured classes by default;");
         Console.WriteLine("                                 polite, cached, resumable; simulations stay offline)");
+        Console.WriteLine("  skuasim items-update [--max-requests <n>] [--offline] [--gamedata <path>] [--items <path>] [--cache <dir>]");
+        Console.WriteLine("                                 Build data\\aqw_items.json from AQW Wiki item pages: effects of potions and scrolls the");
+        Console.WriteLine("                                 collected data does not tell (polite, cached, at most 50 requests)");
         Console.WriteLine("  skuasim class-specs census [--classes <path>] [--out <path>] [--coverage <file.md>] [--no-parse] [--captured <names.txt> [--a4-queue <file.md>]]");
         Console.WriteLine("                                 List every class-page sentence by skill set in data\\aqw_class_specs.json (offline)");
         Console.WriteLine("  skuasim whatif <script.cs> --add \"Item\" [--add ...] [--scenario <file.json>] [--max-virtual-min <num>]   Compare a run with and without items (quest pets...)");

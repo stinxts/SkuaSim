@@ -50,7 +50,9 @@ public sealed partial class GameDataCatalog
     private GameDataCatalog(GameDatabase captured, string? capturedPath, Dictionary<int, QuestData> quests, string? questDataPath)
     {
         Captured = captured;
-        _usables = new(() => new UsableItemCatalog(captured));
+        // The wiki file next to gamedata.json, read once when the data is loaded.
+        var wiki = UsableItemWiki.TryLoad(capturedPath == null ? null : Path.Combine(Path.GetDirectoryName(capturedPath)!, UsableItemWiki.DefaultFileName));
+        _usables = new(() => new UsableItemCatalog(captured, wiki));
         CapturedPath = capturedPath;
         Quests = quests;
         QuestDataPath = questDataPath;

@@ -36,7 +36,7 @@ public sealed class DataSnapshotManifest
 /// <summary>
 /// A frozen copy of the data a simulation reads — the collector database with the shared data merged and migrated
 /// (exactly what <see cref="GameDataCatalog"/> builds in memory), Skua's QuestData.json, the AE calendar and the AQW
-/// server list — stored in
+/// server list, and the wiki texts of consumables — stored in
 /// <c>data\snapshots\&lt;name&gt;\</c>. Scenarios that name it (<c>"dataSnapshot"</c>) or runs with <c>--data</c> read
 /// only these files, so the regression suite gives the same results while the collector keeps writing gamedata.json.
 /// A snapshot is never overwritten; make a new one to take in newer data.
@@ -156,6 +156,13 @@ public sealed class DataSnapshot
             {
                 sources.Add(Describe(serversPath, Path.GetFullPath(serversPath)));
                 File.Copy(serversPath, Path.Combine(tmp, AqwServerList.DefaultFileName));
+            }
+            // Wiki texts of consumables: the file next to gamedata.json, which is where a run looks for it.
+            var itemsPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(gameDataPath))!, UsableItemWiki.DefaultFileName);
+            if (File.Exists(itemsPath))
+            {
+                sources.Add(Describe(itemsPath, itemsPath));
+                File.Copy(itemsPath, Path.Combine(tmp, UsableItemWiki.DefaultFileName));
             }
             // Skill rotations: the first existing file of each name (the user's edits, then the downloaded set).
             foreach (var path in advancedSkillsPaths ?? [])
