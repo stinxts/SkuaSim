@@ -21,6 +21,10 @@ if (args.Length >= 4 && args[0] == ClassSampleTests.ChildArg)
 if (args.Length >= 2 && args[0] == CboTests.ChildArg)
     return CboTests.RunChild(installation, args[1]);
 
+// Child-process mode used by the consumables determinism test.
+if (args.Length >= 2 && args[0] == ConsumableTests.ChildArg)
+    return ConsumableTests.RunChild(installation, args[1]);
+
 return CoreTests.RunAll(installation);
 
 internal static class CoreTests
@@ -184,6 +188,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "consumables") // potions, elixirs, tonics and scrolls only (115)
+            {
+                ConsumableTests.Run(installation, tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "area") // skills that remove the area of effect only (113)
             {
                 AreaRemovalTests.Run(installation, tempDir);
@@ -267,6 +277,7 @@ internal static class CoreTests
             ClassHealingTests.Run(installation, tempDir);
             AreaRemovalTests.Run(installation, tempDir);
             CboTests.Run(installation, tempDir);
+            ConsumableTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");

@@ -274,6 +274,14 @@ In the UI, use the "CoreBots Settings (CBO)" section of the scenario editor (**L
 - Every run gets its own temporary options folder (and `%APPDATA%` stand-in), deleted afterwards, so scripts do not read or write your Skua options. A script that expects a file there finds nothing.
 - Skua options that have no effect in SkuaSim and were changed by the script are listed in the report.
 
+### Potions, elixirs, tonics and scrolls
+
+Put them in the scenario's `inventory` (`{ "name": "Potent Battle Elixir", "category": "Item", "quantity": 20 }`). A script equips one
+(`Bot.Inventory.EquipUsableItem`) and uses it from slot 5 (`Bot.Skills.UseSkill(5)`, `CoreBots.UsePotion`): the stack goes down, the slot has the item's
+own cooldown, the aura shows up in `Bot.Self.Auras` / `Bot.Target.Auras` and changes the fight until it ends. Aura names and durations come from
+collected packets, sizes from the item's text. What no source tells (e.g. "restores a significant amount of health") is not simulated:
+the report's `Consumables` section lists the uses and the unknown effects.
+
 ### 5. Run the Automated Test Suites
 ```powershell
 dotnet run --project tests\SkuaSim.Collector.Tests\SkuaSim.Collector.Tests.csproj

@@ -232,6 +232,16 @@ public sealed class SimulationReport
         sb.AppendLine($"| Maps Visited | {(MapsVisited.Count > 0 ? string.Join(", ", MapsVisited.Select(m => $"`{m}`")) : "_none_")} |");
         sb.AppendLine();
 
+        if (FinalState.ConsumablesUsed.Count > 0)
+        {
+            sb.AppendLine("## Consumables");
+            sb.AppendLine("| Item | Used | Simulated effect | Not known, not simulated |");
+            sb.AppendLine("|---|---|---|---|");
+            foreach (var used in FinalState.ConsumablesUsed)
+                sb.AppendLine($"| {used.Name} (#{used.ItemId}) | {used.Uses:N0} | {(used.Effect.Length > 0 ? used.Effect : "none")} | {(used.Unknown.Length > 0 ? used.Unknown : "-")} |");
+            sb.AppendLine();
+        }
+
         if (MissingUnlockItems.Count > 0)
         {
             sb.AppendLine("## Paths That Depend on Items the Character Does Not Own");

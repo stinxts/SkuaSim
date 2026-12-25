@@ -42,8 +42,9 @@ public sealed partial class SimWorld
     private int RollCount(double rate) => (int)Math.Floor(rate) + (_ctx.CombatRng.NextDouble() < rate - Math.Floor(rate) ? 1 : 0);
 
     /// <summary>The weapon procs of one landed use: their mana and their damage together.</summary>
-    private int RollProcs(MeasuredClassDamage measured, double race)
+    private int RollProcs(MeasuredClassDamage measured, double race, SimMonster monster)
     {
+        var buff = ConsumableBuff(-1, monster);
         double damage = 0;
         foreach (var proc in measured.Procs)
             for (var n = RollCount(proc.PerHit); n > 0; n--)
@@ -51,12 +52,12 @@ public sealed partial class SimWorld
                 GainMana(MeasuredMana?.PerProc.GetValueOrDefault(proc.Id) ?? 0);
                 if (proc.Id == MeasuredClassDamage.ClassSustain.HealingProc)
                     ApplyHpGain(MeasuredSustain?.ProcGain);
-                if (proc.Damage is not { Expected: > 0 } source || _ctx.CombatRng.NextDouble() < source.AvoidChance)
+                if (proc.Damage is not { Expected: > 0 } source || _ctx.CombatRng.NextDouble() < source.AvoidChance - buff.Hit)
                     continue;
                 if (proc.Id == "p4")
                     HealPlayer(CombatProfile.HealthVampHeal);
-                var isCrit = _ctx.CombatRng.NextDouble() < source.CritChance;
-                damage += (isCrit ? source.CritMean : source.HitMean) * CoreStatRatings.RangeFactor(WeaponRangePercent, _ctx.CombatRng.NextDouble()) * race;
+                var isCrit = _ctx.CombatRng.NextDouble() < (source.CritChance > 0 ? source.CritChance + buff.CritChance : 0);
+                damage += (isCrit ? source.CritMean : source.HitMean) * CoreStatRatings.RangeFactor(WeaponRangePercent, _ctx.CombatRng.NextDouble()) * race * buff.Damage * (isCrit ? buff.CritMean : 1);
             }
         return (int)Math.Round(damage);
     }
@@ -98,7 +99,7 @@ public sealed partial class SimWorld
                 damage += dot.TickMean * Pick(dot.Shape);
             }
             if (damage > 0)
-                DealEffectDamage(monster, (int)Math.Round(damage * (CombatProfile?.GearBoosts.GetRaceMultiplier(monster.Race) ?? 1)));
+                DealEffectDamage(monster, (int)Math.Round(damage * (CombatProfile?.GearBoosts.GetRaceMultiplier(monster.Race) ?? 1) * ConsumableBuff(-1, monster).Damage));
             return monster.Alive;
         }
     }

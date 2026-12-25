@@ -790,6 +790,7 @@ public sealed partial class SimWorld
     {
         var group = EquipGroup(item.CategoryString);
         var newClass = group == "class" && CurrentClass is { } worn && worn != item;
+        var itemReadyMs = group == "consumable" && _scenarioInitialized ? _skillUsedAtMs[ItemSlot] + EffectiveCooldownMs(ItemSlot) : NeverUsedMs;
         foreach (var other in Inventory.Where(i => i.Equipped && i != item && EquipGroup(i.CategoryString) == group))
             other.Equipped = false;
         item.Equipped = true;
@@ -803,6 +804,8 @@ public sealed partial class SimWorld
             RecalculateStats();
         if (newClass)
             ResetCooldownsForNewClass();
+        if (group == "consumable" && _scenarioInitialized && ItemInSlot != null)
+            TakeOverItemSlot(itemReadyMs);
         if (log)
             Trace.World($"Equipped {item.Name} ({item.CategoryString}).");
     }
@@ -1423,6 +1426,7 @@ public sealed partial class SimWorld
         ResetRotation(); // AdvancedSkillProvider.OnPlayerDeath
         ResetStackRamp();
         SelfAuras.ClearTemporary();
+        RefreshAttributeBuff();
         ResetAreaRemoval();
         DeadUntilMs = Now + Math.Max(1, Rules.PlayerRespawnSeconds) * 1000L;
         Trace.World($"Player died (killed by {killer.Name} in {Cell}). Respawning in {Rules.PlayerRespawnSeconds}s.");
@@ -2598,6 +2602,7 @@ public sealed partial class SimWorld
                 SkillUses = SkillUses.ToArray(),
                 SkillTargets = SkillTargets.ToArray(),
                 SkillsRefusedForMana = SkillsRefusedForMana,
+                ConsumablesUsed = ConsumablesUsed,
                 RestRequests = RestRequests,
                 RestCallsIgnored = RestCallsIgnored,
                 AuraTicks = AuraTicks,
@@ -2700,6 +2705,8 @@ public sealed class WorldSnapshot
     /// <summary>Monsters those uses reached per slot, avoided hits too; captured classes only.</summary>
     public long[] SkillTargets { get; init; } = new long[6];
     public long SkillsRefusedForMana { get; init; }
+    /// <summary>Potions, elixirs, tonics and scrolls used, in the order of their first use.</summary>
+    public IReadOnlyList<ConsumableUse> ConsumablesUsed { get; init; } = [];
     /// <summary>Rest requests sent and Rest calls the client ignored (in combat, or within 2 s of the last request).</summary>
     public long RestRequests { get; init; }
     public long RestCallsIgnored { get; init; }
