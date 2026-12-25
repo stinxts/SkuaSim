@@ -276,6 +276,8 @@ public sealed partial class SimWorld
     private void ReportConsumable(UsableItem item)
     {
         var key = item.Name.ToLowerInvariant();
+        if (item.WikiNote is { } wiki)
+            Trace.Synthesize($"consumable-wiki:{key}", $"{item.Name}: {wiki}.");
         if (item.Unknown.Count > 0)
             Trace.Synthesize($"consumable-effect:{key}", $"{item.Name}: {string.Join("; ", item.Unknown)}. " +
                 $"{(item.HasKnownEffect ? "That part is" : "It is used up, but its effect is")} not simulated." + (item.Text.Length > 0 ? $" Its text: \"{item.Text}\"" : ""));
@@ -286,7 +288,7 @@ public sealed partial class SimWorld
         var stats = item.Auras.Where(a => a.DurationMs != null).SelectMany(a => a.StatMods).Select(m => m.Stat).ToHashSet(StringComparer.Ordinal);
         if (stats.Count == 0)
             return;
-        Trace.Synthesize("consumable-numbers", "The sizes of consumable effects come from the items' texts (no packet carries them). SkuaSim's reading: percentages of one stat add up, an attribute's percentage raises " +
+        Trace.Synthesize("consumable-numbers", "The sizes of consumable effects come from the items' texts, else from their AQW Wiki pages (no packet carries them). SkuaSim's reading: percentages of one stat add up, an attribute's percentage raises " +
             "its total, crit chance, hit, dodge and haste are percentage points, crit damage is added to the crit multiplier, a hybrid hit counts half as physical and half as magical, " +
             "and the effect multiplies the captured damage, which was measured without consumables.");
         if (item.Persists)

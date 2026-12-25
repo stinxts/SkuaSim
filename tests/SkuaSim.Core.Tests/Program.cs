@@ -194,6 +194,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "wikiitems") // AQW Wiki texts of consumables only (118)
+            {
+                WikiItemsTests.Run(tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "isolation") // no network and no writes in the Skua folders (116)
             {
                 IsolationTests.Run(installation, tempDir);
@@ -285,6 +291,7 @@ internal static class CoreTests
             CboTests.Run(installation, tempDir);
             ConsumableTests.Run(installation, tempDir);
             IsolationTests.Run(installation, tempDir);
+            WikiItemsTests.Run(tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");

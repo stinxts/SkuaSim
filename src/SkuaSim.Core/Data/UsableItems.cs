@@ -34,6 +34,8 @@ public sealed record UsableItem
     /// <summary>What it does according to its text, but no source tells enough of it to simulate it.</summary>
     public IReadOnlyList<string> Unknown { get; init; } = [];
     public string Text { get; init; } = "";
+    /// <summary>What was taken from the AQW Wiki (the last source), with the page; null when nothing was.</summary>
+    public string? WikiNote { get; init; }
 
     /// <summary>
     /// Tonics and elixirs carry <c>persist</c> in every captured aura snapshot (900 s ones), and the client's <c>clearAuras</c> keeps those;
@@ -49,7 +51,7 @@ public sealed record UsableItem
 /// fields name a kind (that is how the client picks the action: <c>geia [sLink, sMeta, ItemID]</c>, World.as <c>equipUseableItem</c>).
 /// <para>Auras come from packets first: the uses of an action and the auras applied from slot 5 (<c>i1</c>) are counted per class, so an
 /// aura with exactly the same counts in the same classes belongs to it. Then the item's text gives sizes and durations; items with the same
-/// action ID share it. No list of item names: only these rules.</para>
+/// action ID share it. What neither tells comes from the AQW Wiki file (<see cref="UsableItemWiki"/>). No list of item names: only these rules.</para>
 /// </summary>
 public sealed partial class UsableItemCatalog
 {
@@ -59,14 +61,16 @@ public sealed partial class UsableItemCatalog
     private const long MinLinkedUses = 20;
 
     private readonly GameDatabase _data;
+    private readonly UsableItemWiki? _wiki;
     private readonly ConcurrentDictionary<int, UsableItem?> _known = new(); // shared by every run on the same data
     private readonly Dictionary<int, List<CapturedItem>> _byAction = new();
     private readonly Dictionary<int, List<(string Name, bool OnTarget, long? DurationMs)>> _links = new();
     private readonly Dictionary<string, bool> _auraDropsKindWord = new(StringComparer.Ordinal);
 
-    public UsableItemCatalog(GameDatabase data)
+    public UsableItemCatalog(GameDatabase data, UsableItemWiki? wiki = null)
     {
         _data = data;
+        _wiki = wiki;
         foreach (var item in data.Items.Values.OrderBy(i => i.ID))
             if (KindOf(item) != null)
                 (_byAction.TryGetValue(ActionOf(item), out var list) ? list : _byAction[ActionOf(item)] = []).Add(item);
@@ -195,12 +199,14 @@ public sealed partial class UsableItemCatalog
         return kinds.Count > 0 && kinds.All(t => t == "h");
     }
 
-    private (int? Ms, string? Note) CooldownFor(string kind, int action, string text)
+    private (int? Ms, string? Note) CooldownFor(string kind, int action, string text, int? wikiMs = null)
     {
         if (Field(action, "cd") is { } own)
             return (own, null);
         if (CooldownText().Match(text) is { Success: true } stated)
             return (int.Parse(stated.Groups[1].Value, CultureInfo.InvariantCulture) * 1000, "from the item's text");
+        if (wikiMs != null)
+            return (wikiMs, "from the AQW Wiki");
         var others = CapturedOf(kind).Select(a => Field(a, "cd")).OfType<int>().ToList();
         return others.Count >= 2 && others.Distinct().Count() == 1
             ? (others[0], $"that of all {others.Count} captured {kind}s")
@@ -228,6 +234,36 @@ public sealed partial class UsableItemCatalog
         }
 
         var needsTarget = TargetOf(kind, action);
+        // The wiki page of this item, else of another item of the same action.
+        var page = _wiki?.Find(item.Name) ?? _byAction[action].Select(i => _wiki?.Find(i.Name)).FirstOrDefault(e => e != null);
+        var fromWiki = new List<string>();
+        int? wikiCooldown = null;
+        if (page != null)
+        {
+            var wiki = ConsumableText.ReadWiki(parsed.Text.Length == 0 ? page.Description : "", page.Notes, needsTarget);
+            wikiCooldown = wiki.CooldownMs;
+            var added = wiki.StatMods.Where(m => parsed.StatMods.All(own => own.Stat != m.Stat)).ToList();
+            var addedTarget = wiki.TargetMods.Where(m => parsed.TargetMods.All(own => own.Stat != m.Stat)).ToList();
+            if (added.Count + addedTarget.Count > 0 || wiki.RestoresAllMana && !parsed.RestoresAllMana || wiki.RestoresAllHealth && !parsed.RestoresAllHealth)
+                fromWiki.Add("sizes of the effect");
+            if (parsed.DurationMs == null && wiki.DurationMs != null)
+                fromWiki.Add("duration");
+            if (parsed.AuraName == null && wiki.AuraName != null)
+                fromWiki.Add("aura name");
+            var mods = parsed.StatMods.Concat(added).ToList();
+            parsed = parsed with
+            {
+                Text = parsed.Text.Length > 0 ? parsed.Text : page.Description,
+                DurationMs = parsed.DurationMs ?? wiki.DurationMs,
+                AuraName = parsed.AuraName ?? wiki.AuraName,
+                StatMods = mods,
+                TargetMods = parsed.TargetMods.Concat(addedTarget).ToList(),
+                RestoresAllMana = parsed.RestoresAllMana || wiki.RestoresAllMana,
+                RestoresAllHealth = parsed.RestoresAllHealth || wiki.RestoresAllHealth,
+                // A word of the item's text is answered when the wiki gives a number for it; what the wiki leaves open stays open.
+                Words = parsed.Words.Where(w => !ConsumableText.Covers(w, added.Concat(addedTarget))).Concat(wiki.Words).Distinct().ToList()
+            };
+        }
         var auras = new List<UsableItemAura>();
         var links = _links.GetValueOrDefault(action) ?? [];
         var unknown = new List<string>(parsed.Unknown);
@@ -248,12 +284,16 @@ public sealed partial class UsableItemCatalog
         if (stated.Count == 0 && !parsed.RestoresAllMana && !parsed.RestoresAllHealth && unknown.Count == 0)
             unknown.Add(parsed.Text.Length == 0 ? "the item has no text" : "its text gives no size");
 
-        var (cooldown, note) = CooldownFor(kind, action, parsed.Text);
+        var (cooldown, note) = CooldownFor(kind, action, parsed.Text, wikiCooldown);
+        if (note == "from the AQW Wiki")
+            fromWiki.Add("cooldown");
         return new UsableItem
         {
             ItemId = item.ID, Name = item.Name.Trim(), Kind = kind, ActionId = action, CooldownMs = cooldown, CooldownNote = note, ManaCost = Math.Max(0, Field(action, "mp") ?? 0),
             NeedsTarget = needsTarget, Auras = auras, RestoresAllMana = parsed.RestoresAllMana, RestoresAllHealth = parsed.RestoresAllHealth,
-            Unknown = unknown.Distinct().ToList(), Text = parsed.Text
+            Unknown = unknown.Distinct().ToList(), Text = parsed.Text,
+            WikiNote = fromWiki.Count == 0 ? null : string.Create(CultureInfo.InvariantCulture,
+                $"{string.Join(", ", fromWiki)} from the AQW Wiki page /{page!.Page} (fetched {page.FetchedUtc:yyyy-MM-dd})")
         };
     }
 
@@ -280,14 +320,18 @@ public sealed partial record ConsumableText
     public bool RestoresAllHealth { get; init; }
     /// <summary>The aura the text names ("applies Righteous").</summary>
     public string? AuraName { get; init; }
-    public IReadOnlyList<string> Unknown { get; init; } = [];
+    /// <summary>The effect words left without a number.</summary>
+    public IReadOnlyList<string> Words { get; init; } = [];
+    /// <summary>Only the wiki states it apart from the other words ("Cooldown lasts 60 seconds").</summary>
+    public int? CooldownMs { get; init; }
+    public IReadOnlyList<string> Unknown => Words.Count == 0 ? [] : [$"a part of its text without a size ({string.Join(", ", Words)})"];
 
     public bool HasEffect => StatMods.Count > 0 || TargetMods.Count > 0 || RestoresAllMana || RestoresAllHealth;
 
     private const string Up = "increase|increases|increasing|boost|boosts|boosting|raise|raises";
     private const string Down = "reduce|reduces|reducing|lower|lowers|lowering|decrease|decreases";
 
-    [GeneratedRegex(@"\b(?<verb>" + Up + "|" + Down + @")\s+(?<what>[a-z ]+?)\s+by\s+(?<n>\d+)%(?:\s+and\s+(?<what2>(?!" + Up + "|" + Down + @")[a-z ]+?)\s+by\s+(?<n2>\d+)%)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?<verb>" + Up + "|" + Down + @")\s+(?<what>[a-z ]+?)\s+by\s+(?<n>\d+(?:,\d{3})*)%(?:(?:\s*,(?:\s+and)?|\s+and)\s+(?<what2>(?!(?:and|but|" + Up + "|" + Down + @")\b)[a-z ]+?)\s+by\s+(?<n2>\d+)%)*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ByPercent();
 
     [GeneratedRegex(@"\b(?<n>\d+)%\s+(?:additional\s+)?(?<what>haste|evasion|dodge|critical strike chance|critical strike damage|hit chance)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -296,7 +340,7 @@ public sealed partial record ConsumableText
     [GeneratedRegex(@"\btakes\s+(?<n>\d+)%\s+less\s+damage\b[^.]*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex TakesLess();
 
-    [GeneratedRegex(@"\bfor\s+(?:the\s+next\s+)?(?<n>\d+)\s+(?<unit>second|minute)s?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:for\s+(?:the\s+next\s+)?|effect\s+lasts\s+)(?<n>\d+(?:\.\d+)?)\s+(?<unit>second|minute)s?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Duration();
 
     [GeneratedRegex(@"\brestores\s+all\s+mana\b|\bfull\s+mana\s+bar\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -309,7 +353,7 @@ public sealed partial record ConsumableText
     private static partial Regex Applies();
 
     /// <summary>Words that name an effect; one of them left over after the numbers were read is an effect without a size.</summary>
-    [GeneratedRegex(@"\b(?:regenerate|restores?|health|mana costs?|heal\w*|damage\w*|stun\w*|drains?|slightly|" + Up + "|" + Down + @"|haste|hit|crit|evasion|str|miss|prevents?|attack recklessly|focus|chaotic|protect|energized)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:regenerate|restores?|health|mana costs?|heal\w*|damage\w*|stun\w*|drains?|slightly|" + Up + "|" + Down + @"|haste|hit|crit|evasion|str|miss|prevents?|attack recklessly|focus|chaotic|protect|energized|(?-i:HoT)|damage over time boost)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EffectWords();
 
     [GeneratedRegex(@"\([^)]*\b(?:equipped|cooldown|limit)\b[^)]*\)|you must equip[^.]*\.?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -349,15 +393,15 @@ public sealed partial record ConsumableText
 
         long? duration = null;
         if (Duration().Match(rest) is { Success: true } lasts)
-            duration = long.Parse(lasts.Groups["n"].Value, CultureInfo.InvariantCulture) * (lasts.Groups["unit"].Value.StartsWith("m", StringComparison.OrdinalIgnoreCase) ? 60_000 : 1000);
+            duration = (long)Math.Round(double.Parse(lasts.Groups["n"].Value, CultureInfo.InvariantCulture) * (lasts.Groups["unit"].Value.StartsWith("m", StringComparison.OrdinalIgnoreCase) ? 60_000 : 1000));
         var aura = Applies().Match(rest) is { Success: true } applies ? applies.Groups["name"].Value : null;
 
         Run(ByPercent(), m =>
         {
             var sign = Down.Split('|').Contains(m.Groups["verb"].Value.ToLowerInvariant()) ? -1 : 1;
             Add(self, m.Groups["what"].Value, m.Groups["n"].Value, sign, m.Value);
-            if (m.Groups["n2"].Success)
-                Add(self, m.Groups["what2"].Value, m.Groups["n2"].Value, sign, m.Value);
+            for (var i = 0; i < m.Groups["n2"].Captures.Count; i++)
+                Add(self, m.Groups["what2"].Captures[i].Value, m.Groups["n2"].Captures[i].Value, sign, m.Value);
         });
         Run(GrantsPercent(), m => Add(self, m.Groups["what"].Value, m.Groups["n"].Value, 1, m.Value));
         Run(TakesLess(), m => Add(target, "incoming damage", m.Groups["n"].Value, -1, m.Value));
@@ -369,7 +413,97 @@ public sealed partial record ConsumableText
         return new()
         {
             Text = text, DurationMs = duration, StatMods = self, TargetMods = target, RestoresAllMana = mana, RestoresAllHealth = health, AuraName = aura,
-            Unknown = words.Count == 0 ? [] : [$"a part of its text without a size ({string.Join(", ", words)})"]
+            Words = words
+        };
+    }
+
+    [GeneratedRegex(@"^Cooldown\s+(?:lasts|is)\s+(?:for\s+)?(?<n>\d+)\s+seconds?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WikiCooldown();
+
+    /// <summary>"Applies Sparrow's Flight for 15 seconds", "Applies Pangs to the target".</summary>
+    [GeneratedRegex(@"^Applies\s+(?<name>[A-Z][^,.]*?)(?=,|\s+for\s+\d|\s+to\s+(?:the\s+)?(?:target|user|player)\b)")]
+    private static partial Regex WikiApplies();
+
+    [GeneratedRegex(@"\bchance\s+to\b|\bone\s+of\s+the\s+following\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ByChance();
+
+    /// <summary>
+    /// The effect lines of an item's AQW Wiki page, each through the same rules as an item text. A line about a chance or a random
+    /// pick gives no number. An item that needs a hostile target changes its target; there SkuaSim only applies the damage taken,
+    /// so any other change stays open.
+    /// </summary>
+    /// <param name="description">The page's description, for an item whose own text is not in the data; else empty.</param>
+    public static ConsumableText ReadWiki(string description, IReadOnlyList<string> notes, bool needsTarget)
+    {
+        var self = new List<StatMod>();
+        var target = new List<StatMod>();
+        var words = new List<string>();
+        var mana = false;
+        var health = false;
+        long? duration = null, durationOfMods = null;
+        string? aura = null, auraOfMods = null;
+        int? cooldown = null;
+        foreach (var line in notes.Prepend(description).Where(l => l.Length > 0))
+        {
+            if (WikiCooldown().Match(line) is { Success: true } cd)
+            {
+                cooldown ??= int.Parse(cd.Groups["n"].Value, CultureInfo.InvariantCulture) * 1000;
+                continue;
+            }
+            var read = Read(line);
+            if (ByChance().IsMatch(line))
+            {
+                words.AddRange(read.Words.Append("an effect by chance"));
+                continue;
+            }
+            var name = WikiApplies().Match(line) is { Success: true } applies ? applies.Groups["name"].Value : read.AuraName;
+            var mods = read.StatMods.Concat(read.TargetMods).ToList();
+            // "your" names the player even on a hostile item.
+            if (needsTarget && !line.Contains(" your ", StringComparison.OrdinalIgnoreCase))
+            {
+                target.AddRange(mods.Where(m => m.Stat == SpecStat.DamageIn));
+                words.AddRange(mods.Where(m => m.Stat != SpecStat.DamageIn).Select(m => string.Create(CultureInfo.InvariantCulture,
+                    $"{m.Stat} {m.Amount.Value:+0.##;-0.##} % on the target, which SkuaSim does not apply")));
+            }
+            else
+            {
+                self.AddRange(read.StatMods);
+                target.AddRange(read.TargetMods);
+            }
+            words.AddRange(read.Words);
+            mana |= read.RestoresAllMana;
+            health |= read.RestoresAllHealth;
+            duration ??= read.DurationMs;
+            aura ??= name;
+            if (mods.Count > 0)
+            {
+                durationOfMods ??= read.DurationMs;
+                auraOfMods ??= name;
+            }
+        }
+        return new()
+        {
+            DurationMs = durationOfMods ?? duration, AuraName = auraOfMods ?? aura, CooldownMs = cooldown, StatMods = self, TargetMods = target,
+            RestoresAllMana = mana, RestoresAllHealth = health, Words = words.Distinct().ToList()
+        };
+    }
+
+    /// <summary>True when one of the numbers answers this word of an item's text.</summary>
+    public static bool Covers(string word, IEnumerable<StatMod> mods)
+    {
+        var stats = mods.Select(m => m.Stat).ToHashSet(StringComparer.Ordinal);
+        if (stats.Count == 0)
+            return false;
+        if (word.StartsWith("damage", StringComparison.Ordinal))
+            return stats.Overlaps([SpecStat.DamageOut, SpecStat.DamageIn, SpecStat.PhysicalDamageOut, SpecStat.MagicalDamageOut]);
+        return word switch
+        {
+            "haste" => stats.Contains(SpecStat.Haste),
+            "hit" or "miss" => stats.Contains(SpecStat.Hit),
+            "crit" => stats.Contains(SpecStat.Crit) || stats.Contains(SpecStat.CritDamage),
+            "evasion" => stats.Contains(SpecStat.Dodge),
+            "str" => stats.Contains(SpecStat.Strength),
+            _ => Up.Split('|').Contains(word) || Down.Split('|').Contains(word)
         };
     }
 
@@ -383,9 +517,9 @@ public sealed partial record ConsumableText
         {
             "haste" => SpecStat.Haste,
             "hit" or "hit chance" => SpecStat.Hit,
-            "critical strike chance" => SpecStat.Crit,
+            "critical strike chance" or "critical chance" or "crit chance" => SpecStat.Crit,
             "critical strike damage" => SpecStat.CritDamage,
-            "evasion" or "dodge" => SpecStat.Dodge,
+            "evasion" or "evasion chance" or "dodge" => SpecStat.Dodge,
             "physical damage" => SpecStat.PhysicalDamageOut,
             "magic damage" or "magical damage" => SpecStat.MagicalDamageOut,
             "damage" => SpecStat.DamageOut,
