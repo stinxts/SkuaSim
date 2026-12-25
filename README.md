@@ -282,6 +282,10 @@ own cooldown, the aura shows up in `Bot.Self.Auras` / `Bot.Target.Auras` and cha
 collected packets, sizes from the item's text. What no source tells (e.g. "restores a significant amount of health") is not simulated:
 the report's `Consumables` section lists the uses and the unknown effects.
 
+### No network, no changes to your Skua files
+
+A simulated script cannot reach the network: web requests, sockets, DNS, ping and mail fail at once, as on a PC without internet. No program or link is opened (`Process.Start` returns null or false, without an error). The report lists all of these under "Blocked network calls" (API and host only). Files it writes, moves or deletes in the Skua/VibeSkua folders go to a temporary copy of that run; the real files are still read. Not covered: reflection, `dynamic` objects, native code and third-party DLLs a script references, so this protects against ordinary scripts, not against hostile ones.
+
 ### 5. Run the Automated Test Suites
 ```powershell
 dotnet run --project tests\SkuaSim.Collector.Tests\SkuaSim.Collector.Tests.csproj

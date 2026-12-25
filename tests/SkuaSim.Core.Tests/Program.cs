@@ -194,6 +194,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "isolation") // no network and no writes in the Skua folders (116)
+            {
+                IsolationTests.Run(installation, tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "area") // skills that remove the area of effect only (113)
             {
                 AreaRemovalTests.Run(installation, tempDir);
@@ -278,6 +284,7 @@ internal static class CoreTests
             AreaRemovalTests.Run(installation, tempDir);
             CboTests.Run(installation, tempDir);
             ConsumableTests.Run(installation, tempDir);
+            IsolationTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
