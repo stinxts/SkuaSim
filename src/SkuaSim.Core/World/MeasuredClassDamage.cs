@@ -199,13 +199,14 @@ public sealed partial class MeasuredClassDamage
     /// <para>
     /// One phase of the class sampler as <paramref name="captured"/>: its hits and DoT damage per use are its own, <paramref name="wider"/>
     /// (all phases) fills the slots it hardly used and gives the per-class facts, and <paramref name="steady"/> (the kill-free phase) the
-    /// attack pace and the hit-to-hit variation, which need fights without a kill.
+    /// attack pace and the hit-to-hit variation, which need fights without a kill. <paramref name="sampler"/>: the class sampler's view when
+    /// <paramref name="captured"/> comes from it, for the healing no result in the packets shows.
     /// </para>
     /// </summary>
     public static MeasuredClassDamage? Find(
         CapturedClassProfile? captured, int level, int rank, string signature, int weaponId, bool magic,
         DamagePower characterPower, double critMultiplier, double gearHaste, ClassCategory category,
-        IReadOnlyList<SkillInfo> skills, GameDataCatalog catalog, CapturedClassProfile? wider = null, CapturedClassProfile? steady = null)
+        IReadOnlyList<SkillInfo> skills, GameDataCatalog catalog, CapturedClassProfile? wider = null, CapturedClassProfile? steady = null, SamplerView? sampler = null)
     {
         if (captured?.SkillCombatByProfile is not { Count: > 0 } || characterPower.Attack <= 0)
             return null;
@@ -321,7 +322,7 @@ public sealed partial class MeasuredClassDamage
                 Procs = procs,
                 Dot = dot,
                 UntimedTicksPerHit = dot == null ? ticksPerHit : 0,
-                Sustain = ClassSustain.Find(captured, set, candidates, killFree, tier, characterPower, Source, magic),
+                Sustain = ClassSustain.Find(captured, set, candidates, killFree, tier, characterPower, Source, magic, sampler),
                 // The haste is read from the same cooldown, so a wrong cooldown makes it wrong too.
                 Haste = autoInterval == null ? MeasureHaste(wider, hasteSources, tier, gearHaste, skills, paceSources) : null,
                 MoreTargets = TargetAuraOf(captured),

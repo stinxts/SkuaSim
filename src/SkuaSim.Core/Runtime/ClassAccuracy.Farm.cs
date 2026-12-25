@@ -111,8 +111,16 @@ public static partial class ClassAccuracy
             var minutes = (phase?.BenchRooms ?? []).Values.Sum(r => r.Fights.Windows) * SamplerView.TimeOverWindows(phase) / 6;
             double PerMinute(long? count) => minutes > 0 ? (count ?? 0) / minutes : 0;
             return new(phase?.Vitals?.MaxHpSeen ?? 0, sim.MaxHp, PerMinute(phase?.SamplerInfo?.Deaths) * FightSeconds / 60,
-                PerMinute(phase?.Combat?.AttacksTaken), sim.Attacks, PerMinute(phase?.Combat?.TotalDamageTaken), sim.Damage, PerMinute(phase?.Combat?.TotalHealingDone), sim.Healing);
+                PerMinute(phase?.Combat?.AttacksTaken), sim.Attacks, PerMinute(phase?.Combat?.TotalDamageTaken), sim.Damage, PerMinute(HealedOf(phase)), sim.Healing);
         }
+
+        /// <summary>
+        /// How much the own HP really rose in the fight, as the simulator counts it: the Collector's own healing total holds the full size of a heal
+        /// at full HP. A rise in the packet of a hit is counted without the hit. The passive regeneration out of combat is left out on both sides.
+        /// </summary>
+        private static long? HealedOf(CapturedClassProfile? phase) => phase?.Vitals?.HpByCause is { Count: > 0 } causes
+            ? causes.Where(c => !c.Key.StartsWith(HpCauses.QuietIdle, StringComparison.Ordinal)).Sum(c => c.Value.GainSum + Math.Max(0, c.Value.CensoredDeltaSum))
+            : phase?.Combat?.TotalHealingDone;
     }
 
     internal sealed record SimTaken(int MaxHp, double Attacks, double Damage, double Healing);
@@ -284,7 +292,7 @@ public static partial class ClassAccuracy
             var taken = rows.Select(r => r.Survival).OfType<Survival>().Where(s => s is { RealAttacks: > 0, RealDamage: > 0 }).ToList();
             if (taken.Count > 0)
                 text.AppendLine(ci, $"Simulated against real, median of {taken.Count} rooms: monster attacks at the character x {Median(taken, s => s.SimAttacks / s.RealAttacks):0.00}, " +
-                    $"damage taken x {Median(taken, s => s.SimDamage / s.RealDamage):0.00}. Real deaths per 180 s: {taken.Sum(s => s.RealDeaths):0.#} in {taken.Count(s => s.RealDeaths > 0)} rooms, too few because Collector 1.16.0 counted none.").AppendLine();
+                    $"damage taken x {Median(taken, s => s.SimDamage / s.RealDamage):0.00}, healed x {taken.Sum(s => s.SimHealing) / Math.Max(1, taken.Sum(s => s.RealHealing)):0.00} (sums). Real deaths per 180 s: {taken.Sum(s => s.RealDeaths):0.#} in {taken.Count(s => s.RealDeaths > 0)} rooms, too few because Collector 1.16.0 counted none.").AppendLine();
             if (!result.LegacyRooms)
             {
                 text.AppendLine("| Room | Rooms compared | KPM error median | mean | too fast | off by more than 2x |").AppendLine("|---|---|---|---|---|---|");

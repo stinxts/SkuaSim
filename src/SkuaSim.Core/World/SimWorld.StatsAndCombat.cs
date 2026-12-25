@@ -591,6 +591,7 @@ public sealed partial class SimWorld
             if (_ctx.MonsterRng.NextDouble() < 1 - (1 - missChance) * (1 - CombatProfile.Stats.EvasionChance))
             {
                 PlayerDodges++;
+                ApplyHpGain(MeasuredSustain?.AvoidGain);
                 return;
             }
         }

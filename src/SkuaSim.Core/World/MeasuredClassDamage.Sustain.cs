@@ -22,7 +22,7 @@ public sealed partial class MeasuredClassDamage
     /// </list>
     /// The HP a skill costs is in its text (MeasuredClassDamage.SkillTexts.cs).
     /// </summary>
-    public sealed record ClassSustain
+    public sealed partial record ClassSustain
     {
         /// <summary>Slots 0-4; null = the skill was never seen healing.</summary>
         public required IReadOnlyList<SkillHeal?> BySlot { get; init; }
@@ -36,14 +36,24 @@ public sealed partial class MeasuredClassDamage
         /// <summary>Heal ticks while the class uses its skills; null when it has none or their rate is unknown.</summary>
         public required MeasuredDot? Hot { get; init; }
 
-        /// <summary>The slots that drain, and the share of the own max HP one landed use gives.</summary>
-        public required IReadOnlyList<int> DrainSlots { get; init; }
-        public required double DrainShare { get; init; }
+        /// <summary>
+        /// The own HP one landed use of slots 0-4 gives without a heal result in the packets (a drain, a heal on hit); null = none seen.
+        /// </summary>
+        public required IReadOnlyList<HpGain?> SlotGains { get; init; }
+
+        /// <summary>What an avoided monster attack gives; null = nothing seen. Only from the class sampler.</summary>
+        public HpGain? AvoidGain { get; init; }
+
+        /// <summary>What one weapon proc gives (Dauntless, <c>p14</c>); null = not measured. Only from the class sampler.</summary>
+        public HpGain? ProcGain { get; init; }
+
+        /// <summary>The lifesteal weapon procs whose real healing the class sampler shows (none at all for <c>p12</c>): the estimate of StatEngine must not count.</summary>
+        public IReadOnlyList<string> MeasuredLifestealProcs { get; init; } = [];
 
         /// <summary>HP gained in combat that no result in the packets explains, as a share of the max HP per second.</summary>
         public required double SharePerSecond { get; init; }
 
-        public bool Heals => BySlot.Any(h => h != null) || Hot != null || DrainShare > 0 || SharePerSecond > 0;
+        public bool Heals => BySlot.Any(h => h != null) || Hot != null || SlotGains.Any(g => g != null) || AvoidGain != null || ProcGain != null || SharePerSecond > 0;
 
         /// <summary>Fewest HP gains before a drain or an unexplained gain is used.</summary>
         public const int MinGains = 15;
@@ -54,7 +64,7 @@ public sealed partial class MeasuredClassDamage
         private static readonly string[] LifestealProcs = ["p12", "p14"];
 
         internal static ClassSustain Find(CapturedClassProfile captured, List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> set,
-            List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> all, List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> killFree, int tier, DamagePower character, Func<int, string?> source, bool magic)
+            List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> all, List<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> killFree, int tier, DamagePower character, Func<int, string?> source, bool magic, SamplerView? sampler)
         {
             var heals = new SkillHeal?[Slots];
             for (var i = 0; i < Slots; i++)
@@ -73,7 +83,7 @@ public sealed partial class MeasuredClassDamage
                 var cost = HpCostOf(skill.Description, out var unknown);
                 // The captured skill list can be another class's (ArchPaladin holds Dragon of Time's on 2026-12-13): the class's own
                 // HP losses must show the cost.
-                if (cost != null && CostWasSeen(captured, cost.Share))
+                if (cost != null && CostWasSeen(sampler?.Profile ?? captured, cost.Share))
                     costs[skill.Slot] = cost;
                 else if (unknown || cost != null)
                     unknownCosts.Add(skill.Slot);
@@ -86,6 +96,16 @@ public sealed partial class MeasuredClassDamage
             double drain = 0;
             if (drains.Count > 0 && gains.Sum(g => g.Count) >= MinGains)
                 drain = Median(gains);
+            // One phase of the class sampler holds too few HP gains, and most of them end at full HP: all phases together tell more.
+            var solo = sampler == null ? null : SoloHealing.Of(sampler, vamp, drains, costs);
+
+            // The HP losses the sampler shows on a skill whose text gives no usable cost.
+            for (var i = 0; i < Slots; i++)
+                if (costs[i] == null && solo?.Costs[i] is { } seen)
+                {
+                    costs[i] = seen;
+                    unknownCosts.Remove(i);
+                }
 
             return new ClassSustain
             {
@@ -94,9 +114,11 @@ public sealed partial class MeasuredClassDamage
                 UnknownCosts = unknownCosts,
                 Hot = MeasuredDot.FindHot(captured, all.Where(c => c.Tier <= tier).Select(c => (c.Combat, c.Power.For(null, magic) / c.Power.Boost)).ToList(),
                     killFree.Select(c => (c.Combat, c.Power.For(null, magic) / c.Power.Boost)).ToList(), character.For(null, magic) / character.Boost),
-                DrainSlots = drain > 0 ? drains : [],
-                DrainShare = drain,
-                SharePerSecond = UnexplainedPerSecond(captured, drains.Count > 0 ? [] : gains, vamp, costs.Any(c => c != null))
+                SlotGains = solo?.SlotGains ?? [.. Enumerable.Range(0, Slots).Select(i => drain > 0 && drains.Contains(i) ? HpGain.Fixed(drain) : null)],
+                AvoidGain = solo?.Avoid,
+                ProcGain = solo?.Proc,
+                MeasuredLifestealProcs = solo?.LifestealProcs ?? [],
+                SharePerSecond = solo?.SharePerSecond ?? UnexplainedPerSecond(captured, drains.Count > 0 ? [] : gains, vamp, costs.Any(c => c != null))
             };
         }
 

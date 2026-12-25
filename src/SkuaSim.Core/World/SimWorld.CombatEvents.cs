@@ -258,8 +258,8 @@ public sealed partial class SimWorld
         }
 
         PayHpCost(slot, targetsHit, perTarget: true);
-        if (landed && MeasuredSustain is { } sustain && sustain.DrainSlots.Contains(slot))
-            HealPlayer(MaxHealth * sustain.DrainShare);
+        if (landed && MeasuredSustain is { } sustain && slot < sustain.SlotGains.Count)
+            ApplyHpGain(sustain.SlotGains[slot]);
 
         // Deaths after every target was hit, the main target last: its death ends the player's attack.
         foreach (var monster in targets.Where(m => m != target && m.HP <= 0).ToList())

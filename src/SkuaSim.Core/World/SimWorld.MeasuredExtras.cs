@@ -49,6 +49,8 @@ public sealed partial class SimWorld
             for (var n = RollCount(proc.PerHit); n > 0; n--)
             {
                 GainMana(MeasuredMana?.PerProc.GetValueOrDefault(proc.Id) ?? 0);
+                if (proc.Id == MeasuredClassDamage.ClassSustain.HealingProc)
+                    ApplyHpGain(MeasuredSustain?.ProcGain);
                 if (proc.Damage is not { Expected: > 0 } source || _ctx.CombatRng.NextDouble() < source.AvoidChance)
                     continue;
                 if (proc.Id == "p4")
