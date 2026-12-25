@@ -215,6 +215,11 @@ internal static class CoreTests
                 CombatExitTests.Run(runner, tempDir);
                 TestQuestPetsAndUnlockItems(runner, tempDir);
                 TestBackgroundTaskDeterminism(runner, tempDir);
+                TestKillQuestHintsOnDemandMonstersAndStallDetector(runner, tempDir);
+                TestSchemaV2QuestGatedAndUnknownRateDrops(runner, tempDir);
+                TestPvpMatchMtcidAndTrophies(runner, tempDir);
+                TestQuestGateNamesResolved(runner, tempDir);
+                TestFarmTargetsWithCarriedOverQuests(runner, tempDir);
                 WorldLockTests.Run();
                 return 0;
             }

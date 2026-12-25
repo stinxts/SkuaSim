@@ -224,7 +224,7 @@
                                     <TextBlock Text="Ping (ms)" Classes="MetricLabel" />
                                     <TextBox Text="{Binding PingMsText}"
                                              PlaceholderText="Not set"
-                                             ToolTip.Tip="Network round trip in fights (0-5000 ms). Empty: none simulated, captured classes keep the pace of the testers' own connections. Any number replaces their ping with this one, so 0 is faster than empty." />
+                                             ToolTip.Tip="Network round trip in fights and for the server's answers outside them (0-5000 ms). Empty: none simulated, captured classes keep the pace of the testers' own connections. Any number replaces their ping with this one, so 0 is faster in fights than empty." />
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
