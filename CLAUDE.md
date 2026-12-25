@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -43,6 +43,9 @@ dotnet run --project src\SkuaSim.UI
   The solo part of SkuaSim is based on solo data, monsters included (user decision 2026-12-24): never calibrate it on totals that hold army fights.
   Monsters use solo data first (`Data/GameDataCatalog.MonsterData.cs`: respawn, attack interval, hit, misses). A sampler class takes damage as measured in its own phases (`World/MeasuredClassDefense.cs`: dodge, damage per landed hit, max HP).
   Judge a change by this one too. User decision 2026-12-24: no more chase for exact causes; the simulator is slowed down to come close to the real pace (PLAN item 19).
+- Run record (`Runtime/RunRecorder.cs`, `RunEvent.cs`, `TimeAccount.cs`, `World/SimWorld.Record.cs`): typed events, `run --timeline <file>` (JSON Lines), and the report sections
+  "Where the time went" (every virtual ms booked once, sums to the total) and "What led to it". It only observes: never a roll, a scheduled event or a sleep. New mechanics
+  add their events with `Record.Add(new RunEvent(...))` inside `World.Sync`, auras through `PutAura`.
 - `skuasim bug-report <diagnostic.json>` runs a diagnostic made in Skua by `tools\skua\SkuaSim_Diagnostic.cs` and writes the
   filled `docs\BUG_REPORT_TEMPLATE.md` (`Runtime/BugReportWriter.cs`). Core test 26 runs that Skua script inside the
   simulator, so a change to it must keep compiling against the real Skua DLLs and must never write the character name

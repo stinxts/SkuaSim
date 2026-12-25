@@ -100,7 +100,7 @@ public sealed partial class SimWorld
         var call = Record.Call;
         var ownSleep = call is null or "Bot.Sleep" or "Bot.SleepAsync";
         if (!_missingKnown)
-            FindMissing();
+            Observe(FindMissing, ref _missingKnown);
         var (use, waiting, monster) =
             !Alive ? (TimeUse.Dead, null, _killedBy)
             : !MapLoaded || !LoggedIn || call != null && call.StartsWith("Bot.Map.Join", StringComparison.Ordinal) ? (TimeUse.ChangingMap, null, null)
@@ -111,10 +111,26 @@ public sealed partial class SimWorld
             : ownSleep ? (TimeUse.ScriptSleep, null, null)
             : (TimeUse.SkuaWait, call, (string?)null);
         if (!_questKeyKnown)
-            FindQuestKey();
+            Observe(FindQuestKey, ref _questKeyKnown);
         if (!ReferenceEquals(_mapSeen, MapName))
             (_mapSeen, _mapShown) = (MapName, Record.Clean(MapName));
         return new TimeOwner(use, waiting, _mapShown, monster, _wantedItem?.Name, _questKey);
+    }
+
+    /// <summary>
+    /// A flow that lost its turn (the reported detach fallback) can change a list while it is read here without the lock. The record then
+    /// asks again at the next step; it must never end the run.
+    /// </summary>
+    private static void Observe(Action look, ref bool known)
+    {
+        try
+        {
+            look();
+        }
+        catch (InvalidOperationException)
+        {
+            known = false;
+        }
     }
 
     // ---------------------------------------------------------------- the wanted item and the quests
