@@ -21,7 +21,22 @@ public sealed class CombatApi : ApiBase
             return false;
         var mon = World.FindMonster(null, mapId: id, currentCellOnly: true, aliveOnly: true)
                   ?? World.MonstersInCell().FirstOrDefault(m => m.Alive && (m.MapID == id || m.MonID == id));
-        return World.Attack(mon);
+        return AttackOrCorpse(mon, m => m.MapID == id || m.MonID == id);
+    }
+
+    /// <summary>
+    /// skua.swf's <c>attackTarget</c>: true for any matching monster in the cell, a living one first (<c>getBestMonsterTarget</c>). A corpse
+    /// becomes the target too, and the client drops it at the next look at it (<c>getTargetMonster</c>): the character fights nobody.
+    /// </summary>
+    private bool AttackOrCorpse(SimMonster? living, Func<SimMonster, bool> matches)
+    {
+        if (World.Attack(living))
+            return true;
+        if (!World.LoggedIn || !World.MapLoaded || !World.MonstersInCell().Any(matches))
+            return false;
+        if (living == null)
+            World.ClearTarget();
+        return true;
     }
 
     public bool Attack(Monster monster) => monster != null && Attack(monster.MapID > 0 ? monster.MapID : monster.ID);
@@ -32,7 +47,7 @@ public sealed class CombatApi : ApiBase
             return false;
         World.EnsureRequestedMonster(name);
         var mon = World.FindMonster(name, currentCellOnly: true, aliveOnly: true);
-        return World.Attack(mon);
+        return AttackOrCorpse(mon, m => SimWorld.NameMatches(m.Name, name));
     }
 
     public bool SelectMonster(int id)
@@ -250,23 +265,41 @@ public sealed class HuntApi : ApiBase
 
     public void Monster(string name, CancellationToken? token)
     {
-        World.EnsureRequestedMonster(name);
-        var mon = FindAndJump(m => SimWorld.NameMatches(m.Name, name));
-        if (mon != null)
-            HuntDown(mon, m => SimWorld.NameMatches(m.Name, name), token);
-        else
-            Sleep(250);
+        var names = (name ?? "").Split('|');
+        Search(m => names.Any(n => SimWorld.NameMatches(m.Name, n)), () =>
+        {
+            foreach (var n in names)
+                World.EnsureRequestedMonster(n);
+        }, $"'{name}'", token);
     }
 
     public void Monster(int id) => Monster(id, null);
 
-    public void Monster(int id, CancellationToken? token)
+    public void Monster(int id, CancellationToken? token) => Search(m => m.MonID == id || m.MapID == id, () => { }, $"with ID {id}", token);
+
+    /// <summary>
+    /// ScriptHunt._Hunt: looks for a living monster until there is one, forever when there never is. Skua looks again at once; here every
+    /// 20 ms, the shortest of its own polls, so that virtual time passes and the no-progress watchdog ends a hunt that would hang the game.
+    /// </summary>
+    private void Search(Func<SimMonster, bool> wanted, Action prepare, string what, CancellationToken? token)
     {
-        var mon = FindAndJump(m => m.MonID == id || m.MapID == id);
-        if (mon != null)
-            HuntDown(mon, m => m.MonID == id || m.MapID == id, token);
-        else
-            Sleep(250);
+        var noted = false;
+        while (token?.IsCancellationRequested != true)
+        {
+            Ctx.ThrowIfStopping();
+            prepare();
+            if (FindAndJump(wanted) is { } mon)
+            {
+                HuntDown(mon, wanted, token);
+                return;
+            }
+            if (!noted && World.MapLoaded && !World.AllMonsters().Any(wanted))
+            {
+                noted = true;
+                Ctx.Trace.Warn($"Hunt.Monster: no monster {what} on map '{World.MapName}'. Skua goes on searching until one lives, so the script waits here.");
+            }
+            Sleep(Math.Max(1, Waits.WAIT_SLEEP / 5));
+        }
     }
 
     public void Monster(Monster monster) => Monster(monster, null);
