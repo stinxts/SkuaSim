@@ -384,6 +384,7 @@ public partial class ScenarioEditorViewModel : ViewModelBase
             SyncForgeCategoryCheckStates();
 
             ApplyScenarioOptionsToEditorRows(scenario.Options);
+            LoadCbo(scenario.Cbo, fromFile: false);
 
             IsDirty = false;
             EditorStatusText = string.IsNullOrWhiteSpace(LoadedFilePath)
@@ -491,6 +492,7 @@ public partial class ScenarioEditorViewModel : ViewModelBase
                 options[$"{opt.Category}:{opt.Name}"] = serialized;
         }
         clone.Options = options;
+        clone.Cbo = BuildCbo();
         return clone;
     }
 
