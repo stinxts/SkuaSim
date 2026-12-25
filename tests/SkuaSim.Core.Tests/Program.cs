@@ -17,6 +17,10 @@ if (args.Length >= 2 && args[0] == CoreTests.FingerprintArg)
 if (args.Length >= 4 && args[0] == ClassSampleTests.ChildArg)
     return ClassSampleTests.RunChild(installation, args[1], args[2], args[3]);
 
+// Child-process mode used by the CoreBots settings determinism test.
+if (args.Length >= 2 && args[0] == CboTests.ChildArg)
+    return CboTests.RunChild(installation, args[1]);
+
 return CoreTests.RunAll(installation);
 
 internal static class CoreTests
@@ -174,6 +178,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "cbo") // CoreBots settings, class swaps and Skua options (114)
+            {
+                CboTests.Run(installation, tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "defense") // how a class takes monster attacks (110), across processes (13) and the cleanup of old folders (111)
             {
                 ClassDefenseTests.Run(installation, tempDir);
@@ -249,6 +259,7 @@ internal static class CoreTests
             SoloMonsterDataTests.Run(installation, tempDir);
             ClassDefenseTests.Run(installation, tempDir);
             ClassHealingTests.Run(installation, tempDir);
+            CboTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
