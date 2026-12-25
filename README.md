@@ -315,6 +315,28 @@ does not have is an error, and so are two parts that set the same field. A run s
 - A line marked * rests on data the simulator made up; the report lists it.
 - `--jobs <n>` sets how many runs go at the same time (default: from the processors and the free memory). It changes the time, never the result. `--json <file>` saves the numbers.
 
+### What a result rests on, and what is missing
+
+Every report starts with one word for how far to trust it, with its rule: **high** (at least 90 % measured in every line), **low** (more than 25 %
+invented in any line) or **medium**. The section "What this result rests on" shows the shares of time, kills, drops and damage that were measured,
+weakly measured (few samples) or invented, and the largest causes. An experiment shows the word for each combination.
+
+```powershell
+dotnet run --project src\SkuaSim.Cli -- coverage "Story/Lair.cs" --out coverage.md           # what one script uses and what is known about it
+dotnet run --project src\SkuaSim.Cli -- coverage "Story/Lair.cs" --run --scenario scenarios\all_scripts_lv100_free.json   # and what a run really met
+dotnet run --project src\SkuaSim.Cli -- coverage --all --out coverage_all.md                  # all scripts: what to capture next, most needed first
+dotnet run --project src\SkuaSim.Cli -- test-scripts --out all-scripts.md                     # runs every script and says how it ended
+```
+
+`coverage` reads the names in the script text; names that are only known when the script runs are listed, not guessed. `--json <file>` writes the
+same as data.
+
+`test-scripts` runs every script with one ordinary character ([scenarios/all_scripts_lv100_free.json](scenarios/all_scripts_lv100_free.json); another one
+with `--scenario`) and sorts them: finished, still working at the limit of virtual time, stuck, script error, compile error, missing data, or needs
+several accounts (not run). It lists the causes by the number of scripts they stop and what to capture next. `--folder <folder>` takes a part of the
+scripts, `--sample <n>` a fixed sample, `--jobs <n>` the runs at a time, `--data <snapshot>` data that stands still. After a stop, `--resume` goes on
+where it was. All scripts take about an hour.
+
 ### Potions, elixirs, tonics and scrolls
 
 Put them in the scenario's `inventory` (`{ "name": "Potent Battle Elixir", "category": "Item", "quantity": 20 }`). A script equips one
