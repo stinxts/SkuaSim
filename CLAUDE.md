@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -100,7 +100,7 @@ dotnet run --project src\SkuaSim.UI
   Eastern (`AeCalendar.ToEastern`): dailies reset at 00:00, weeklies Friday 00:00, monthlies on the 1st. The AE calendar
   (`data\ae_calendar.json`) is only downloaded by `skuasim calendar-update`, and the AQW server list (`data\servers.json`,
   `Data/AqwServerList.cs`) only by `skuasim servers-update`, and the AQW Wiki class catalog (`data\aqw_classes.json`,
-  `Data/AqwClassCatalog*.cs`, cache `data\aqw_wiki_cache\`) only by `skuasim classes-update` (robots.txt, 3 s spacing,
+  `Data/AqwClassCatalog*.cs`, cache `data\aqw_wiki_cache\`) only by `skuasim classes-update`, and the wiki item facts (`data\aqw_items.json`, `Data/UsableItemWiki.cs`) only by `skuasim items-update` (robots.txt, 3 s spacing,
   ≤ 50 requests per run); simulations read the local files and never touch the network.
 - **Data tiers:** scenario > collected data (`gamedata.json` + other testers' exports in `data\contrib\`, merged in
   memory in file-name order by `GameDataContributions`; `gamedata.json` is never rewritten by SkuaSim, + `QuestData.json`) > synthesized fallback.
