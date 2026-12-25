@@ -100,6 +100,15 @@ public sealed class SimContext
     public ProxyState? EventsState { get; set; }
     public ProxyState? OptionsState { get; set; }
     public string? LoadedScriptPath { get; set; }
+
+    /// <summary>The lines of the run's CBO file (scenario <c>cbo</c>/<c>cboFile</c>), null when the scenario gives none.</summary>
+    public List<string>? CboLines { get; set; }
+
+    /// <summary>Things wrong with the scenario itself (report section "Scenario Problems"), in the order found.</summary>
+    public List<string> ScenarioProblems { get; } = new();
+
+    /// <summary>State of Bot.Lite (values the script set).</summary>
+    public ProxyState? LiteState { get; set; }
     public Dictionary<string, List<(string Cell, string MonsterName)>> ScriptMonsterHints { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<int, List<string>> ScriptShopHints { get; } = new();
 
@@ -256,6 +265,11 @@ public sealed class SimContext
             return typedDefault;
         return fallback;
     }
+
+    /// <summary>A Bot.Lite flag a script turned on (false when it never did).</summary>
+    public bool GetLiteFlag(string name) =>
+        LiteState != null && (LiteState.Values.TryGetValue(name, out var v) && v is true ||
+                              LiteState.Handler is Api.LiteApi lite && lite.SetValues.TryGetValue(name, out var set) && set is true);
 
     public static object? ConvertJson(JsonElement element, Type target)
     {

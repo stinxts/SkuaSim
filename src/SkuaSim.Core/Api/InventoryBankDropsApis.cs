@@ -87,8 +87,9 @@ public sealed class InventoryApi : ApiBase
     public bool ToBank(InventoryItem item) => item != null && World.ToBank(item.ID);
     public bool ToBank(string name) => TryGetItem(name, out var it) && it != null && World.ToBank(it.ID);
     public bool ToBank(int id) => World.ToBank(id);
-    public bool EnsureToBank(string name) => ToBank(name);
-    public bool EnsureToBank(int id) => ToBank(id);
+    // Skua.Core ScriptInventory.EnsureToBank: retried up to MaximumTries, ActionDelay apart, when the move fails.
+    public bool EnsureToBank(string name) => TryGetItem(name, out var it) && it != null && EnsureToBank(it.ID);
+    public bool EnsureToBank(int id) => TryGetItem(id, out var it) && it != null && (CanBank(it) ? Retry(() => ToBank(id)) : ToBank(id));
 
     public string GetPool(ItemBase item) => "Misc";
     public bool HasSpaceFor(ItemBase item, int quantity) => FreeSlots > 0 || (item != null && Contains(item.ID, 1));
@@ -211,8 +212,9 @@ public sealed class BankApi : ApiBase
     public bool ToInventory(InventoryItem item) => item != null && World.ToInventory(item.ID);
     public bool ToInventory(string name) => TryGetItem(name, out var it) && it != null && World.ToInventory(it.ID);
     public bool ToInventory(int id) => World.ToInventory(id);
-    public bool EnsureToInventory(string name, bool loadBank) => ToInventory(name);
-    public bool EnsureToInventory(int id, bool loadBank) => ToInventory(id);
+    // Skua.Core ScriptBank.EnsureToInventory: retried up to MaximumTries, ActionDelay apart, when the move fails.
+    public bool EnsureToInventory(string name, bool loadBank) => TryGetItem(name, out var it) && it != null && Retry(() => ToInventory(it.ID));
+    public bool EnsureToInventory(int id, bool loadBank) => TryGetItem(id, out _) && Retry(() => ToInventory(id));
 }
 
 public sealed class HouseInvApi : ApiBase
@@ -408,23 +410,42 @@ public sealed class DropsApi : ApiBase
             World.Pickup(d.Name, d.ID);
     }
 
+    // Skua.Core ScriptDrop.RejectAll / RejectExcept: with AcceptACDrops on, AC drops are picked up first and never rejected.
+    private bool KeepAc => Ctx.GetBotOption("AcceptACDrops", true);
+
+    private void PickupAc()
+    {
+        if (!KeepAc)
+            return;
+        foreach (var d in CurrentDropInfos.Where(d => d.Coins).ToList())
+            World.Pickup(d.Name, d.ID);
+    }
+
     public void RejectAll(bool skipWait)
     {
+        PickupAc();
         lock (World.Sync)
-            World.DropStack.Clear();
+        {
+            if (KeepAc)
+                World.DropStack.RemoveAll(d => !d.Coins);
+            else
+                World.DropStack.Clear();
+        }
     }
 
     public void RejectExcept(string[] names)
     {
         var keep = new HashSet<string>(names ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
-        foreach (var d in CurrentDropInfos.Where(d => !keep.Contains(d.Name)).ToList())
+        PickupAc();
+        foreach (var d in CurrentDropInfos.Where(d => !keep.Contains(d.Name) && !(KeepAc && d.Coins)).ToList())
             World.Reject(d.Name, d.ID);
     }
 
     public void RejectExcept(int[] ids)
     {
         var keep = new HashSet<int>(ids ?? Array.Empty<int>());
-        foreach (var d in CurrentDropInfos.Where(d => !keep.Contains(d.ID)).ToList())
+        PickupAc();
+        foreach (var d in CurrentDropInfos.Where(d => !keep.Contains(d.ID) && !(KeepAc && d.Coins)).ToList())
             World.Reject(d.Name, d.ID);
     }
 }

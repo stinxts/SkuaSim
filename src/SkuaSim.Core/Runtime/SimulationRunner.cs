@@ -84,6 +84,9 @@ public sealed class SimulationRunner
         var loadContext = new SimScriptLoadContext();
         var instProp = typeof(IScriptInterface).GetProperty(nameof(IScriptInterface.Instance), BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
         object? dummyBot = null;
+        using var folders = new ScriptFolders();
+        var previousAppData = SkuaSim.Runtime.SimHooks.PrivateAppData;
+        SkuaSim.Runtime.SimHooks.PrivateAppData = folders.AppData;
 
         try
         {
@@ -159,6 +162,7 @@ public sealed class SimulationRunner
         }
         finally
         {
+            SkuaSim.Runtime.SimHooks.PrivateAppData = previousAppData;
             if (dummyBot != null && instProp != null && ReferenceEquals(instProp.GetValue(null), dummyBot))
                 instProp.SetValue(null, null);
             try { loadContext.Unload(); } catch { }
@@ -380,6 +384,15 @@ public sealed class SimulationRunner
         // Find and instantiate the script class containing ScriptMain(IScriptInterface). The virtual clock is bound
         // first, so field initializers use the run's hooks: "private Random _r = new()" gets a seed from the run seed
         // (the first script seeds, in creation order) and DateTime.Now/Stopwatch fields read virtual time.
+        // The run's private stand-in for %APPDATA%, with its CBO file when the scenario gives CoreBots settings. Set before
+        // the script's first field initializer; it flows into the script thread and its flows.
+        using var folders = new ScriptFolders();
+        trace.PrivateFolder = folders.AppData;
+        var previousAppData = SkuaSim.Runtime.SimHooks.PrivateAppData;
+        SkuaSim.Runtime.SimHooks.PrivateAppData = folders.AppData;
+        WriteCboFile(ctx, folders);
+        ctx.World.CheckCboSetup();
+
         SkuaSim.Runtime.SimHooks.Source = clock;
         object scriptInstance;
         MethodInfo scriptMainMethod;
@@ -390,6 +403,7 @@ public sealed class SimulationRunner
         catch
         {
             SkuaSim.Runtime.SimHooks.Source = null;
+            SkuaSim.Runtime.SimHooks.PrivateAppData = previousAppData;
             throw;
         }
 
@@ -478,6 +492,7 @@ public sealed class SimulationRunner
         finally
         {
             SkuaSim.Runtime.SimHooks.Source = null;
+            SkuaSim.Runtime.SimHooks.PrivateAppData = previousAppData;
             if (instProp != null && ReferenceEquals(instProp.GetValue(null), bot))
                 instProp.SetValue(null, null);
             try { loadContext.Unload(); } catch { }
@@ -507,6 +522,7 @@ public sealed class SimulationRunner
         }
 
         trace.Flush();
+        exceptionText = exceptionText == null ? null : trace.Redact(exceptionText);
 
         return new SimulationReport
         {
@@ -548,6 +564,9 @@ public sealed class SimulationRunner
             RecentTimeline = trace.RecentTimeline.ToList(),
             TraceFilePath = options.TraceOutputPath,
             DataInfo = dataInfo,
+            CboInfo = ctx.World.CboSummary(),
+            ScenarioProblems = [.. ctx.ScenarioProblems],
+            OptionsWithoutEffect = OptionEffects.Without(ctx),
             StartUtc = clock.Epoch,
             StartFromPcClock = scenario.StartAtCurrentTime,
             ServerResets = ctx.World.ServerResetsApplied,
@@ -561,6 +580,29 @@ public sealed class SimulationRunner
             MonsterData = [.. ctx.World.MonsterDataLog.Select(kv => new MonsterDataLine(kv.Key.Quantity, kv.Key.Source, [.. kv.Value]))],
             ServersInfo = ctx.ServersUsed ? ctx.ServersInfo : null
         };
+    }
+
+    /// <summary>
+    /// Writes the run's CBO_Storage(&lt;username&gt;).txt into its private options folder. CoreBots reads it, and migrates old
+    /// keys into it, as it does the real file. Nothing outside that folder is written.
+    /// </summary>
+    private static void WriteCboFile(SimContext ctx, ScriptFolders folders)
+    {
+        if (!CboSettings.IsGiven(ctx.Scenario))
+            return;
+        var problems = new List<string>();
+        var lines = CboSettings.Resolve(ctx.Scenario, problems);
+        foreach (var problem in problems)
+            ctx.World.AddScenarioProblem(problem);
+        ctx.CboLines = lines;
+        var name = $"CBO_Storage({ctx.World.Username}).txt";
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            ctx.World.AddScenarioProblem("The scenario's player name cannot be part of a file name, so no CBO file was written: CoreBots runs with its defaults.");
+            return;
+        }
+        File.WriteAllLines(Path.Combine(folders.Options, name), lines);
+        ctx.Trace.Info($"CoreBots settings: {lines.Count} lines in the run's private CBO file.");
     }
 
     private ScriptCompiler GetCompiler(bool useVirtualTime, IReadOnlyList<string>? includeRoots)

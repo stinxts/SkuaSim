@@ -57,6 +57,18 @@ public sealed class SimulationTrace : IDisposable
     }
 
     public int MainThreadId { get; set; } = -1;
+
+    /// <summary>The run's private folder (Runtime/ScriptFolders.cs): a random path, replaced in every entry so traces repeat.</summary>
+    public string? PrivateFolder { get; set; }
+
+    /// <summary>Text with the private folder replaced by <c>&lt;run-folder&gt;</c>.</summary>
+    public string Redact(string text)
+    {
+        if (PrivateFolder is not { } folder)
+            return text;
+        return text.Replace(folder, "<run-folder>", StringComparison.OrdinalIgnoreCase)
+            .Replace(folder.Replace("\\", "\\\\"), "<run-folder>", StringComparison.OrdinalIgnoreCase);
+    }
     public List<TraceEntry> ScriptLog { get; } = new();
     public List<TraceEntry> Warnings { get; } = new();
     public List<TraceEntry> WorldEvents { get; } = new();
@@ -221,7 +233,7 @@ public sealed class SimulationTrace : IDisposable
     {
         var now = _clock();
         var thread = Environment.CurrentManagedThreadId == MainThreadId ? "main" : $"t{Environment.CurrentManagedThreadId}";
-        var entry = new TraceEntry(now, _format(now), kind, thread, text);
+        var entry = new TraceEntry(now, _format(now), kind, thread, Redact(text));
         lock (_gate)
         {
             _recent.Enqueue(entry);

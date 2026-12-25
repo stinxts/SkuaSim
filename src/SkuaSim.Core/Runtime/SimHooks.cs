@@ -33,6 +33,34 @@ public static class SimHooks
         set => _source = value;
     }
 
+    // ---------------------------------------------------------------- the run's private folders
+
+    // Per run, not global: runs can go in parallel. It flows into the script's threads and flows with the execution context.
+    private static readonly AsyncLocal<string?> _privateAppData = new();
+    private static readonly string DetachedAppData = Path.Combine(Path.GetTempPath(), "SkuaSim", "detached-appdata");
+
+    /// <summary>The run's stand-in for %APPDATA% (SkuaSim.Core.Runtime.ScriptFolders), null outside a run.</summary>
+    public static string? PrivateAppData
+    {
+        get => _privateAppData.Value;
+        set => _privateAppData.Value = value;
+    }
+
+    // A thread that did not inherit the run's context still never gets the user's folder while a simulation runs.
+    private static string? RunAppData => _privateAppData.Value ?? (_source == null ? null : DetachedAppData);
+
+    /// <summary>Replaces <c>ClientFileSources.SkuaOptionsDIR</c> in compiled scripts.</summary>
+    public static string SkuaOptionsDIR => RunAppData is { } appData
+        ? Path.Combine(appData, "VibeSkua", "options")
+        : Skua.Core.Models.ClientFileSources.SkuaOptionsDIR;
+
+    /// <summary>Replaces <c>Environment.GetFolderPath</c> in compiled scripts: ApplicationData is the run's private one.</summary>
+    public static string GetFolderPath(Environment.SpecialFolder folder) =>
+        folder == Environment.SpecialFolder.ApplicationData && RunAppData is { } appData ? appData : Environment.GetFolderPath(folder);
+
+    public static string GetFolderPath(Environment.SpecialFolder folder, Environment.SpecialFolderOption option) =>
+        folder == Environment.SpecialFolder.ApplicationData && RunAppData is { } appData ? appData : Environment.GetFolderPath(folder, option);
+
     public static void Sleep(int millisecondsTimeout)
     {
         var src = _source;

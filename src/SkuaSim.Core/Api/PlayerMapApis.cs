@@ -116,7 +116,31 @@ public sealed class MapApi : ApiBase
 
     public void Reload() => World.Join($"{World.MapName}-{World.RoomNumber}", World.Cell, World.Pad, ignoreCheck: true);
 
-    public void Join(string map, string cell, string pad, bool ignoreCheck, bool autoCorrect) => World.Join(map, cell, pad, ignoreCheck);
+    // Skua.Core ScriptMap._Join: a private room number for a name without one (PrivateRooms, PrivateNumber), another
+    // attempt while the map has not changed (JoinMapTries), and ActionDelay after each attempt.
+    public void Join(string map, string cell, string pad, bool ignoreCheck, bool autoCorrect)
+    {
+        var name = SimWorld.ParseMapRequest(map).Name;
+        if (!ignoreCheck && World.MapLoaded && SimWorld.Eq(World.MapName, map))
+        {
+            World.Join(map, cell, pad, ignoreCheck);
+            return;
+        }
+        var request = map;
+        if (Ctx.GetBotOption("PrivateRooms", true) && (!request.Contains('-') || request.Contains("-1e9", StringComparison.OrdinalIgnoreCase)))
+        {
+            var number = Ctx.GetBotOption("PrivateNumber", 100_000);
+            request = $"{map.Split('-')[0]}-{(number > 0 ? number : 100_000)}";
+        }
+        var tries = Ctx.GetBotOption("JoinMapTries", 3);
+        for (var i = 0; ;)
+        {
+            World.Join(request, cell, pad, ignoreCheck);
+            Sleep(Math.Max(0, Ctx.GetBotOption("ActionDelay", 800)));
+            if (string.IsNullOrEmpty(name) || SimWorld.Eq(World.MapName, name) || Ctx.StopRequested || ++i >= tries)
+                return;
+        }
+    }
 
     public void JoinIgnore(string map) => World.Join(map, "Enter", "Spawn", ignoreCheck: true);
 

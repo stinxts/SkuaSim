@@ -59,6 +59,16 @@ public sealed class Scenario
     /// <summary>Client options (Bot.Options), e.g. "AutoRelogin": true.</summary>
     public Dictionary<string, JsonElement> BotOptions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// CoreBots settings (the CBO file of the game), by the file's own keys, e.g. "SoloClassSelect": "Void Highlord".
+    /// The run writes them into a private <c>CBO_Storage(&lt;username&gt;).txt</c> the script reads instead of the user's
+    /// file. Values here win over <see cref="CboFile"/>. Neither given: CoreBots runs with its defaults.
+    /// </summary>
+    public Dictionary<string, JsonElement>? Cbo { get; set; }
+
+    /// <summary>An existing CBO file to start from (only read; relative to the scenario file). Exports store the values, not this path.</summary>
+    public string? CboFile { get; set; }
+
     /// <summary>Extra/override map definitions (used when the collector has no data for a map).</summary>
     public Dictionary<string, MapSetup> Maps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
