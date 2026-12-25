@@ -42,6 +42,9 @@ public sealed class SimMonster
     /// <summary>How often this instance died: a wait for its death also sees one it respawned from.</summary>
     public int Deaths { get; internal set; }
 
+    /// <summary>What this monster's data rests on, once somebody asked (SimWorld.Confidence.cs).</summary>
+    internal SimWorld.MonsterBasis? Basis { get; set; }
+
     /// <summary>The monster's current attack chain; events of an older chain do nothing.</summary>
     internal long AttackChain { get; set; }
 
@@ -1430,6 +1433,7 @@ public sealed partial class SimWorld
         ClearEffects(monster);
         Kills++;
         KillsByMonster[monster.Name] = KillsByMonster.GetValueOrDefault(monster.Name) + 1;
+        RestsOn.Add(ConfidencePart.Kills, BasisOf(monster).Place, 1);
 
         var respawnForKpm = 0.0;
         var (baseXp, baseGold) = KillRewardBase(monster);
@@ -1480,6 +1484,7 @@ public sealed partial class SimWorld
         Record.Death(killer.Name, MapName, Cell);
         Record.Add(new RunEvent(RunEventKind.PlayerDeath) { Source = killer.Name, SourceId = killer.MapID, Target = RunEvent.Player, Map = MapName, Cell = Cell });
         _killedBy = killer.Name;
+        _killer = killer;
         Health = 0;
         Target = null;
         AutoAttacking = false;
@@ -1691,7 +1696,7 @@ public sealed partial class SimWorld
                 var info = ResolveItem(itemName);
                 if (_ctx.DropRng.NextDouble() < chance)
                 {
-                    GiveDrop(info, 1, "scenario drop");
+                    GiveDrop(info, 1, "scenario drop", Basis.Measured);
                     dropped.Add(info.ID);
                 }
             }
@@ -1717,8 +1722,7 @@ public sealed partial class SimWorld
                 // a normal drop: its all-kills rate is diluted by kills made without the quest (e.g. "Defeated
                 // Escherion": 5 drops in 1,040 kills), so it is gated here and that diluted rate is not used.
                 var inferredGated = false;
-                if (!drop.QuestGated && (drop.Temp || _ctx.Catalog.FindItem(drop.ItemID)?.Temp == true) &&
-                    _ctx.Catalog.QuestsRequiringTempItem(drop.ItemID) is { Count: > 0 } requiringQuests)
+                if (Data.DataEvidence.OnlyForQuests(_ctx.Catalog, drop) is { Count: > 0 } requiringQuests)
                 {
                     if (!requiringQuests.Any(ActiveQuests.Contains))
                         continue;
@@ -1734,6 +1738,7 @@ public sealed partial class SimWorld
                     continue;
                 }
 
+                var basis = NoteDropRate(monster, drop);
                 double chance;
                 if (!inferredGated && drop.EstimatedDropChance is { } observed)
                 {
@@ -1764,7 +1769,7 @@ public sealed partial class SimWorld
                 // Measured drop size ("dQty") when known, else 1. The legacy TotalQuantity summed the owned stack for
                 // stackable items (e.g. ~1,400 Undead Energy "per drop") and is never used.
                 var qty = drop.AverageQuantity is { } avg ? Math.Max(1, (int)Math.Round(avg)) : 1;
-                GiveDrop(info, qty, "captured drop");
+                GiveDrop(info, qty, "captured drop", basis);
                 dropped.Add(drop.ItemID);
             }
         }
@@ -1786,22 +1791,25 @@ public sealed partial class SimWorld
             {
                 Trace.Synthesize($"nodrop:{monster.Name.ToLowerInvariant()}:{id}",
                     $"'{wanted.Info.Name}' was captured dropping from {string.Join(", ", sources.Select(s => s.Name).Distinct().Take(3))}, not from '{monster.Name}': no drop synthesized.");
+                NoteDropRate(monster, wanted.Info.Name, new("drop rate", Knowledge.Weak, Data.DataEvidence.Collector, 0, "never seen dropping from it, only from others"));
                 continue;
             }
 
             var chance = Math.Clamp(Rules.GenericDropChance, 0, 1);
             Trace.Synthesize($"drop:{monster.Name.ToLowerInvariant()}:{id}",
                 $"'{wanted.Info.Name}' drops from '{monster.Name}' with an invented {chance:P0} chance (no captured drop data).");
+            var invented = NoteDropRate(monster, wanted.Info.Name, new("drop rate", Knowledge.Missing, Data.DataEvidence.Invented, 0, "nobody saw it drop"));
             if (_ctx.DropRng.NextDouble() < chance)
             {
-                GiveDrop(wanted.Info, 1, "synthesized drop");
+                GiveDrop(wanted.Info, 1, "synthesized drop", invented);
                 dropped.Add(id);
             }
         }
     }
 
-    private void GiveDrop(ItemInfo info, int quantity, string source)
+    private void GiveDrop(ItemInfo info, int quantity, string source, Basis basis)
     {
+        RestsOn.Add(ConfidencePart.Drops, basis, 1);
         DropsByItem[info.Name] = DropsByItem.GetValueOrDefault(info.Name) + quantity;
         Record.Add(new RunEvent(RunEventKind.Drop) { Item = info.Name, ItemId = info.ID, Quantity = quantity, Reason = info.Temp ? "temporary" : "waits for the pickup" });
         if (info.Temp)
@@ -1879,6 +1887,7 @@ public sealed partial class SimWorld
             quantity = Math.Max(1, quantity);
             if (Map?.Setup?.MapItems.TryGetValue(mapItemId.ToString(), out var scenarioItem) == true)
             {
+                RestsOn.Add(ConfidencePart.Given, Basis.Measured, 1);
                 AddToInventory(ResolveItem(scenarioItem), quantity, $"map item {mapItemId}");
                 return;
             }
@@ -1892,6 +1901,7 @@ public sealed partial class SimWorld
                     RecordFailure("map item", "none of its quests is active", $"#{mapItemId}");
                     return;
                 }
+                RestsOn.Add(ConfidencePart.Given, Basis.Measured, 1);
                 foreach (var itemId in captured.GrantedItemIDs)
                     AddToInventory(ResolveItem(null, itemId), quantity, $"map item {mapItemId}");
                 return;
@@ -1901,6 +1911,7 @@ public sealed partial class SimWorld
             if (wanted != null)
             {
                 Trace.Synthesize($"mapitem:{MapName}:{mapItemId}", $"Map item {mapItemId} on '{MapName}' has no captured data: assumed to give '{wanted.Info.Name}' (the item the script is looking for).");
+                RestsOn.Add(ConfidencePart.Given, new(Knowledge.Missing, $"map item {mapItemId} on {Record.Clean(MapName)}: nobody picked it up yet, so it gave what the script was looking for"), 1);
                 AddToInventory(wanted.Info, quantity, $"map item {mapItemId}");
                 return;
             }
@@ -2177,6 +2188,8 @@ public sealed partial class SimWorld
                     Trace.Synthesize($"questrep:{id}", $"Quest {id} ({q.Name}) works normally (requirements, XP, gold and items from QuestData), but it was never turned in while collecting, so a possible faction reputation reward is unknown and none is given. Only matters for reputation farms: turn it in once with the collector running.");
                 QuestsCompletedCount++;
                 QuestTurnIns[id] = QuestTurnIns.GetValueOrDefault(id) + 1;
+                RestsOn.Add(ConfidencePart.TurnIns, _ctx.Catalog.FindQuest(id) != null || _ctx.Catalog.FindCapturedQuest(id) != null ? Basis.Measured
+                    : new(Knowledge.Missing, $"quest {id}: in no quest file, so it asked for nothing and gave nothing"), 1);
                 Trace.World($"Completed quest {id} ({q.Name}) (+{questGold} gold, +{questXp} xp).");
             }
             if (q.Slot >= 0)
@@ -2279,6 +2292,9 @@ public sealed partial class SimWorld
 
     private readonly HashSet<int> _synthesizedShopIds = new();
 
+    /// <summary>A purchase the collected data does not hold; without the item in the list of a captured shop it is just as free.</summary>
+    private static Basis ShopBasis(int shopId) => new(Knowledge.Missing, $"shop {shopId}: its items and prices were never captured, so what was bought was free");
+
     /// <summary>
     /// A purchase from a shop the collector never captured has no price: it is free here. Flags what that hides: an AC
     /// item (a real account needs the ACs, and CoreBots' "costs X AC" confirmation never shows at cost 0), or an item
@@ -2328,6 +2344,7 @@ public sealed partial class SimWorld
                 var info = ResolveItem(name, itemId);
                 Trace.Synthesize($"buy:{shop.ID}:{info.Name.ToLowerInvariant()}", $"Bought '{info.Name}' from shop {shop.ID} without captured shop data (free, no requirements checked).");
                 NoteUnknownPrice(info, shop.ID);
+                RestsOn.Add(ConfidencePart.Given, ShopBasis(shop.ID), 1);
                 AddToInventory(info, qty, $"bought from shop {shop.ID}");
                 charItemId = Inventory.FirstOrDefault(i => i.ID == info.ID)?.CharItemID ?? 0;
                 boughtId = info.ID;
@@ -2352,6 +2369,7 @@ public sealed partial class SimWorld
                 boughtName = item.Name;
                 boughtQty = qty;
 
+                RestsOn.Add(ConfidencePart.Given, _synthesizedShopIds.Contains(shop!.ID) ? ShopBasis(shop.ID) : Basis.Measured, 1);
                 foreach (var req in item.Requirements ?? new List<ItemBase>())
                     RemoveItem(req.Name, req.ID, Math.Max(1, req.Quantity) * qty, req.Temp, $"merge for {item.Name}");
                 if (item.Coins)

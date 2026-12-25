@@ -40,6 +40,7 @@ public sealed partial class RunRecorder
     private long _nextAuraEndMs = long.MaxValue;
     private TimelineWriter? _file;
     private TimeOwner? _owner;
+    private Basis[] _ownerRestsOn = [];
     private long _ownerSinceMs, _waitSinceMs;
     private readonly string _username;
 
@@ -188,12 +189,13 @@ public sealed partial class RunRecorder
             if (_owner is not { } last)
             {
                 _owner = owner;
+                _ownerRestsOn = _ctx.World.BasesOf(owner);
                 _ownerSinceMs = _waitSinceMs = from;
                 AddWait(RunEventKind.WaitBegin, owner, from, null);
             }
             else if (owner != last)
             {
-                _account.Add(last, from - _ownerSinceMs);
+                Book(last, from);
                 _ownerSinceMs = from;
                 if (owner.Use != last.Use || owner.Call != last.Call)
                 {
@@ -202,9 +204,16 @@ public sealed partial class RunRecorder
                     _waitSinceMs = from;
                 }
                 _owner = owner;
+                _ownerRestsOn = _ctx.World.BasesOf(owner);
             }
             EndAuras(to);
         }
+    }
+
+    private void Book(in TimeOwner owner, long until)
+    {
+        _account.Add(owner, until - _ownerSinceMs);
+        _ctx.World.RestsOn.AddTime(_ownerRestsOn, owner.Item, until - _ownerSinceMs);
     }
 
     // ---------------------------------------------------------------- what led to it
@@ -262,7 +271,7 @@ public sealed partial class RunRecorder
         {
             if (_owner is { } last)
             {
-                _account.Add(last, now - _ownerSinceMs);
+                Book(last, now);
                 AddWait(RunEventKind.WaitEnd, last, now, now - _waitSinceMs);
                 _owner = null;
             }

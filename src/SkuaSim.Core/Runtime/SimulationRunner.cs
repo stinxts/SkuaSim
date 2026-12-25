@@ -569,6 +569,7 @@ public sealed class SimulationRunner
             RealDuration = session.CurrentActiveRealDuration(clock),
             VirtualDuration = TimeSpan.FromMilliseconds(clock.NowMs),
             Time = time,
+            RestsOn = ctx.World.RestsOn.Report(ctx.World.Deaths > 0),
             LedToIt = ctx.Record.Incidents,
             TimelineFilePath = options.TimelineOutputPath,
             TimelineEvents = ctx.Record.FileEvents,

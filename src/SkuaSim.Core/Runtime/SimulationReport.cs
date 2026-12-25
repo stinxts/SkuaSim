@@ -202,6 +202,7 @@ public sealed partial class SimulationReport
             sb.AppendLine();
         }
 
+        RestsOn.Append(sb);
         AppendWhatLedToIt(sb);
         AppendTime(sb);
 

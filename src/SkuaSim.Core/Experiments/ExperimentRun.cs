@@ -22,6 +22,9 @@ public sealed partial class ExperimentRun
     public required IReadOnlyList<double?> Goals { get; init; }
     /// <summary>Invented data the run used.</summary>
     public IReadOnlyList<string> Invented { get; init; } = [];
+    /// <summary>How much of the result was measured (<see cref="ConfidenceReport.Word"/>), and what was not, the largest part first.</summary>
+    public required string Confidence { get; init; }
+    public IReadOnlyList<string> NotKnown { get; init; } = [];
     public IReadOnlyList<string> ScenarioProblems { get; init; } = [];
     /// <summary>Real time had a part in this run, also when it was alone on the PC: it may not repeat.</summary>
     public string? CutByRealTime { get; init; }
@@ -36,11 +39,15 @@ public sealed partial class ExperimentRun
             Combination = combination, Seed = r.Seed, Outcome = r.Outcome, Success = success, Cause = success ? null : CauseOf(r), Minutes = r.VirtualDuration.TotalMinutes,
             Kills = r.Kills, Kpm = r.TotalKpm ?? 0, Deaths = r.Deaths, Goals = goals.Select(g => g.Of(r)).ToList(),
             DeathCauses = r.LedToIt.Where(i => i.Kind == "death").GroupBy(i => i.Cause).ToDictionary(g => g.Key, g => g.Sum(i => i.Count)),
+            Confidence = r.RestsOn.Word, NotKnown = r.RestsOn.Causes.Take(MaxNotKnown).Select(c => $"{c.Cause} ({ConfidenceReport.Label(c.State)})").ToList(),
             Invented = r.SynthesizedData.Select(s => s.Description).ToList(), ScenarioProblems = r.ScenarioProblems, CutByRealTime = r.CutByRealTime, Fingerprint = FingerprintOf(r)
         };
     }
 
-    private static string CauseOf(SimulationReport r)
+    private const int MaxNotKnown = 10;
+
+    /// <summary>Why a run did not do what it should, in one line.</summary>
+    public static string CauseOf(SimulationReport r)
     {
         var assert = r.Assertions.FirstOrDefault(a => !a.Passed && a.Check != "outcome");
         return r.Outcome switch

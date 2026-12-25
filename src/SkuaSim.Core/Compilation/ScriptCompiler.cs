@@ -406,7 +406,7 @@ public sealed class ScriptCompiler
         return (monsters, shops);
     }
 
-    private static string? GetStringLiteral(ExpressionSyntax expr) =>
+    internal static string? GetStringLiteral(ExpressionSyntax expr) =>
         expr is LiteralExpressionSyntax lit && lit.IsKind(SyntaxKind.StringLiteralExpression)
             ? lit.Token.ValueText
             : null;
@@ -424,7 +424,7 @@ public sealed class ScriptCompiler
     /// String literals from a single literal, <c>new[] { "a", "b" }</c>, <c>new string[] { ... }</c>
     /// or a collection expression <c>["a", "b"]</c>. Non-literal elements are skipped.
     /// </summary>
-    private static List<string> GetStringLiterals(ExpressionSyntax expr)
+    internal static List<string> GetStringLiterals(ExpressionSyntax expr)
     {
         IEnumerable<ExpressionSyntax> elements = expr switch
         {
@@ -440,7 +440,7 @@ public sealed class ScriptCompiler
             .ToList();
     }
 
-    private static int? GetIntLiteral(ExpressionSyntax expr) =>
+    internal static int? GetIntLiteral(ExpressionSyntax expr) =>
         expr is LiteralExpressionSyntax lit && lit.IsKind(SyntaxKind.NumericLiteralExpression) && lit.Token.Value is int v
             ? v
             : null;

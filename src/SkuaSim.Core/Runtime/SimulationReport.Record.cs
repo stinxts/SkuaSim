@@ -14,6 +14,9 @@ public sealed partial class SimulationReport
     /// <summary>Per cause of death, and for a run that failed: the last events before it.</summary>
     public IReadOnlyList<RunIncident> LedToIt { get; init; } = [];
 
+    /// <summary>What the result rests on: measured, weakly measured and invented data.</summary>
+    public ConfidenceReport RestsOn { get; init; } = new();
+
     public string? TimelineFilePath { get; init; }
     public long TimelineEvents { get; init; }
 
