@@ -251,6 +251,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "livefile") // gamedata.json while a Collector replaces it (123)
+            {
+                LiveFileTests.Run(runner, tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "area") // skills that remove the area of effect only (113)
             {
                 AreaRemovalTests.Run(installation, tempDir);
@@ -341,6 +347,7 @@ internal static class CoreTests
             RecordTests.Run(installation, tempDir);
             ExperimentTests.Run(installation, tempDir);
             HuntTests.Run(runner, tempDir);
+            LiveFileTests.Run(runner, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");

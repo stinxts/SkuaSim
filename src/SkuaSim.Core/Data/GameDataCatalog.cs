@@ -23,6 +23,9 @@ public sealed class ItemInfo
     public DataSource Source { get; set; }
 }
 
+/// <summary>gamedata.json is named but cannot be read: missing, held, or empty.</summary>
+public sealed class GameDataUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
+
 /// <summary>
 /// Read-only game knowledge: the collector database (gamedata.json) plus Skua's QuestData.json. Nothing changes it once it is loaded, so runs in
 /// parallel share one (<see cref="Runtime.SharedRunData"/>); what a script gets and could change is a copy (<see cref="CopyItems{T}"/>).
@@ -62,33 +65,48 @@ public sealed partial class GameDataCatalog
 
     /// <summary>
     /// Reads a file a running Collector may be replacing: opened shared, so neither side blocks the other, and tried again
-    /// for up to about 2 s of real time while the replacement holds it.
+    /// for up to about 2 s of real time while the replacement holds it, or while it is not there: File.Replace takes the old
+    /// file away before it puts the new one in its place.
     /// </summary>
-    private static GameDatabase? ReadLiveFile(string path)
+    private static T ReadLive<T>(string path, Func<T> read)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new JsonTextReader(new StreamReader(stream)); // from the stream: as one string the file takes twice its size
-                return new JsonSerializer { CheckAdditionalContent = true }.Deserialize<GameDatabase>(reader);
+                return read();
             }
-            catch (IOException) when (attempt < 20)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                if (attempt >= 20)
+                    throw new GameDataUnavailableException($"The game data {path} could not be read: {ex.Message}", ex);
                 Thread.Sleep(100);
             }
         }
     }
 
+    private static GameDatabase ReadLiveFile(string path) => ReadLive(path, () =>
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new JsonTextReader(new StreamReader(stream)); // from the stream: as one string the file takes twice its size
+        return new JsonSerializer { CheckAdditionalContent = true }.Deserialize<GameDatabase>(reader);
+    }) ?? throw new GameDataUnavailableException($"The game data {path} is empty.");
+
+    /// <summary>True when the file is there, or only its .bak is: a Collector is replacing it right now, or it was lost.</summary>
+    public static bool IsLiveFile(string path) => File.Exists(path) || File.Exists(path + ".bak");
+
+    /// <summary>
+    /// Loads the data files. No <paramref name="gameDataPath"/> means a catalog without collected data; one that cannot be read
+    /// throws <see cref="GameDataUnavailableException"/>, so a run never goes on as if nothing had been collected.
+    /// </summary>
     public static GameDataCatalog Load(string? gameDataPath, string? questDataPath, bool includeContributions = true)
     {
         var captured = new GameDatabase();
         string? usedCaptured = null;
         var contributions = new List<GameDataContribution>();
-        if (!string.IsNullOrEmpty(gameDataPath) && File.Exists(gameDataPath))
+        if (!string.IsNullOrEmpty(gameDataPath))
         {
-            captured = ReadLiveFile(gameDataPath) ?? new GameDatabase();
+            captured = ReadLiveFile(gameDataPath);
             usedCaptured = Path.GetFullPath(gameDataPath);
 
             // Other testers' shared data (data\contrib\*.json), merged in memory; gamedata.json is never changed.
@@ -96,7 +114,7 @@ public sealed partial class GameDataCatalog
             if (includeContributions && Directory.Exists(contribFolder) && Directory.EnumerateFiles(contribFolder, "*.json").Any())
             {
                 // Re-read with the collector's normalization (dictionary comparers, empty collections) before merging.
-                try { captured = SkuaSim.Collector.Storage.GameDatabaseStore.ReadSharedFile(gameDataPath); }
+                try { captured = ReadLive(gameDataPath, () => SkuaSim.Collector.Storage.GameDatabaseStore.ReadSharedFile(gameDataPath)); }
                 catch (InvalidDataException) { }
                 contributions = GameDataContributions.MergeInto(captured, gameDataPath);
             }
