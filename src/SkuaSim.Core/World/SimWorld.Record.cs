@@ -22,6 +22,8 @@ public sealed partial class SimWorld
         {
             lock (world.Sync)
                 world._searches.Remove(this);
+            if (!world._ctx.StopRequested)
+                world._ctx.NeverEnds = null;
             world.LifeChanged();
         }
     }

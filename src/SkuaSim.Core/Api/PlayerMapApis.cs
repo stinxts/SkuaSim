@@ -202,7 +202,8 @@ public sealed class MonstersApi : ApiBase
     public bool Exists(string name)
     {
         World.EnsureRequestedMonster(name);
-        return World.MonstersInCell().Any(m => SimWorld.NameMatches(m.Name, name));
+        World.NoteNameCase(name);
+        return World.MonstersInCell().Any(m => SimWorld.SkuaFinds(m, name));
     }
 
     public bool Exists(int id) => World.MonstersInCell().Any(m => m.MonID == id || m.MapID == id);
@@ -211,28 +212,36 @@ public sealed class MonstersApi : ApiBase
         World.AllMonsters().GroupBy(m => m.Cell, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Select(m => m.ToModel()).ToList(), StringComparer.OrdinalIgnoreCase);
 
-    public List<string> GetLivingMonsterCells(string name) => Cells(m => m.Alive && SimWorld.NameMatches(m.Name, name));
+    // IScriptMonster's defaults: names are compared exactly, IDs are the monster's own (MonID), and Find takes the first of the map's list,
+    // living or not. An invented monster has no real ID, so its place in the map counts too.
+    public List<string> GetLivingMonsterCells(string name)
+    {
+        World.NoteNameCase(name);
+        return Cells(m => m.Alive && SimWorld.SkuaFinds(m, name));
+    }
     public List<string> GetLivingMonsterCells(int id) => Cells(m => m.Alive && m.MonID == id);
-    public List<string> GetLivingMonsterDataLeafCells(string name) => GetLivingMonsterCells(name);
+    public List<string> GetLivingMonsterDataLeafCells(string name) =>
+        name == "*" ? Cells(m => m.Alive) : TryGetMonster(name, out var first) ? Cells(m => m.Alive && (m.MonID == first!.ID || m.Synthesized && SimWorld.SkuaFinds(m, name))) : [];
     public List<string> GetLivingMonsterDataLeafCells(int id) => GetLivingMonsterCells(id);
-    public List<string> GetMonsterCells(string name) => Cells(m => SimWorld.NameMatches(m.Name, name));
+    public List<string> GetMonsterCells(string name)
+    {
+        World.NoteNameCase(name);
+        return name == "*" ? [] : Cells(m => SimWorld.SkuaFinds(m, name)); // the only one without a wildcard
+    }
     public List<string> GetMonsterCells(int id) => Cells(m => m.MonID == id);
 
     public List<Monster> GetMonstersByCell(string cell) => World.MonstersInCell(cell).Select(m => m.ToModel()).ToList();
 
     public bool TryGetMonster(string name, out Monster? monster)
     {
-        var all = World.AllMonsters().Where(m => SimWorld.NameMatches(m.Name, name)).ToList();
-        var pick = all.FirstOrDefault(m => m.Alive && SimWorld.Eq(m.Cell, World.Cell)) ?? all.FirstOrDefault(m => m.Alive) ?? all.FirstOrDefault();
-        monster = pick?.ToModel();
+        World.NoteNameCase(name);
+        monster = World.AllMonsters().FirstOrDefault(m => SimWorld.SkuaFinds(m, name))?.ToModel();
         return monster != null;
     }
 
     public bool TryGetMonster(int id, out Monster? monster)
     {
-        var all = World.AllMonsters().Where(m => m.MonID == id || m.MapID == id).ToList();
-        var pick = all.FirstOrDefault(m => m.Alive && SimWorld.Eq(m.Cell, World.Cell)) ?? all.FirstOrDefault(m => m.Alive) ?? all.FirstOrDefault();
-        monster = pick?.ToModel();
+        monster = World.AllMonsters().FirstOrDefault(m => m.MonID == id || m.Synthesized && m.MapID == id)?.ToModel();
         return monster != null;
     }
 

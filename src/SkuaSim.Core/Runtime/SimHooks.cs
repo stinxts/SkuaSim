@@ -25,17 +25,61 @@ public interface ISimTimeSource
 /// </summary>
 public static class SimHooks
 {
-    private static volatile ISimTimeSource? _source;
+    // ---------------------------------------------------------------- the run this code belongs to
 
-    public static ISimTimeSource? Source
+    /// <summary>What a run's script reaches through statics: its clock, its bot and its log.</summary>
+    internal sealed class RunSlot
     {
-        get => _source;
-        set => _source = value;
+        public volatile ISimTimeSource? Clock;
+        public volatile object? Bot;
+        public volatile SkuaSim.Core.Runtime.SimulationTrace? Trace;
     }
+
+    // Per run, not global: runs go in parallel. It flows into the script's threads, tasks and timers with the execution context.
+    private static readonly AsyncLocal<RunSlot?> _slot = new();
+    private static readonly List<RunSlot> Active = new();
+    private static volatile RunSlot? _only;
+    private static volatile bool _anyActive;
+
+    /// <summary>A thread that did not inherit a run's context (rare: it was started without one) belongs to the only run there is, or to none.</summary>
+    internal static RunSlot? Current => _slot.Value ?? _only;
+
+    private static ISimTimeSource? _source => Current?.Clock;
+
+    /// <summary>Starts a run in this execution context; <see cref="EndRun"/> on the same thread ends it.</summary>
+    internal static RunSlot BeginRun()
+    {
+        var slot = new RunSlot();
+        lock (Active)
+        {
+            Active.Add(slot);
+            _only = Active.Count == 1 ? slot : null;
+            _anyActive = true;
+        }
+        _slot.Value = slot;
+        return slot;
+    }
+
+    /// <summary>Threads the script left behind fall back to the real system from here on.</summary>
+    internal static void EndRun(RunSlot slot)
+    {
+        slot.Clock = null;
+        slot.Bot = null;
+        slot.Trace = null;
+        lock (Active)
+        {
+            Active.Remove(slot);
+            _only = Active.Count == 1 ? Active[0] : null;
+            _anyActive = Active.Count > 0;
+        }
+        _slot.Value = null;
+    }
+
+    public static ISimTimeSource? Source => _source;
 
     // ---------------------------------------------------------------- the run's private folders
 
-    // Per run, not global: runs can go in parallel. It flows into the script's threads and flows with the execution context.
+    // Per run too, but apart from the slot: an inspected script has folders and no clock.
     private static readonly AsyncLocal<string?> _privateAppData = new();
     private static readonly string DetachedAppData = Path.Combine(Path.GetTempPath(), "SkuaSim", "detached-appdata");
 
@@ -52,7 +96,7 @@ public static class SimHooks
     internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RunSandbox> Sandboxes = new(StringComparer.OrdinalIgnoreCase);
 
     // A thread that did not inherit the run's context still never gets the user's folder while a simulation runs.
-    private static string? RunAppData => _privateAppData.Value ?? (_source == null ? null : DetachedAppData);
+    private static string? RunAppData => _privateAppData.Value ?? (_anyActive ? DetachedAppData : null);
 
     /// <summary>Replaces <c>ClientFileSources.SkuaOptionsDIR</c> in compiled scripts.</summary>
     public static string SkuaOptionsDIR => RunAppData is { } appData
@@ -165,11 +209,11 @@ public static class SimHooks
     public static Random NewRandom() => _source is { } src ? new Random(src.NextScriptRandomSeed()) : new Random();
 
     public static DateTime Now => _source?.Now ?? DateTime.Now;
-    public static DateTime UtcNow => _source != null ? _source.Now.ToUniversalTime() : DateTime.UtcNow;
+    public static DateTime UtcNow => _source is { } src ? src.Now.ToUniversalTime() : DateTime.UtcNow;
     public static DateTime Today => Now.Date;
-    public static DateTimeOffset OffsetNow => _source != null ? new DateTimeOffset(_source.Now) : DateTimeOffset.Now;
-    public static DateTimeOffset OffsetUtcNow => _source != null ? new DateTimeOffset(_source.Now).ToUniversalTime() : DateTimeOffset.UtcNow;
-    public static long TickCount64 => _source != null ? 10_000_000 + _source.ElapsedMilliseconds : Environment.TickCount64;
+    public static DateTimeOffset OffsetNow => _source is { } src ? new DateTimeOffset(src.Now) : DateTimeOffset.Now;
+    public static DateTimeOffset OffsetUtcNow => _source is { } src ? new DateTimeOffset(src.Now).ToUniversalTime() : DateTimeOffset.UtcNow;
+    public static long TickCount64 => _source is { } src ? 10_000_000 + src.ElapsedMilliseconds : Environment.TickCount64;
     public static int TickCount => unchecked((int)TickCount64);
 }
 

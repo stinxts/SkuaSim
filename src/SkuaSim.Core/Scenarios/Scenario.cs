@@ -122,9 +122,15 @@ public sealed class Scenario
 
     public static Scenario Load(string path)
     {
-        var scenario = JsonSerializer.Deserialize<Scenario>(File.ReadAllText(path), JsonOptions)
+        return FromJson(File.ReadAllText(path), path);
+    }
+
+    /// <summary>The scenario of this text; <paramref name="path"/> is the file it came from (paths in it are relative to that), if any.</summary>
+    public static Scenario FromJson(string json, string? path)
+    {
+        var scenario = JsonSerializer.Deserialize<Scenario>(json, JsonOptions)
                        ?? throw new InvalidDataException($"Scenario file is empty: {path}");
-        scenario.SourcePath = Path.GetFullPath(path);
+        scenario.SourcePath = path == null ? null : Path.GetFullPath(path);
         scenario.Options = new Dictionary<string, JsonElement>(scenario.Options, StringComparer.OrdinalIgnoreCase);
         scenario.BotOptions = new Dictionary<string, JsonElement>(scenario.BotOptions, StringComparer.OrdinalIgnoreCase);
         scenario.Maps = new Dictionary<string, MapSetup>(scenario.Maps, StringComparer.OrdinalIgnoreCase);

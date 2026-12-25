@@ -127,6 +127,12 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
     public SimScheduler Scheduler { get; } = new();
     public int MainThreadId { get; set; } = -1;
     public long MaxVirtualMs { get; set; }
+
+    /// <summary>Stretches the 2 s of real time after which a blocked background thread leaves the turn order.</summary>
+    public double RealTimePatience { get; init; } = 1;
+
+    /// <summary>What real time had a part in; null while the run depends on virtual time only.</summary>
+    public string? CutByRealTime { get; private set; }
     public DateTime LastAdvanceRealUtc { get; private set; } = DateTime.UtcNow;
     internal SimContext? Context { get; set; }
 
@@ -410,6 +416,11 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
         {
             while (NowMs < wake && Context?.StopRequested != true)
             {
+                if (_flowsEnded)
+                {
+                    WaitInCleanupLocked();
+                    break;
+                }
                 if (_paused)
                 {
                     Monitor.Wait(_gate, 50);
@@ -419,9 +430,12 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
                 var now = DateTime.UtcNow;
                 var pausedDelta = TotalPausedMs - startPausedMs;
                 if (!_paused &&
-                    (now - LastAdvanceRealUtc).TotalSeconds > 2 &&
-                    (now - realStart).TotalMilliseconds - pausedDelta > 2000)
+                    (now - LastAdvanceRealUtc).TotalSeconds > FlowDetachRealSeconds * RealTimePatience &&
+                    (now - realStart).TotalMilliseconds - pausedDelta > FlowDetachRealSeconds * RealTimePatience * 1000)
+                {
+                    CutByRealTime ??= "a background thread stopped waiting for the clock";
                     break;
+                }
             }
         }
     }

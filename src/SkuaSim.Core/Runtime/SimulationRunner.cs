@@ -51,6 +51,15 @@ public sealed class SimulationRunOptions
     /// <summary>Events the timeline file holds at most; the file and the report say so when it was cut.</summary>
     public long TimelineMaxEvents { get; init; } = RunRecorder.DefaultMaxEvents;
     public IReadOnlyList<string> IncludeRoots { get; init; } = Array.Empty<string>();
+    /// <summary>Data files read once for several runs; null: this run reads its own.</summary>
+    public SharedRunData? Shared { get; init; }
+    /// <summary>The script as <see cref="SimulationRunner.Compile"/> gave it, for several runs of one script; null: this run compiles it.</summary>
+    public ScriptCompileResult? Compiled { get; init; }
+    /// <summary>
+    /// Stretches every limit in real time that can change a result (<see cref="SimulationReport.CutByRealTime"/>), for runs beside others: a
+    /// loaded PC must not look like a blocked script.
+    /// </summary>
+    public double RealTimePatience { get; init; } = 1;
 }
 
 /// <summary>
@@ -88,8 +97,7 @@ public sealed class SimulationRunner
         }
 
         var loadContext = new SimScriptLoadContext();
-        var instProp = typeof(IScriptInterface).GetProperty(nameof(IScriptInterface.Instance), BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-        object? dummyBot = null;
+        var slot = SkuaSim.Runtime.SimHooks.BeginRun(); // no clock: nothing runs, but field initializers may ask for the bot
         using var folders = new ScriptFolders(_installation.UserDataDirectory, _installation.ScriptsDirectory);
         var previousAppData = SkuaSim.Runtime.SimHooks.PrivateAppData;
         SkuaSim.Runtime.SimHooks.PrivateAppData = folders.AppData;
@@ -108,17 +116,13 @@ public sealed class SimulationRunner
                 };
             }
 
-            if (instProp != null && instProp.GetValue(null) == null)
+            var dummyClock = new SimClock(new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc));
+            using var dummyTrace = new SimulationTrace(null, () => dummyClock.NowMs, ms => dummyClock.Format(ms));
+            slot.Bot = BuildBotProxy(new SimContext(new Scenario(), GameDataCatalog.Load(null, null), dummyClock, dummyTrace, 0, _installation.Flavor)
             {
-                var dummyClock = new SimClock(new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc));
-                using var dummyTrace = new SimulationTrace(null, () => dummyClock.NowMs, ms => dummyClock.Format(ms));
-                var dummyCtx = new SimContext(new Scenario(), GameDataCatalog.Load(null, null), dummyClock, dummyTrace, 0, _installation.Flavor)
-                {
-                    LoadedScriptPath = scriptFullPath
-                };
-                dummyBot = BuildBotProxy(dummyCtx);
-                instProp.SetValue(null, dummyBot);
-            }
+                LoadedScriptPath = scriptFullPath
+            });
+            RunningBot.Install();
 
             var (scriptType, _) = mainInfo.Value;
             var instance = Activator.CreateInstance(scriptType)
@@ -169,8 +173,7 @@ public sealed class SimulationRunner
         finally
         {
             SkuaSim.Runtime.SimHooks.PrivateAppData = previousAppData;
-            if (dummyBot != null && instProp != null && ReferenceEquals(instProp.GetValue(null), dummyBot))
-                instProp.SetValue(null, null);
+            SkuaSim.Runtime.SimHooks.EndRun(slot);
             try { loadContext.Unload(); } catch { }
         }
     }
@@ -208,15 +211,24 @@ public sealed class SimulationRunner
 
     private SimulationReport ExecuteSession(SimulationRunOptions options, string scriptFullPath, int seed, SimulationSession session)
     {
-        var report = ExecuteSessionCore(options, scriptFullPath, seed, session);
+        var slot = SkuaSim.Runtime.SimHooks.BeginRun();
+        SimulationReport report;
+        try
+        {
+            report = ExecuteSessionCore(options, scriptFullPath, seed, session, slot);
+        }
+        finally
+        {
+            SkuaSim.Runtime.SimHooks.EndRun(slot);
+        }
         report.Assertions.AddRange(ScenarioAssertions.Evaluate(options.Scenario.Asserts, report));
         return report;
     }
 
-    private SimulationReport ExecuteSessionCore(SimulationRunOptions options, string scriptFullPath, int seed, SimulationSession session)
+    private SimulationReport ExecuteSessionCore(SimulationRunOptions options, string scriptFullPath, int seed, SimulationSession session, SkuaSim.Runtime.SimHooks.RunSlot slot)
     {
         var scenario = options.Scenario;
-        var compileResult = Compile(scriptFullPath, options.IncludeRoots);
+        var compileResult = options.Compiled ?? Compile(scriptFullPath, options.IncludeRoots);
         if (!compileResult.Success || compileResult.Main == null)
         {
             return new SimulationReport
@@ -281,22 +293,26 @@ public sealed class SimulationRunner
 
         var gameDataPath = snapshot?.GameDataPath ?? options.GameDataPath ?? FindDefaultGameDataPath();
         var questDataPath = snapshot?.QuestDataPath ?? options.QuestDataPath ?? _installation.QuestDataFile;
-        var catalog = GameDataCatalog.Load(gameDataPath, questDataPath, includeContributions: snapshot == null);
+        var catalog = options.Shared?.Catalog(gameDataPath, questDataPath, includeContributions: snapshot == null)
+                      ?? GameDataCatalog.Load(gameDataPath, questDataPath, includeContributions: snapshot == null);
         var dataInfo = snapshot != null
             ? $"snapshot {snapshot.Describe()}"
             : $"live {catalog.CapturedPath ?? "(no gamedata.json)"}" + (catalog.Contributions.Count(c => c.Status == "merged") is var n and > 0 ? $" + {n} shared file(s)" : "");
 
         // The only wall-clock read that can shape a run: the opt-in "start at the PC's current time". It happens once,
         // before the run, and the resolved start is reported so the run stays reproducible with an explicit startDate.
+        var patience = Math.Max(1, options.RealTimePatience);
         var clock = new SimClock(scenario.ResolveStartUtc())
         {
+            RealTimePatience = patience,
             MaxVirtualMs = scenario.Limits.MaxVirtualMinutes <= 0
                 ? 0
                 : (long)Math.Min(long.MaxValue / 2.0, scenario.Limits.MaxVirtualMinutes * 60_000.0)
         };
 
         using var trace = new SimulationTrace(options.TraceOutputPath, () => clock.NowMs, ms => clock.Format(ms));
-        SimServiceProvider.Attach(trace);
+        SimServiceProvider.Install();
+        slot.Trace = trace;
         trace.Info($"Seed {seed}.");
         trace.Info($"Game data: {dataInfo}.");
         if (snapshot != null)
@@ -326,19 +342,18 @@ public sealed class SimulationRunner
 
         // Skill rotations: the snapshot's copies (never the live files), else the Skua data folder's.
         var advancedSkillsPaths = snapshot?.AdvancedSkillsPaths ?? options.AdvancedSkillsPaths ?? DefaultAdvancedSkillsPaths(_installation);
-        ctx.AdvancedSkills = World.AdvancedSkillSets.Load(advancedSkillsPaths, trace.Warn);
+        ctx.AdvancedSkills = options.Shared?.AdvancedSkills(advancedSkillsPaths, trace.Warn) ?? World.AdvancedSkillSets.Load(advancedSkillsPaths, trace.Warn);
 
         // Class mechanics specs (B3): the snapshot's copy (never the live file), else the given path, else data\.
         var classSpecsPath = snapshot?.ClassSpecsPath ?? options.ClassSpecsPath ??
                              Path.Combine(Path.GetDirectoryName(FindDefaultCalendarPath())!, Data.ClassSpecsFile.DefaultFileName);
-        ctx.ClassSpecs = Data.ClassSpecsFile.TryLoad(classSpecsPath);
+        ctx.ClassSpecs = options.Shared != null ? options.Shared.ClassSpecs(classSpecsPath) : Data.ClassSpecsFile.TryLoad(classSpecsPath);
         // Class categories for the client stat model: the AQW Wiki catalog's "Stat Model" (snapshot copy, else the given
         // path, else data\aqw_classes.json). Missing: categories come from captured stats or the archetype table.
         var classCatalogPath = snapshot?.ClassCatalogPath ?? options.ClassCatalogPath ??
                                Path.Combine(Path.GetDirectoryName(FindDefaultCalendarPath())!, Data.AqwClassCatalog.DefaultFileName);
-        ctx.ClassCatalog = Data.AqwClassCatalog.TryLoad(classCatalogPath);
-        ctx.ClassCategories = ctx.ClassCatalog == null ? null : World.ClassCategoryIndex.FromCatalog(ctx.ClassCatalog);
-        ctx.CapturePing = options.CapturePing ?? new World.CapturePing(catalog.Captured);
+        (ctx.ClassCatalog, ctx.ClassCategories) = options.Shared?.ClassCatalog(classCatalogPath) ?? SharedRunData.LoadClasses(classCatalogPath);
+        ctx.CapturePing = options.CapturePing ?? options.Shared?.Ping(catalog) ?? new World.CapturePing(catalog.Captured);
         ctx.PingAtCapture = options.PingAtCapture;
         ctx.RoomPingMs = options.RoomPingMs;
         ctx.World.ReloadClassMechanics();
@@ -387,8 +402,8 @@ public sealed class SimulationRunner
 
         var bot = BuildBotProxy(ctx);
         ctx.Bot = bot;
-        var instProp = typeof(IScriptInterface).GetProperty(nameof(IScriptInterface.Instance), BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-        instProp?.SetValue(null, bot);
+        slot.Bot = bot;
+        RunningBot.Install();
 
         ctx.World.InitializeFromScenario();
         var initialSnapshot = ctx.World.Snapshot();
@@ -407,7 +422,7 @@ public sealed class SimulationRunner
         WriteCboFile(ctx, folders);
         ctx.World.CheckCboSetup();
 
-        SkuaSim.Runtime.SimHooks.Source = clock;
+        slot.Clock = clock;
         object scriptInstance;
         MethodInfo scriptMainMethod;
         try
@@ -416,7 +431,7 @@ public sealed class SimulationRunner
         }
         catch
         {
-            SkuaSim.Runtime.SimHooks.Source = null;
+            slot.Clock = null;
             SkuaSim.Runtime.SimHooks.PrivateAppData = previousAppData;
             throw;
         }
@@ -432,7 +447,6 @@ public sealed class SimulationRunner
         {
             clock.MainThreadId = Environment.CurrentManagedThreadId;
             trace.MainThreadId = clock.MainThreadId;
-            SkuaSim.Runtime.SimHooks.Source = clock;
             try
             {
                 clock.WaitIfPaused();
@@ -463,7 +477,8 @@ public sealed class SimulationRunner
         var maxRealMs = scenario.Limits.MaxRealSeconds <= 0
             ? long.MaxValue
             : (long)(scenario.Limits.MaxRealSeconds * 1000.0);
-        var stallRealMs = (long)(Math.Max(2.0, scenario.Limits.StallRealSeconds) * 1000);
+        var stallRealMs = (long)(Math.Max(2.0, scenario.Limits.StallRealSeconds) * 1000 * patience);
+        string? cutByRealTime = null;
 
         while (!scriptDone.Wait(50))
         {
@@ -479,6 +494,7 @@ public sealed class SimulationRunner
             var activeRealMs = session.ActiveExecutionRealMs(clock);
             if (activeRealMs >= maxRealMs)
             {
+                cutByRealTime = "the limit of real time ended the run";
                 ctx.RequestStop($"real-time limit reached ({scenario.Limits.MaxRealSeconds:F1}s)");
                 break;
             }
@@ -486,13 +502,15 @@ public sealed class SimulationRunner
             var idleMs = (DateTime.UtcNow - ctx.LastApiActivityUtc).TotalMilliseconds;
             if (idleMs >= stallRealMs)
             {
+                cutByRealTime = "the script called no Skua API for a long real time";
                 ctx.RequestStop($"script stalled without calling any Skua API for {scenario.Limits.StallRealSeconds:F1}s");
                 break;
             }
         }
 
         // Give the script thread a short grace window to unwind after StopRequested.
-        scriptDone.Wait(1500);
+        if (!scriptDone.Wait((int)(1500 * patience)))
+            cutByRealTime ??= "the script did not end after its stop";
         // The script is over: background tasks still waiting for a turn are cancelled (as when Skua stops a bot),
         // and cleanup code (ScriptStopping handlers) may start new ones that simply run free.
         clock.EndFlows();
@@ -506,10 +524,8 @@ public sealed class SimulationRunner
         catch { }
         finally
         {
-            SkuaSim.Runtime.SimHooks.Source = null;
+            slot.Clock = null;
             SkuaSim.Runtime.SimHooks.PrivateAppData = previousAppData;
-            if (instProp != null && ReferenceEquals(instProp.GetValue(null), bot))
-                instProp.SetValue(null, null);
             try { loadContext.Unload(); } catch { }
         }
 
@@ -557,6 +573,8 @@ public sealed class SimulationRunner
             TimelineFilePath = options.TimelineOutputPath,
             TimelineEvents = ctx.Record.FileEvents,
             TimelineCut = ctx.Record.FileCut,
+            NeverEnds = outcome == SimulationOutcome.Stalled ? ctx.NeverEnds : null,
+            CutByRealTime = cutByRealTime ?? clock.CutByRealTime,
             TotalApiCalls = trace.TotalApiCalls,
             Kills = ctx.World.Kills,
             Deaths = ctx.World.Deaths,
@@ -666,6 +684,8 @@ public sealed class SimulationRunner
         var hub = ctx.Proxies;
         var botHandler = new BotApi(ctx);
         var killHandler = new KillApi(ctx);
+        var combatHandler = new CombatApi(ctx);
+        var monstersHandler = new MonstersApi(ctx);
 
         var configHandler = new ConfigApi(ctx);
 
@@ -675,9 +695,9 @@ public sealed class SimulationRunner
         botHandler.Self = hub.Create<IScriptSelfAuras>(new AurasApi(ctx, self: true), "Bot.Self");
         botHandler.Target = hub.Create<IScriptTargetAuras>(new AurasApi(ctx, self: false), "Bot.Target");
         botHandler.UltraBossHelper = hub.Create<IUltraBossHelper>(new UltraBossHelperApi(ctx), "Bot.UltraBossHelper");
-        botHandler.Combat = hub.Create<IScriptCombat>(new CombatApi(ctx), "Bot.Combat");
+        botHandler.Combat = hub.Create<IScriptCombat>(combatHandler, "Bot.Combat");
         botHandler.Kill = hub.Create<IScriptKill>(killHandler, "Bot.Kill");
-        botHandler.Hunt = hub.Create<IScriptHunt>(new HuntApi(ctx, killHandler), "Bot.Hunt");
+        botHandler.Hunt = hub.Create<IScriptHunt>(new HuntApi(ctx, killHandler, combatHandler, monstersHandler), "Bot.Hunt");
         botHandler.Drops = hub.Create<IScriptDrop>(new DropsApi(ctx), "Bot.Drops");
         botHandler.Events = hub.Create<IScriptEvent>(new EventsApi(ctx), "Bot.Events");
         botHandler.Reputation = hub.Create<IScriptFaction>(new ReputationApi(ctx), "Bot.Reputation");
@@ -689,7 +709,7 @@ public sealed class SimulationRunner
         botHandler.Lite = hub.Create<IScriptLite>(new LiteApi(ctx), "Bot.Lite");
         botHandler.Options = hub.Create<IScriptOption>(new OptionsApi(ctx), "Bot.Options");
         botHandler.Map = hub.Create<IScriptMap>(new MapApi(ctx), "Bot.Map");
-        botHandler.Monsters = hub.Create<IScriptMonster>(new MonstersApi(ctx), "Bot.Monsters");
+        botHandler.Monsters = hub.Create<IScriptMonster>(monstersHandler, "Bot.Monsters");
         botHandler.Player = hub.Create<IScriptPlayer>(new PlayerApi(ctx), "Bot.Player");
         botHandler.Quests = hub.Create<IScriptQuest>(new QuestsApi(ctx), "Bot.Quests");
         botHandler.Send = hub.Create<IScriptSend>(new SendApi(ctx), "Bot.Send");

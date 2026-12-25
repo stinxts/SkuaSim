@@ -1,0 +1,30 @@
+{
+  // skuasim experiment scenarios\experiments\sandsea_class_and_boost.json --out report.md
+  "name": "Sandsea reputation: which class, and what does a reputation boost save",
+  "script": "Farm/REP/SandseaREP.cs",
+  "scenario": "../sandsea_rep_lv100.json",
+  "seeds": 3,
+  "vary": [
+    {
+      "name": "Class",
+      "values": {
+        "Void Highlord": {},
+        "Shaman": {
+          "player": { "class": "Shaman" },
+          "inventory": [ { "name": "Shaman", "category": "Class", "equipped": true, "enhancementPatternID": 7, "enhancementLevel": 100 } ]
+        }
+      }
+    },
+    {
+      "name": "Reputation boost",
+      "values": {
+        "no": {},
+        "yes": {
+          "boosts": { "repBoost": true },
+          "asserts": [ { "check": "outcome", "is": [ "Completed" ] }, { "check": "factionRank", "name": "Sandsea", "exactly": 10 } ]
+        }
+      }
+    }
+  ],
+  "goal": [ "success", "time" ]
+}
