@@ -479,14 +479,14 @@ public static class StatEngine
         // The damage the class's skills really dealt replaces the invented class DPS. The class sampler's fights only when they fit this
         // character (compatible class rank, gear with known stats), else all captured fights, which also hold group play. Never both together.
         var magic = category.Category is ClassCategory.C1 or ClassCategory.C2 or ClassCategory.C3;
-        MeasuredClassDamage? Measured(CapturedClassProfile? source, CapturedClassProfile? wider = null, CapturedClassProfile? steady = null) => MeasuredClassDamage.Find(source, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
-            MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, gearBoosts.DamageAllMultiplier), critMult, derived.Haste, category.Category, skills, catalog, wider, steady);
+        MeasuredClassDamage? Measured(CapturedClassProfile? source, CapturedClassProfile? wider = null, SamplerView? view = null) => MeasuredClassDamage.Find(source, lvl, rank, enhSig, weapon?.ID ?? 0, magic,
+            MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, gearBoosts.DamageAllMultiplier), critMult, derived.Haste, category.Category, skills, catalog, wider, view?.Steady, view);
         var sampler = catalog.SamplerFights(skillSource);
-        var measured = Measured(sampler?.Profile, null, sampler?.Steady);
+        var measured = Measured(sampler?.Profile, null, sampler);
         // A clone has the same skills, and the sampler's data is only the class: better than the class's own group data (user decision).
         if (measured == null)
             foreach (var name in ClassClones.OthersOf(classCatalog, normalizedClass))
-                if (catalog.SamplerFights(catalog.FindClassProfile(name)) is { } clone && (measured = Measured(clone.Profile, null, clone.Steady)) != null)
+                if (catalog.SamplerFights(catalog.FindClassProfile(name)) is { } clone && (measured = Measured(clone.Profile, null, clone)) != null)
                 {
                     (sampler, cloneName) = (clone, name);
                     break;
@@ -495,7 +495,7 @@ public static class StatEngine
         if (measured != null)
         {
             foreach (var (phase, profile, hp) in sampler!.Fights)
-                if (Measured(profile, sampler.Profile, sampler.Steady) is { } damage)
+                if (Measured(profile, sampler.Profile, sampler) is { } damage)
                     fights.Add(new(phase, damage, hp, MeasuredClassMana.CostFactors(profile)));
             // The longest fight stands for the class outside a fight (DPS estimate, attack pace).
             measured = fights.MaxBy(f => f.MonsterHp)?.Damage ?? measured;
@@ -529,7 +529,8 @@ public static class StatEngine
         var healthVampHeal = weapon is { ProcID: 4 } && measured?.Procs.Any(p => p.Id == "p4") == true
             ? MeasuredClassDamage.HealthVampHeal(MeasuredClassDamage.DamagePower.Of(weaponEnhLvl, ap, sp, 1))
             : 0;
-        if (healthVampHeal > 0)
+        // What the sampler shows of a lifesteal proc's healing (SimWorld.RollProcs) replaces the estimate.
+        if (healthVampHeal > 0 || measured?.Sustain.MeasuredLifestealProcs.Contains($"p{weapon?.ProcID}") == true)
             lifestealRatio = 0;
 
         var stats = new PlayerStats

@@ -24,13 +24,28 @@ public sealed partial class SimWorld
         TotalHealingDone += gained;
     }
 
+    /// <summary>One HP gain that no heal result shows: a landed skill, an avoided attack or a weapon proc.</summary>
+    private void ApplyHpGain(MeasuredClassDamage.HpGain? gain)
+    {
+        if (gain == null || !Alive || gain.Chance < 1 && _ctx.CombatRng.NextDouble() >= gain.Chance)
+            return;
+        if (gain.OfMissing > 0)
+            HealPlayer((MaxHealth - Health) * gain.OfMissing);
+        else
+            HealPlayer(MaxHealth * (gain.Shares.Count == 1 ? gain.Shares[0].Share : gain.Pick(_ctx.CombatRng.NextDouble())));
+        if (gain.LeastOnly)
+            Trace.Synthesize($"least-heal:{CurrentClass?.Name.ToLowerInvariant()}",
+                $"Class '{CurrentClass?.Name}': the heals of its draining skill always ended at full HP in the captured data, so their full size is unknown. SkuaSim uses the least they gave ({gain.Shares[0].Share:P0} of the max HP).");
+    }
+
     /// <summary>
     /// The HP one use of a slot costs, per target hit when its text says so. The data does not show what happens below the cost, so
     /// SkuaSim lets it leave 1 HP (reported).
     /// </summary>
     private void PayHpCost(int slot, int targetsHit, bool perTarget)
     {
-        if (MeasuredSustain is not { } sustain || slot >= sustain.Costs.Count || sustain.Costs[slot] is not { } cost || cost.PerTarget != perTarget || !Alive)
+        if (MeasuredSustain is not { } sustain || slot >= sustain.Costs.Count || sustain.Costs[slot] is not { } cost || cost.PerTarget != perTarget || !Alive ||
+            cost.Chance < 1 && _ctx.CombatRng.NextDouble() >= cost.Chance)
             return;
         var price = (int)Math.Round(MaxHealth * cost.Share) * targetsHit;
         if (price >= Health)

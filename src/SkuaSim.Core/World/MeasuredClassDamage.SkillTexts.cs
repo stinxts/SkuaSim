@@ -7,8 +7,11 @@ namespace SkuaSim.Core.World;
 /// <summary>What only the captured skill texts of the game tell: the HP a skill costs and how long a heal over time lasts.</summary>
 public sealed partial class MeasuredClassDamage
 {
-    /// <summary>The HP one use costs, as a share of the own maximum; <paramref name="PerTarget"/>: for every target it hits.</summary>
-    public sealed record HpCost(double Share, bool PerTarget);
+    /// <summary>
+    /// The HP one use costs, as a share of the own maximum; <paramref name="PerTarget"/>: for every target it hits.
+    /// <paramref name="Chance"/>: how often a use costs it (some do only in a state the simulator does not follow).
+    /// </summary>
+    public sealed record HpCost(double Share, bool PerTarget, double Chance = 1);
 
     /// <summary>
     /// "Costs 20% of your maximum health", "sacrificing 10% of your health per target hit", "burning you for 10% of your health per

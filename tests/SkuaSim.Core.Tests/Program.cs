@@ -166,6 +166,14 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "healing") // the healing of a class (56, 112) and across processes (13)
+            {
+                MeasuredSustainTests.Run(installation, tempDir);
+                ClassHealingTests.Run(installation, tempDir);
+                TestCrossProcessDeterminism(tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "defense") // how a class takes monster attacks (110), across processes (13) and the cleanup of old folders (111)
             {
                 ClassDefenseTests.Run(installation, tempDir);
@@ -240,6 +248,7 @@ internal static class CoreTests
             KillDelayTests.Run(installation, tempDir);
             SoloMonsterDataTests.Run(installation, tempDir);
             ClassDefenseTests.Run(installation, tempDir);
+            ClassHealingTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
@@ -4093,7 +4102,8 @@ internal static class CoreTests
             $"hp={fs.Health}",
             $"monIds={string.Join(",", fs.MapMonsters.Select(m => $"{m.MapId}:{m.MonId}:{m.Hp}"))}",
             $"factions={string.Join(",", fs.Factions.Select(f => $"{f.Id}:{f.TotalRep}"))}",
-            $"defense={ClassDefenseTests.Fingerprint(installation, workDir)}"));
+            $"defense={ClassDefenseTests.Fingerprint(installation, workDir)}",
+            $"healing={ClassHealingTests.Fingerprint(installation, workDir)}"));
         return report.Outcome == SimulationOutcome.Completed ? 0 : 1;
     }
 
