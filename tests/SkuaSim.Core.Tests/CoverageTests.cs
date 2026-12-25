@@ -165,7 +165,9 @@ internal static class CoverageTests
 
             public void ScriptMain(IScriptInterface bot)
             {
-                Core.HuntMonster("cova", "Cov Known", "Cov Gem", 5);
+                const string Gem = "Cov Gem";
+                string[] names = new[] { "Cov Other", "Cov Known" };
+                Core.HuntMonster("cova", names[1], Gem, 5);
                 Core.HuntMonster("cova", "Cov Weak|Cov Blank", "Cov Dust");
                 Core.HuntMonster("cova", "Cov Knwon");
                 Core.HuntMonster("covnever-9999", "Cov Ghost");
@@ -315,6 +317,7 @@ internal static class CoverageTests
                         bot.Log("category: " + bot.Config!.MultipleOptions[name][0].Category);
                     bot.Quests.EnsureLoad(990201);
                     bot.Map.Join("covvoid");
+                    bot.Log("there: " + bot.Monsters.MapMonsters.Exists(m => m.Name == "Cov Moth"));
                     KillMonster("covvoid", "r2", "Left", "Cov Bat", "Cov Mark", 2, 4);
                     bot.Log("before the quest: " + bot.TempInv.Contains("Cov Mark"));
                     bot.Quests.EnsureAccept(990202);
@@ -333,6 +336,10 @@ internal static class CoverageTests
                 // A library also hunts an item of this name somewhere else.
                 private void HuntMonster(string map, string monster, string item) { }
                 private void Elsewhere() => HuntMonster("covother", "Cov Rat", "Cov Key");
+
+                private readonly string[] _names = { "Cov Bat", "Cov Moth" };
+                private void HuntMonsterQuest(int quest, params (string Map, string Monster)[] pairs) { }
+                private void Quest() => HuntMonsterQuest(1, ("covvoid", _names[1]));
             }
             """);
         SimulationReport Go(string path) => runner.Run(new SimulationRunOptions { ScriptPath = path, Scenario = Scenario.Load(Path.Combine(dir, "scenario.json")), GameDataPath = Path.Combine(dir, "gamedata.json"), QuestDataPath = Path.Combine(dir, "QuestData.json") });
@@ -340,7 +347,7 @@ internal static class CoverageTests
         var logs = report.ScriptLogs.Select(l => l.Text).ToList();
         var got = string.Join(", ", report.FinalState.TempInventory.OrderBy(i => i.Id).Select(i => $"{i.Id} x{i.Quantity}"));
         Assert(report.Outcome == SimulationOutcome.Completed && got == "990022 x2, 990023 x1, 990024 x1", $"{report.Outcome} ({report.StopReason}): {got}");
-        Assert(logs.Any(l => l.EndsWith("before the quest: False")) && logs.Any(l => l.EndsWith("category: Generic")) && logs.Any(l => l.EndsWith("category: Select Some")), string.Join("; ", logs));
+        Assert(logs.Any(l => l.EndsWith("before the quest: False")) && logs.Any(l => l.EndsWith("there: True")) && logs.Any(l => l.EndsWith("category: Generic")) && logs.Any(l => l.EndsWith("category: Select Some")), string.Join("; ", logs));
 
         var waits = Path.Combine(dir, "CovWaits.cs");
         File.WriteAllText(waits, """

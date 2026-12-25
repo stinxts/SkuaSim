@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using SkuaSim.Core.Compilation;
 using SkuaSim.Core.Data;
 using SkuaSim.Core.Experiments;
@@ -50,7 +51,7 @@ public sealed class ScriptSuiteOptions
 /// share the data and the compiled libraries; what real time cut is run again alone, so the table does not depend on the PC, on the number of
 /// jobs or on having been stopped in between.
 /// </summary>
-public sealed class ScriptSuite(SimulationRunner runner, ScriptSuiteOptions options)
+public sealed partial class ScriptSuite(SimulationRunner runner, ScriptSuiteOptions options)
 {
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, Converters = { new JsonStringEnumConverter() } };
 
@@ -219,8 +220,13 @@ public sealed class ScriptSuite(SimulationRunner runner, ScriptSuiteOptions opti
         };
     }
 
-    /// <summary>The missing data that explains a run that got stuck or failed: it ended on a map nobody captured.</summary>
+    [GeneratedRegex("^(.+): it was never seen hitting$")]
+    private static partial Regex NeverHit();
+
+    /// <summary>The missing data that explains a run that got stuck or failed: a monster with invented hits kills the character, or it ended on a map nobody captured.</summary>
     private static string? MissingFor(SimulationReport r) =>
+        r.StuckOn != null && r.RestsOn.Causes.Select(c => NeverHit().Match(c.Cause)).FirstOrDefault(m => m.Success && r.StuckOn.Contains($"(killed by {m.Groups[1].Value} in ", StringComparison.Ordinal)) is { } killer
+            ? $"the character dies again and again to a monster that was never seen hitting, so its damage is invented: '{killer.Groups[1].Value}'" :
         r.SynthesizedMaps.FirstOrDefault(m => string.Equals(m, r.FinalState.Map, StringComparison.OrdinalIgnoreCase)) is { } map ? $"map '{map}' was never captured" : null;
 
     // ---------------------------------------------------------------- the journal
