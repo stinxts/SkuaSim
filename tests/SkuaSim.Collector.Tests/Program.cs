@@ -3014,6 +3014,7 @@ try
     PingTests.Run(Assert, tempDir);
     SamplerTests.Run(Assert, tempDir);
     FightTests.Run(Assert, tempDir);
+    MonsterSwapTests.Run(Assert);
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }

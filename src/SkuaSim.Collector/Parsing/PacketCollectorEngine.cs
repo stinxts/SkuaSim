@@ -237,6 +237,8 @@ public sealed partial class PacketCollectorEngine
                     HandleMapSignalLocked(strParts);
                     if (string.Equals(strParts[0]!.ToString(), "respawnMon", StringComparison.Ordinal))
                         HandleRespawnMon(strParts, CombatClockUtc());
+                    else if (string.Equals(strParts[0]!.ToString(), "spcs", StringComparison.Ordinal))
+                        HandleMonsterSwapLocked(strParts);
                     HandleCombatWorldStringLocked(strParts);
                 }
             }
@@ -520,9 +522,11 @@ public sealed partial class PacketCollectorEngine
             {
                 foreach (var m in mapMonsters)
                 {
-                    if (m == null || string.IsNullOrWhiteSpace(m.Name))
+                    if (m == null || string.IsNullOrWhiteSpace(m.Name) || IsAnnouncedMonsterLocked(m.MapID, m.ID, m.HP))
                         continue;
 
+                    if (_nextMonster.GetValueOrDefault(m.MapID) == m.ID)
+                        _nextMonster.Remove(m.MapID); // alive already: registered from the client below
                     RegisterMonsterSpawn(
                         normMap,
                         m.MapID,
@@ -803,6 +807,8 @@ public sealed partial class PacketCollectorEngine
         _currentCell = "Enter";
         _currentPad = "Spawn";
         _mapMonsters.Clear();
+        _roomMonsters.Clear();
+        _nextMonster.Clear();
         _lastSelfHp = -1;
         ResetManaSeriesLocked();
         ResetBenchRoomStateLocked();
@@ -839,6 +845,7 @@ public sealed partial class PacketCollectorEngine
                 var element = token["strElement"]?.ToString() ?? token["sElmt"]?.ToString() ?? string.Empty;
                 var file = token["strMonFileName"]?.ToString() ?? string.Empty;
                 monDefs[monId] = (name, level, maxHp, race, element, file);
+                _roomMonsters[monId] = new RoomMonster(name, level, maxHp, 0, race, element, file);
             }
         }
 
@@ -882,6 +889,9 @@ public sealed partial class PacketCollectorEngine
                     : (token["strMonName"]?.ToString() ?? string.Empty);
                 var finalLevel = level > 0 ? level : def.Level;
                 var finalMaxHp = maxHp > 0 ? maxHp : def.MaxHP;
+
+                if (_roomMonsters.TryGetValue(monId, out var kind))
+                    _roomMonsters[monId] = kind with { Level = finalLevel, MaxHP = finalMaxHp, WeaponDps = weaponDps };
 
                 if (!string.IsNullOrWhiteSpace(finalName))
                 {
@@ -983,6 +993,7 @@ public sealed partial class PacketCollectorEngine
                     }
                     else if (newHp > 0 && _mapMonsters.TryGetValue(monMapId, out var active))
                     {
+                        ApplyMonsterSwapLocked(monMapId);
                         active.CurrentHP = newHp;
                     }
                 }
@@ -1570,6 +1581,10 @@ public sealed partial class PacketCollectorEngine
             if ((now - active.LastDeathCountedUtc).TotalMilliseconds < 400)
                 return;
 
+            // Dead already and its next monster announced: that one lived without a "respawnMon" being seen, and it died now.
+            if (active.PendingRespawnSinceUtc != DateTime.MinValue)
+                ApplyMonsterSwapLocked(monMapId);
+
             // A death in the room is only used for respawn timing: it may be another player's kill. Kills for drop
             // rates are counted when this client is credited ("addGoldExp", see CreditKillLocked).
             active.LastDeathCountedUtc = now;
@@ -1918,6 +1933,12 @@ public sealed partial class PacketCollectorEngine
         if (!_mapMonsters.TryGetValue(monMapId, out var active))
             return;
 
+        RecordRespawnTimeLocked(monMapId, active, nowUtc);
+        ApplyMonsterSwapLocked(monMapId); // after the time above, which is about the one that died
+    }
+
+    private void RecordRespawnTimeLocked(int monMapId, ActiveMonsterState active, DateTime nowUtc)
+    {
         var since = active.PendingRespawnSinceUtc;
         active.PendingRespawnSinceUtc = DateTime.MinValue;
         if (active.MaxHP > 0)
