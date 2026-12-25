@@ -107,7 +107,7 @@ internal static class CoverageTests
         const string Farm = """bot.Map.Join("covfarm"); while (!bot.ShouldExit && !bot.Inventory.Contains("Cov Shard", {0})) {{ bot.Kill.Monster("Cov Slime"); bot.Drops.Pickup("Cov Shard"); bot.Sleep(500); }}""";
         Script("Done", string.Format(Farm, 5));
         Script("Sub/Working", string.Format(Farm, 100_000));
-        Script("Stopped", "bot.Stop();");
+        Script("Stopped", "bot.Log(\"[12:00:01] (Shop) no key\"); bot.Stop(); bot.Log(\"cleanup\");");
         Script("Idle", "while (!bot.ShouldExit) bot.Sleep(1000);");
         Script("Throws1", "throw new InvalidOperationException(\"no 'Sword' in slot 5\");");
         Script("Throws2", "throw new InvalidOperationException(\"no 'Shield' in slot 17\");");
@@ -397,6 +397,8 @@ internal static class CoverageTests
         Assert(classes.Count == expected.Count && expected.All(e => classes[e.Key] == e.Value), string.Join("\n", first));
         Assert(ScriptSuiteReport.Causes(first).Any(c => c.Scripts.SequenceEqual(["Throws1.cs", "Throws2.cs"])), "Causes that differ in names and numbers are one: " + string.Join("; ", ScriptSuiteReport.Causes(first)));
         Assert(first.Single(e => e.Script == "Lost.cs").Needs.Any(n => n is { Map: "covnever", Subject: "the whole map" }), "What stopped it can be captured");
+
+        Assert(first.Single(e => e.Script == "Stopped.cs").Cause == "stopped itself after: (Shop) no key", first.Single(e => e.Script == "Stopped.cs").Cause!);
 
         var whole = Table(first);
         Assert(Table(Suite("b.jsonl", 1).Run()) == whole, "One job gives the same table");

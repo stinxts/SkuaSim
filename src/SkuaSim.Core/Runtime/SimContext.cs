@@ -125,6 +125,8 @@ public sealed class SimContext
     public volatile bool StopRequested;
     public volatile bool CleanupPhase;
     public string? StopReason { get; private set; }
+    /// <summary>The last thing the script logged before the stop was asked for, so before its cleanup.</summary>
+    internal string? SaidBeforeStop { get; private set; }
 
     /// <summary>Why the Skua call that runs now can never end; null while it can.</summary>
     public string? NeverEnds { get; set; }
@@ -196,6 +198,7 @@ public sealed class SimContext
         if (StopRequested)
             return;
         StopReason = reason;
+        SaidBeforeStop = Trace.LastScriptLog();
         Interlocked.Exchange(ref _postStopMainThreadCalls, 0);
         StopRequested = true;
         Trace.Info("Stop requested: " + reason);

@@ -44,6 +44,8 @@ public sealed partial class SimulationReport
     public string? NeverEnds { get; init; }
     /// <summary>What a run without progress was at when it was stopped, by the record; null when the record names nothing.</summary>
     public string? StuckOn { get; init; }
+    /// <summary>What the script logged last before it, or a limit, stopped the run.</summary>
+    public string? SaidBeforeStop { get; init; }
     public long TotalApiCalls { get; init; }
     public int Kills { get; init; }
     public int Deaths { get; init; }

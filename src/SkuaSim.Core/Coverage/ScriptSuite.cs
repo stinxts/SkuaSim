@@ -211,7 +211,7 @@ public sealed partial class ScriptSuite(SimulationRunner runner, ScriptSuiteOpti
         return r.Outcome switch
         {
             SimulationOutcome.Completed => (ScriptClass.Finished, null),
-            SimulationOutcome.StoppedByScript => (ScriptClass.Finished, r.ScriptLogs.LastOrDefault(l => !l.Text.Contains("(StopBot)", StringComparison.Ordinal)) is { } said ? "stopped itself after: " + ExperimentRun.FirstLine(said.Text) : "stopped itself"),
+            SimulationOutcome.StoppedByScript => (ScriptClass.Finished, r.SaidBeforeStop is { } said ? "stopped itself after: " + LogTime().Replace(ExperimentRun.FirstLine(said), "") : "stopped itself"),
             SimulationOutcome.CompileError => (ScriptClass.CompileError, cause),
             SimulationOutcome.LimitReached => (ScriptClass.StillWorking, null),
             _ when MissingFor(r) is { } missing => (ScriptClass.MissingData, missing),
@@ -219,6 +219,9 @@ public sealed partial class ScriptSuite(SimulationRunner runner, ScriptSuiteOpti
             _ => (ScriptClass.ScriptError, cause)
         };
     }
+
+    [GeneratedRegex(@"^\[\d\d:\d\d:\d\d\] ")]
+    private static partial Regex LogTime();
 
     [GeneratedRegex("^(.+): it was never seen hitting$")]
     private static partial Regex NeverHit();

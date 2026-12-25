@@ -581,6 +581,7 @@ public sealed class SimulationRunner
             TimelineEvents = ctx.Record.FileEvents,
             TimelineCut = ctx.Record.FileCut,
             NeverEnds = outcome == SimulationOutcome.Stalled ? ctx.NeverEnds : null,
+            SaidBeforeStop = ctx.SaidBeforeStop,
             StuckOn = outcome == SimulationOutcome.Stalled ? ctx.StuckOn : null,
             CutByRealTime = cutByRealTime ?? clock.CutByRealTime,
             TotalApiCalls = trace.TotalApiCalls,
