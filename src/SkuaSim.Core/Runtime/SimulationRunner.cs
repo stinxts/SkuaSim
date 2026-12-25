@@ -666,6 +666,8 @@ public sealed class SimulationRunner
         var hub = ctx.Proxies;
         var botHandler = new BotApi(ctx);
         var killHandler = new KillApi(ctx);
+        var combatHandler = new CombatApi(ctx);
+        var monstersHandler = new MonstersApi(ctx);
 
         var configHandler = new ConfigApi(ctx);
 
@@ -675,9 +677,9 @@ public sealed class SimulationRunner
         botHandler.Self = hub.Create<IScriptSelfAuras>(new AurasApi(ctx, self: true), "Bot.Self");
         botHandler.Target = hub.Create<IScriptTargetAuras>(new AurasApi(ctx, self: false), "Bot.Target");
         botHandler.UltraBossHelper = hub.Create<IUltraBossHelper>(new UltraBossHelperApi(ctx), "Bot.UltraBossHelper");
-        botHandler.Combat = hub.Create<IScriptCombat>(new CombatApi(ctx), "Bot.Combat");
+        botHandler.Combat = hub.Create<IScriptCombat>(combatHandler, "Bot.Combat");
         botHandler.Kill = hub.Create<IScriptKill>(killHandler, "Bot.Kill");
-        botHandler.Hunt = hub.Create<IScriptHunt>(new HuntApi(ctx, killHandler), "Bot.Hunt");
+        botHandler.Hunt = hub.Create<IScriptHunt>(new HuntApi(ctx, killHandler, combatHandler, monstersHandler), "Bot.Hunt");
         botHandler.Drops = hub.Create<IScriptDrop>(new DropsApi(ctx), "Bot.Drops");
         botHandler.Events = hub.Create<IScriptEvent>(new EventsApi(ctx), "Bot.Events");
         botHandler.Reputation = hub.Create<IScriptFaction>(new ReputationApi(ctx), "Bot.Reputation");
@@ -689,7 +691,7 @@ public sealed class SimulationRunner
         botHandler.Lite = hub.Create<IScriptLite>(new LiteApi(ctx), "Bot.Lite");
         botHandler.Options = hub.Create<IScriptOption>(new OptionsApi(ctx), "Bot.Options");
         botHandler.Map = hub.Create<IScriptMap>(new MapApi(ctx), "Bot.Map");
-        botHandler.Monsters = hub.Create<IScriptMonster>(new MonstersApi(ctx), "Bot.Monsters");
+        botHandler.Monsters = hub.Create<IScriptMonster>(monstersHandler, "Bot.Monsters");
         botHandler.Player = hub.Create<IScriptPlayer>(new PlayerApi(ctx), "Bot.Player");
         botHandler.Quests = hub.Create<IScriptQuest>(new QuestsApi(ctx), "Bot.Quests");
         botHandler.Send = hub.Create<IScriptSend>(new SendApi(ctx), "Bot.Send");

@@ -1301,6 +1301,37 @@ public sealed partial class SimWorld
     public static bool NameMatches(string monsterName, string? query) =>
         query == null || query == "*" || Eq(monsterName, query);
 
+    /// <summary>
+    /// Skua's own look at a monster's name (IScriptMonster: <c>m.Name.Trim() == name.Trim()</c>): upper and lower case count. The name of an
+    /// invented monster comes from the script, so nobody knows its real case and it does not count there.
+    /// </summary>
+    public static bool SkuaFinds(SimMonster monster, string? name) =>
+        name == null || name == "*" || (monster.Synthesized ? Eq(monster.Name, name) : string.Equals(monster.Name.Trim(), name.Trim(), StringComparison.Ordinal));
+
+    /// <summary>The game client's look at it (skua.swf <c>Monster.getBestMonsterTarget</c>: attack and select): a part of the name is enough, in any case.</summary>
+    public static bool ClientFinds(SimMonster monster, string name) =>
+        name == "*" || monster.Name.Contains(name, StringComparison.OrdinalIgnoreCase);
+
+    private readonly HashSet<string> _nameCaseNoted = new(StringComparer.Ordinal);
+
+    /// <summary>The script looks for a monster by name: says once per name when only the case keeps Skua from finding it on this map.</summary>
+    public void NoteNameCase(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name == "*")
+            return;
+        string? real;
+        lock (Sync)
+        {
+            if (Map == null || _nameCaseNoted.Contains(name) || Map.Monsters.Any(m => SkuaFinds(m, name)))
+                return;
+            real = Map.Monsters.FirstOrDefault(m => Eq(m.Name, name))?.Name;
+            if (real == null || !_nameCaseNoted.Add(name))
+                return;
+        }
+        Trace.Warn($"Monster name '{name}' differs from '{real}' on map '{MapName}' only in upper and lower case. Skua will not find it: Monsters.Exists, " +
+                   "the lists of cells, Hunt and the wait before a Kill compare the exact name; only the attack itself takes any case.");
+    }
+
     public List<SimMonster> AllMonsters()
     {
         lock (Sync)
