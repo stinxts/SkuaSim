@@ -13,6 +13,7 @@ public sealed partial class SimWorld
 
     private bool _dropLoopActive;
     private int _questLoop;
+    private int _questItemsTask;
     private bool _questLoopActive;
     private readonly HashSet<int> _pickupsSent = new();
     private readonly HashSet<int> _acceptedOnRegister = new();
@@ -83,9 +84,17 @@ public sealed partial class SimWorld
             DropsEnabled = false;
     }
 
+    /// <summary>What a refused pickup depended on (ScriptDrop.Refusal): the free slots and the quantity held in inventory, bank and temp.</summary>
+    private (int Free, int Held) PickupConditions(int id)
+    {
+        lock (Sync)
+            return (_ctx.Scenario.Player.InventorySlots - Inventory.Count, Quantity(Inventory, null, id) + Quantity(Bank, null, id) + Quantity(TempInventory, null, id));
+    }
+
     private IEnumerator<int> DropLoop()
     {
         const int TimerMs = 1000;
+        var refused = new Dictionary<int, (int Free, int Held)>();
         var due = Now + TimerMs;
         while (true)
         {
@@ -110,6 +119,7 @@ public sealed partial class SimWorld
             var acceptAc = _ctx.GetBotOption("AcceptACDrops", true);
             var rejectAll = _ctx.GetBotOption("RejectAllDrops", false);
             List<Skua.Core.Models.Items.ItemBase> drops;
+            var asked = new List<int>();
             lock (Sync)
                 drops = DropStack.ToList();
             foreach (var drop in drops)
@@ -123,12 +133,21 @@ public sealed partial class SimWorld
                         Reject(drop.Name, drop.ID);
                     continue;
                 }
+                // ScriptDrop.CanRetry: the loop asks again for a refused drop only when what refused it has changed.
+                if (refused.TryGetValue(drop.ID, out var then) && PickupConditions(drop.ID) is var now &&
+                    now.Held == then.Held && (then.Held > 0 || now.Free <= then.Free))
+                    continue;
+                refused.Remove(drop.ID);
                 var sent = RequestPickup(null, drop.ID);
+                asked.Add(drop.ID);
                 for (var poll = 0; !acceptAll && poll < 10 && sent > 0 && PickupPending(sent) && DropsEnabled; poll++)
                     yield return LoopPollMs; // one request at a time; AcceptAllDrops sends them all at once
             }
             for (var poll = 0; acceptAll && poll < 10 && drops.Any(d => PickupPending(d.ID)) && DropsEnabled; poll++)
                 yield return LoopPollMs;
+            foreach (var id in asked)
+                if (!PickupPending(id) && DropListed(null, id))
+                    refused[id] = PickupConditions(id);
         }
     }
 
@@ -149,6 +168,36 @@ public sealed partial class SimWorld
         _ctx.Clock.Scheduler.Schedule(Now, "registered-quests", () => RunLoop("registered-quests", RegisteredQuestLoop(loop)));
     }
 
+    /// <summary>
+    /// The background task of ScriptQuest.RegisterQuests: one quest after the other, its non-temporary requirements and accept requirements go
+    /// on the pickup list, 1 s later for a quest that was not loaded (Quests.EnsureLoad). A later registration or UnregisterAllQuests ends it
+    /// before its next quest. Nothing takes the items off the list again or stops the pickup: unregistering leaves both as they are.
+    /// </summary>
+    public void AddQuestItemsToPickup(IReadOnlyList<(int Id, bool Loaded)> quests)
+    {
+        int task;
+        lock (Sync)
+            task = ++_questItemsTask;
+        IEnumerator<int> Steps()
+        {
+            foreach (var (id, loaded) in quests)
+            {
+                if (task != _questItemsTask)
+                    yield break;
+                if (!loaded)
+                    yield return 1000;
+                lock (Sync)
+                {
+                    var quest = GetOrLoadQuest(id)!;
+                    foreach (var item in quest.Requirements.Concat(quest.AcceptRequirements ?? []))
+                        if (item is { Temp: false, ID: > 0 })
+                            PickupIds.Add(item.ID);
+                }
+            }
+        }
+        _ctx.Clock.Scheduler.Schedule(Now, "registered-quest-items", () => RunLoop("registered-quest-items", Steps()));
+    }
+
     /// <summary>The accept Skua's loop starts with, done by the fake API when the script registers a quest.</summary>
     public void AcceptOnRegister(int id)
     {
@@ -167,6 +216,7 @@ public sealed partial class SimWorld
             _acceptedOnRegister.Clear();
             _questLoopActive = false;
             _questLoop++;
+            _questItemsTask++;
         }
     }
 

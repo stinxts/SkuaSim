@@ -19,7 +19,7 @@ public sealed class OptionsApi : ApiBase, IPropertyDefaults, IProxyAware
 {
     private static readonly Dictionary<string, object?> Defaults = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["ReloginTryDelay"] = 3000,
+        ["ReloginTryDelay"] = 800, // Skua.Core ScriptOption: "_reloginTryDelay = 800"
         ["LoginTimeout"] = 30,
         ["AcceptACDrops"] = true,
         ["AcceptAllDrops"] = false,
@@ -54,7 +54,7 @@ public sealed class OptionsApi : ApiBase, IPropertyDefaults, IProxyAware
         ["PrivateRooms"] = true,
         ["PrivateNumber"] = 100000,
         ["RestPackets"] = false, // Skua.Core ScriptOption: "private bool _restPackets;" (a PC's saved options may turn it on)
-        ["SafeRelogin"] = true,
+        ["SafeRelogin"] = false, // Skua.Core ScriptOption: "private bool _safeRelogin;"
         ["SafeTimings"] = true,
         ["SetFPS"] = 30,
         ["ShowFPS"] = false,
@@ -62,7 +62,7 @@ public sealed class OptionsApi : ApiBase, IPropertyDefaults, IProxyAware
         ["WalkSpeed"] = 8,
         ["JoinMapTries"] = 3,
         ["QuestAcceptAndCompleteTries"] = 30, // Skua.Core ScriptOption: "_questAcceptAndCompleteTries = 30"
-        ["ReloginTries"] = 3,
+        ["ReloginTries"] = 5, // Skua.Core ScriptOption: "_reloginTries = 5" (a login never fails here, so it has no effect)
         ["HuntPriority"] = HuntPriorities.None,
         ["EnableScriptWatchdog"] = false,
         ["ScriptWatchdogTimeout"] = 120,
@@ -330,7 +330,7 @@ public sealed class ServersApi : ApiBase
     public bool ConnectIP(string serverIp, int port) => LoginTo(FindIp(serverIp, port), $"{serverIp}:{port}");
     public void Login(string username, string password) => World.Relogin();
     public void Login() => World.Relogin();
-    public void Logout() => World.Logout(Ctx.GetBotOption("AutoRelogin", true), Ctx.GetBotOption("ReloginTryDelay", 3000));
+    public void Logout() => World.Logout(Ctx.GetBotOption("AutoRelogin", true), World.ReloginDelayMs);
     public bool Reconnect(string serverName, int loginDelay) => LoginTo(Find(serverName), serverName);
     public bool Reconnect(Server server, int loginDelay) => LoginTo(Find(server?.Name), server?.Name ?? "");
     public bool Relogin(Server? server) => server is null ? World.Relogin() : LoginTo(Find(server.Name), server.Name);

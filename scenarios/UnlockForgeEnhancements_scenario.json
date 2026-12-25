@@ -83,7 +83,6 @@
     "GenericDropChance": 0.5,
     "SynthesizeDrops": true,
     "PlayerRespawnSeconds": 11,
-    "JoinDelayMs": 1500,
     "LenientShops": true,
     "MessageBoxAnswer": "no",
     "GenericMonsterHpPerLevel": 400

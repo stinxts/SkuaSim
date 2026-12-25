@@ -52,7 +52,10 @@ internal static class WaitsTests
     private const string Quests = """
         [ { "ID": 991701, "Name": "Zz Free Errand", "Requirements": [], "Rewards": [], "AcceptRequirements": [] },
           { "ID": 991702, "Name": "Zz Gem Errand", "Requirements": [ { "ItemID": 991012, "sName": "Wait Missing", "iQty": 1, "bTemp": false } ], "Rewards": [], "AcceptRequirements": [] },
-          { "ID": 991703, "Name": "Zz Stack Errand", "Requirements": [ { "ItemID": 991011, "sName": "Wait Stack", "iQty": 2, "bTemp": false } ], "Rewards": [], "AcceptRequirements": [] } ]
+          { "ID": 991703, "Name": "Zz Stack Errand", "Requirements": [ { "ItemID": 991011, "sName": "Wait Stack", "iQty": 2, "bTemp": false } ], "Rewards": [], "AcceptRequirements": [] },
+          { "ID": 991704, "Name": "Zz Item Errand", "Requirements": [ { "ItemID": 991012, "sName": "Wait Missing", "iQty": 1, "bTemp": false }, { "ItemID": 991040, "sName": "Wait Temp", "iQty": 1, "bTemp": true } ],
+            "Rewards": [ { "ItemID": 991041, "sName": "Wait Prize", "iQty": 1, "bTemp": false } ], "AcceptRequirements": [ { "ItemID": 991042, "sName": "Wait Badge", "iQty": 1, "bTemp": false } ] },
+          { "ID": 991705, "Name": "Zz Shard Errand", "Requirements": [ { "ItemID": 991010, "sName": "Wait Shard", "iStk": 100, "iQty": 50, "bTemp": false } ], "Rewards": [], "AcceptRequirements": [] } ]
         """;
 
     private static SimulationReport Go(SimulationRunner runner, string dir, string name, string body, int? ping, Action<Scenario>? change = null, string? trace = null)
@@ -88,6 +91,7 @@ internal static class WaitsTests
             Player = new PlayerSetup { Level = 100, Class = "Zz Wait Class", ClassRank = 10, DamagePerSecond = 1000, Invulnerable = true, Gold = 1000, IsMember = false },
             Location = new LocationSetup { Map = "waita", Cell = "Enter", Pad = "Spawn" },
             Inventory = [Item("Wait Helm", 991020, 1, "Helm"), Item("Wait Cape", 991021, 1, "Cape"), Item("Wait Stack", 991011, 7), Item("Wait Coin", 991022)],
+            House = [Item("Wait Shard", 991010)], // gives the drop of the same name its ID
             Bank = [Item("Wait Relic", 991030), Item("Wait Bone", 991031)],
             Maps = new(StringComparer.OrdinalIgnoreCase)
             {
@@ -308,6 +312,43 @@ internal static class WaitsTests
         Assert(plain == "991701@800 991701@4400 991701@8000 991703@15800", "Registered quests without a ping: " + plain);
         Assert(late == "991701@1100 991701@5000 991701@8900 991703@16100", "Registered quests at 300 ms: " + late);
 
+        // Registering starts the pickup and lists reward, requirement and accept requirement, never a temporary item; unregistering undoes neither.
+        const string pickup = """
+            string List() => string.Join(",", bot.Drops.ToPickupIDs.OrderBy(i => i));
+            bot.Quests.RegisterQuests(Array.Empty<int>());
+            bot.Log("empty=" + bot.Drops.Enabled);
+            bot.Quests.RegisterQuests((991704, 991041));
+            bot.Log($"started={bot.Drops.Enabled}/{List()}");
+            bot.Sleep(900);
+            bot.Log("loading=" + List());
+            bot.Sleep(200);
+            bot.Log("loaded=" + List());
+            bot.Quests.UnregisterAllQuests();
+            bot.Log($"after={bot.Drops.Enabled}/{List()}");
+            bot.Quests.RegisterQuests(991705, 991702);
+            bot.Quests.UnregisterAllQuests();
+            bot.Sleep(3000);
+            bot.Log("cancelled=" + List());
+            bot.Map.Join("waitb");
+            bot.Quests.RegisterQuests(991705);
+            bot.Combat.Attack("Wait Slime");
+            bot.Sleep(4000);
+            bot.Log($"picked={bot.Inventory.GetQuantity("Wait Shard")} left={string.Join(",", bot.Drops.CurrentDrops)}");
+            """;
+        foreach (var ping in new int?[] { null, 300 })
+        {
+            var run = Go(runner, dir, "WaitPickup" + ping, pickup, ping, s => s.Maps["waitb"].Monsters[0].Drops["Zz Junk"] = 1.0);
+            Assert(Value(run, "empty") == "False" && Value(run, "started") == "True/991041" && Value(run, "loading") == "991041" && Value(run, "loaded") == "991012,991041,991042",
+                "Reward at once, the rest when the quest is loaded after 1 s, without the temporary item:\n" + Log(run));
+            Assert(Value(run, "after") == "True/991012,991041,991042" && Value(run, "cancelled") == "991012,991041,991042", "Unregistering keeps the list and the pickup, and ends an open load:\n" + Log(run));
+            Assert(Value(run, "picked") == "1" && Value(run, "left") == "Zz", $"Only the quest's item is picked up at ping {ping}:\n{Log(run)}");
+        }
+
+        // A drop the server refuses (kept in the bank) is asked for once, not every second.
+        var refusals = Go(runner, dir, "WaitRefused", "bot.Map.Join(\"waitb\"); bot.Quests.RegisterQuests(991705); bot.Combat.Attack(\"Wait Slime\"); bot.Sleep(15000);", null,
+            s => s.Bank.Add(new() { Name = "Wait Shard", Id = 991010, Quantity = 1, Category = "Item" })).ServerMessages.Values.Sum();
+        Assert(refusals == 1, $"One refusal for a drop in the bank, got {refusals}");
+
         const string drops = """
             bot.Map.Join("waitb");
             bot.Drops.Add("Wait Shard");
@@ -327,6 +368,15 @@ internal static class WaitsTests
 
     private static void TestHandlersAndLimits(SimulationRunner runner, string dir)
     {
+        // ScriptInterface.OnLogout: ReloginTryDelay (800 ms by default and at least), 10 s with SafeRelogin.
+        const string relogin = """
+            Time("relogin", () => { bot.Servers.Logout(); while (!bot.Player.LoggedIn) bot.Sleep(100); });
+            bot.Options.SafeRelogin = true;
+            Time("safe", () => { bot.Servers.Logout(); while (!bot.Player.LoggedIn) bot.Sleep(100); });
+            """;
+        var again = Go(runner, dir, "WaitRelogin", relogin, null);
+        Assert(Value(again, "relogin") == "800" && Value(again, "safe") == "10000", "Relogin delays:\n" + Log(again));
+
         const string body = """
             bot.Events.MapChanged += map => Time("inHandler" + map, () =>
             {

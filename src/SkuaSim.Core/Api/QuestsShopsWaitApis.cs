@@ -59,20 +59,25 @@ public sealed class QuestsApi : ApiBase
     public IEnumerable<int> Registered => World.RegisteredQuests.Keys.ToList();
     public IReadOnlyDictionary<int, int> RegisteredRewards => World.RegisteredQuests;
 
-    public void RegisterQuests(int[] ids)
-    {
-        if (ids == null) return;
-        foreach (var id in ids)
-        {
-            World.GetOrLoadQuest(id);
-            World.AcceptOnRegister(id);
-        }
-        World.RegisterQuests(ids.Select(id => (id, -1)));
-    }
+    public void RegisterQuests(int[] ids) => RegisterQuests(ids?.Select(id => (id, -1)).ToArray()!);
 
+    /// <summary>
+    /// ScriptQuest.RegisterQuests: also starts the drop pickup and puts the chosen rewards on its list at once; the quests' items follow when
+    /// their data is loaded (SimWorld.AddQuestItemsToPickup).
+    /// </summary>
     public void RegisterQuests((int, int)[] quests)
     {
-        if (quests == null) return;
+        if (quests == null || quests.Length == 0)
+            return;
+        var items = quests.Select(q => (q.Item1, Loaded(q.Item1))).ToList();
+        lock (World.Sync)
+        {
+            foreach (var (_, reward) in quests.Where(q => q.Item2 > 0))
+                World.PickupIds.Add(reward);
+        }
+        if (!World.DropsEnabled)
+            World.StartDrops();
+        World.AddQuestItemsToPickup(items);
         foreach (var (id, _) in quests)
         {
             World.GetOrLoadQuest(id);

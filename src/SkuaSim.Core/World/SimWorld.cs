@@ -2390,6 +2390,9 @@ public sealed partial class SimWorld
 
     // ================================================================ Session
 
+    /// <summary>ScriptInterface.OnLogout: ReloginTryDelay, at least 800 ms, or 10 s with SafeRelogin. The login itself takes no time here.</summary>
+    public int ReloginDelayMs => Math.Max(_ctx.GetBotOption("SafeRelogin", false) ? 10_000 : 800, _ctx.GetBotOption("ReloginTryDelay", 800));
+
     public void Logout(bool autoRelogin, int reloginDelayMs)
     {
         lock (Sync)
@@ -2407,7 +2410,7 @@ public sealed partial class SimWorld
         if (!autoRelogin)
             return;
         _ctx.RaiseEvent("ReloginTriggered", false);
-        _ctx.Clock.Scheduler.Schedule(Now + Math.Max(1000, reloginDelayMs), "relogin", () => Relogin());
+        _ctx.Clock.Scheduler.Schedule(Now + Math.Max(0, reloginDelayMs), "relogin", () => Relogin());
     }
 
     public bool Relogin()

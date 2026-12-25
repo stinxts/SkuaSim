@@ -132,7 +132,7 @@ public sealed partial class SimWorld
                 SendServerString("warning", TooSoonAfterCombatText);
                 return true;
             case "disconnect":
-                Logout(_ctx.GetBotOption("AutoRelogin", true), _ctx.GetBotOption("ReloginTryDelay", 3000));
+                Logout(_ctx.GetBotOption("AutoRelogin", true), ReloginDelayMs);
                 return true;
             case "joinFail":
                 return true;
