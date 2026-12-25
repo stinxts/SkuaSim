@@ -52,6 +52,9 @@ public sealed class AuraState
         return _auras.FirstOrDefault(a => string.Equals(a.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>This very instance is on, or was until its time ended and nobody has looked since.</summary>
+    internal bool Holds(AuraInstance aura) => _auras.Contains(aura);
+
     /// <summary>Skua's <c>GetAuraStacks</c>: the stack count, 0 when absent.</summary>
     public int Stacks(string? name, long nowMs) => Find(name, nowMs)?.Stacks ?? 0;
 

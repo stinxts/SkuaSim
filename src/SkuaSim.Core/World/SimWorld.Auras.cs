@@ -53,6 +53,7 @@ public sealed partial class SimWorld
             _specAuraNames = null;
             _passivesClass = null;
             SelfAuras.RemovePermanent(_ => true);
+            Record.AurasRemoved(SelfAuras);
             RefreshClassPassives();
         }
     }
@@ -173,7 +174,10 @@ public sealed partial class SimWorld
         if (string.Equals(name, _passivesClass, StringComparison.Ordinal))
             return;
         if (_passivesClass != null)
+        {
             SelfAuras.RemovePermanent(_ => true);
+            Record.AurasRemoved(SelfAuras);
+        }
         _passivesClass = name;
         if (CurrentClassSpec is not { } spec)
             return;
@@ -181,7 +185,7 @@ public sealed partial class SimWorld
         {
             foreach (var effect in effects)
                 if (effect is ApplyAura { TickInterval: null } a && a.OnTick.Count == 0 && a.Flags.Count == 0)
-                    SelfAuras.Apply(a.Name.Length > 0 ? a.Name : from, Now, null, null, 1, a.StatMods,
+                    PutAura(SelfAuras, a.Name.Length > 0 ? a.Name : from, null, null, 1, a.StatMods,
                         $"class '{spec.Name}'/{from} (passive)", permanent: true);
                 else
                     ReportNotSimulated(spec.Name, from, effect, "passive effects other than a plain stat aura");
@@ -211,12 +215,15 @@ public sealed partial class SimWorld
                     var on = AurasFor(c.On, ctx);
                     var removed = on?.Consume(c.AuraName, c.Count?.Value is { } v ? (int)Math.Round(v) : null, Now) ?? 0;
                     if (removed > 0)
+                        Record.AurasRemoved(on!);
+                    if (removed > 0)
                         for (var i = 0; i < (c.PerStack ? removed : 1); i++)
                             RunEffects(c.Then, ctx);
                     break;
                 }
                 case RemoveAura r:
-                    AurasFor(r.On, ctx)?.Remove(r.AuraName, Now);
+                    if (AurasFor(r.On, ctx) is { } from && from.Remove(r.AuraName, Now))
+                        Record.AurasRemoved(from);
                     break;
                 case ManaChange m when m.Per == "cast" && m.Scaling == "none":
                     if (MeasuredMana != null)
@@ -289,7 +296,7 @@ public sealed partial class SimWorld
         if (a.MaxStacks?.Value == null && a.StacksPerApplication?.Value is > 1)
             ReportUnknown(ctx, $"aura '{name}'", "its max stacks (it keeps 1 stack)");
         var stacks = a.StacksPerApplication?.Value is { } s ? Math.Max(1, (int)Math.Round(s)) : 1;
-        var (aura, isNew) = on.Apply(name, Now, duration, a.MaxStacks?.Value is { } max ? (int)max : null, stacks, a.StatMods,
+        var (aura, isNew) = PutAura(on, name, duration, a.MaxStacks?.Value is { } max ? (int)max : null, stacks, a.StatMods,
             $"class '{ctx.ClassName}'/skill '{ctx.SkillName}'");
         foreach (var mod in a.StatMods.Where(m => !SimulatedStats.Contains(m.Stat)))
             Trace.Synthesize($"aura-stat:{mod.Stat}",
@@ -314,7 +321,7 @@ public sealed partial class SimWorld
         var duration = Ms(o.Duration);
         if (duration == null)
             ReportUnknown(ctx, $"{o.Kind} '{name}'", "its duration (it ticks until removed or death)");
-        var (aura, isNew) = on.Apply(name, Now, duration, o.MaxStacks?.Value is { } max ? (int)max : null, 1, [],
+        var (aura, isNew) = PutAura(on, name, duration, o.MaxStacks?.Value is { } max ? (int)max : null, 1, [],
             $"class '{ctx.ClassName}'/skill '{ctx.SkillName}'");
         if (Ms(o.TickInterval) is not { } tick || tick <= 0)
         {
@@ -344,7 +351,9 @@ public sealed partial class SimWorld
             {
                 var heal = (int)Math.Round(amount);
                 AuraTickHealing += heal;
+                var before = Health;
                 Health = Math.Min(MaxHealth, Health + heal);
+                RecordHeal(before, name);
             }
             else if (target != null && MeasuredDamage == null) // the captured ticks run instead (SimWorld.MeasuredExtras.cs)
                 DealEffectDamage(target, (int)Math.Round(amount * AuraDamageMultiplier(target)));
@@ -400,6 +409,7 @@ public sealed partial class SimWorld
         TotalDamageDealt += damage;
         _kpm.RecordHit(target, damage, Now);
         target.HP = Math.Max(0, target.HP - damage); // a tick gives no aggro by itself: no source says it does
+        RecordHit(-1, target, damage, crit: false, "damage over time");
         if (target.HP > 0)
             return;
         EndAttackOn(target);

@@ -95,7 +95,11 @@ public sealed partial class SimWorld
             AddAggro(target);
             ApplyCombatSustain(0, perSecondHeal: true);
             if (!_ctx.Scenario.Player.Invulnerable && _ctx.Scenario.Player.RegenPercentPerSecond is > 0 and var regenPct)
+            {
+                var before = Health;
                 Health = Math.Min(MaxHealth, Health + (int)(MaxHealth * regenPct / 100.0));
+                RecordHeal(before, "scenario regeneration");
+            }
             return true;
         }
     }
@@ -148,6 +152,7 @@ public sealed partial class SimWorld
             TotalDamageDealt += damage;
             _kpm.RecordHit(target, damage, Now);
             target.HP = Math.Max(0, target.HP - damage);
+            RecordHit(slot, target, damage, isCrit);
             ApplyCombatSustain(damage, perSecondHeal: false);
 
             if (target.HP <= 0)
@@ -225,7 +230,10 @@ public sealed partial class SimWorld
                 AddAggro(monster);
             PlayerAttacks++;
             if (avoided)
+            {
+                RecordMiss(slot, monster);
                 continue;
+            }
             landed = true;
             targetsHit++;
             if (isCrit)
@@ -257,6 +265,7 @@ public sealed partial class SimWorld
             TotalDamageDealt += damage;
             _kpm.RecordHit(monster, damage, Now);
             monster.HP = Math.Max(0, monster.HP - damage);
+            RecordHit(slot, monster, damage, isCrit);
             ApplyCombatSustain(damage, perSecondHeal: false);
         }
 
@@ -320,7 +329,7 @@ public sealed partial class SimWorld
                 return;
 
             var (avgDamage, interval) = MonsterAttackProfile(monster);
-            ApplyMonsterRetaliationDamage(avgDamage, MonsterMissChance(monster));
+            ApplyMonsterRetaliationDamage(monster, avgDamage, MonsterMissChance(monster));
             monster.NextAttackMs = Now + interval;
             if (Health <= 0)
             {

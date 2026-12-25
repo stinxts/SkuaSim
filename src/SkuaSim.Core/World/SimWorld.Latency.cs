@@ -138,6 +138,7 @@ public sealed partial class SimWorld
             SkillUses[slot]++;
             // The server hits those of the sent targets that still live; with none left only a buff or a heal gets here.
             var target = action.Target.Alive || living.Count == 0 ? action.Target : living[0];
+            RecordSkill(slot, target);
             if (living.Count > 0)
                 DealSourceDamage(slot, target, living);
             else

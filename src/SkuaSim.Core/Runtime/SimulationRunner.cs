@@ -46,6 +46,10 @@ public sealed class SimulationRunOptions
     /// </summary>
     public string? DataSnapshot { get; init; }
     public string? TraceOutputPath { get; init; }
+    /// <summary>Writes every event of the run to this file (JSON Lines, <see cref="RunRecorder"/>); none by default.</summary>
+    public string? TimelineOutputPath { get; init; }
+    /// <summary>Events the timeline file holds at most; the file and the report say so when it was cut.</summary>
+    public long TimelineMaxEvents { get; init; } = RunRecorder.DefaultMaxEvents;
     public IReadOnlyList<string> IncludeRoots { get; init; } = Array.Empty<string>();
 }
 
@@ -305,6 +309,12 @@ public sealed class SimulationRunner
         {
             LoadedScriptPath = scriptFullPath
         };
+        using var record = new RecordFile(ctx.Record);
+        if (options.TimelineOutputPath is { Length: > 0 } timelinePath)
+            ctx.Record.Open(timelinePath, new TimelineHeader(Path.GetFileName(scriptFullPath), scenario.Name, seed,
+                scenario.StartAtCurrentTime ? null : clock.Epoch, // the PC's clock is nothing two runs share
+                snapshot != null ? $"snapshot {snapshot.Name}" : "live gamedata.json" + (catalog.Contributions.Count(c => c.Status == "merged") is var shared and > 0 ? $" + {shared} shared file(s)" : "")),
+                options.TimelineMaxEvents);
         if (scenario.Boosts.AeCalendarServerBoosts)
         {
             var calendarPath = snapshot?.CalendarPath ?? options.CalendarPath ?? FindDefaultCalendarPath();
@@ -486,6 +496,7 @@ public sealed class SimulationRunner
         // The script is over: background tasks still waiting for a turn are cancelled (as when Skua stops a bot),
         // and cleanup code (ScriptStopping handlers) may start new ones that simply run free.
         clock.EndFlows();
+        var ledToTheEnd = ctx.Record.Recent(); // before the script's cleanup adds its own events
 
         try
         {
@@ -525,6 +536,8 @@ public sealed class SimulationRunner
                 : SimulationOutcome.LimitReached;
         }
 
+        var time = ctx.Record.Close(outcome, threadEx is not (null or SimulationStopException) ? $"{threadEx.GetType().Name}: {threadEx.Message}" : ctx.StopReason, ledToTheEnd);
+        ctx.Record.CloseFile();
         trace.Flush();
         exceptionText = exceptionText == null ? null : trace.Redact(exceptionText);
 
@@ -539,6 +552,11 @@ public sealed class SimulationRunner
             CompileDuration = compileResult.Elapsed,
             RealDuration = session.CurrentActiveRealDuration(clock),
             VirtualDuration = TimeSpan.FromMilliseconds(clock.NowMs),
+            Time = time,
+            LedToIt = ctx.Record.Incidents,
+            TimelineFilePath = options.TimelineOutputPath,
+            TimelineEvents = ctx.Record.FileEvents,
+            TimelineCut = ctx.Record.FileCut,
             TotalApiCalls = trace.TotalApiCalls,
             Kills = ctx.World.Kills,
             Deaths = ctx.World.Deaths,
@@ -585,6 +603,12 @@ public sealed class SimulationRunner
             MonsterData = [.. ctx.World.MonsterDataLog.Select(kv => new MonsterDataLine(kv.Key.Quantity, kv.Key.Source, [.. kv.Value]))],
             ServersInfo = ctx.ServersUsed ? ctx.ServersInfo : null
         };
+    }
+
+    /// <summary>Closes the timeline file on every way out of a run.</summary>
+    private sealed class RecordFile(RunRecorder record) : IDisposable
+    {
+        public void Dispose() => record.CloseFile();
     }
 
     /// <summary>

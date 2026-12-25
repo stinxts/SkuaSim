@@ -588,7 +588,7 @@ internal static class CliEntry
 
     private static int RunSimulation(string[] args, SkuaInstallation installation)
     {
-        const string usage = "Usage: skuasim run [<script.cs>] [--scenario <file.json>] [--seed <int|random>] [--max-virtual-min <num>] [--max-real-sec <num>] [--max-no-progress-min <num>] [--ping <ms>] [--kill-delay <ms>] [--start-date <utc|now>] [--ae-calendar] [--cbo <CBO_Storage file>] [--report <path.md>] [--trace <path.jsonl>] [--export-scenario <path.json>]";
+        const string usage = "Usage: skuasim run [<script.cs>] [--scenario <file.json>] [--seed <int|random>] [--max-virtual-min <num>] [--max-real-sec <num>] [--max-no-progress-min <num>] [--ping <ms>] [--kill-delay <ms>] [--start-date <utc|now>] [--ae-calendar] [--cbo <CBO_Storage file>] [--report <path.md>] [--trace <path.jsonl>] [--timeline <path.jsonl>] [--export-scenario <path.json>]";
         var scenarioPath = GetOption(args, "--scenario") ?? GetOption(args, "-s");
         var scenario = !string.IsNullOrEmpty(scenarioPath) ? Scenario.Load(scenarioPath) : new Scenario();
         var scriptArg = args.Length > 0 && !args[0].StartsWith('-') ? args[0] : scenario.Script;
@@ -681,7 +681,8 @@ internal static class CliEntry
             GameDataPath = gameDataPath,
             CalendarPath = calendarPath,
             DataSnapshot = GetOption(args, "--data"),
-            TraceOutputPath = tracePath
+            TraceOutputPath = tracePath,
+            TimelineOutputPath = GetOption(args, "--timeline")
         });
 
         var markdown = report.ToMarkdown();
@@ -1081,6 +1082,7 @@ internal static class CliEntry
         Console.WriteLine("                                 scenario's \"dataSnapshot\" (also for test and whatif)");
         Console.WriteLine("  --report, -o <file.md|.json>   Save the execution report to disk");
         Console.WriteLine("  --trace <file.jsonl>           Stream full API trace to JSONL file");
+        Console.WriteLine("  --timeline <file.jsonl>        Write every event of the run (hits, deaths, drops, quests, waits...) in typed fields");
         Console.WriteLine("  --export-scenario <file.json>  Save the character at the end of the run as a new scenario (chain runs)");
         Console.WriteLine();
         Console.WriteLine("Exit codes (run): 0 = completed/stopped, 2 = compile error or script exception, 3 = stalled;");

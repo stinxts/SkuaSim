@@ -35,7 +35,10 @@ public sealed class CombatApi : ApiBase
         if (!World.LoggedIn || !World.MapLoaded || !World.MonstersInCell().Any(matches))
             return false;
         if (living == null)
+        {
             World.ClearTarget();
+            World.NoteAttacked(World.MonstersInCell().First(matches));
+        }
         return true;
     }
 
@@ -153,7 +156,7 @@ public sealed class KillApi : ApiBase
     {
         if (monster == null)
             return;
-        KillLoop(m => m.MapID == monster.MapID || SimWorld.Eq(m.Name, monster.Name), token);
+        KillLoop(m => m.MapID == monster.MapID || SimWorld.Eq(m.Name, monster.Name), monster.Name, token);
     }
 
     public void Monster(string name) => Monster(name, null);
@@ -161,14 +164,14 @@ public sealed class KillApi : ApiBase
     public void Monster(string name, CancellationToken? token)
     {
         World.EnsureRequestedMonster(name);
-        KillLoop(m => SimWorld.NameMatches(m.Name, name), token);
+        KillLoop(m => SimWorld.NameMatches(m.Name, name), name, token);
     }
 
     public void Monster(int id) => Monster(id, null);
 
     public void Monster(int id, CancellationToken? token)
     {
-        KillLoop(m => m.MapID == id || m.MonID == id, token);
+        KillLoop(m => m.MapID == id || m.MonID == id, $"#{id}", token);
     }
 
     public void ForItem(string name, string item, int quantity, bool tempItem) =>
@@ -197,16 +200,17 @@ public sealed class KillApi : ApiBase
         foreach (var n in nameList)
             World.EnsureRequestedMonster(n);
 
+        bool Wanted(SimMonster m) => nameList.Any(n => SimWorld.NameMatches(m.Name, n));
+        using var search = World.Searching(Wanted, wholeMap: false, string.Join(", ", nameList));
         while (!Ctx.StopRequested && !required.AllHeld())
         {
             Ctx.ThrowIfStopping();
-            bool Wanted(SimMonster m) => nameList.Any(n => SimWorld.NameMatches(m.Name, n));
             if (!World.AllMonsters().Any(Wanted))
             {
                 Ctx.Trace.Warn($"Kill.ForItems: monster [{string.Join(", ", nameList)}] does not exist on map '{World.MapName}'.");
                 return;
             }
-            KillLoop(Wanted, null);
+            KillLoop(Wanted, null, null);
             Sleep(Math.Max(1, ActionDelayMs));
         }
     }
@@ -216,8 +220,9 @@ public sealed class KillApi : ApiBase
     /// its respawn; Skua then attacks the corpse (skua.swf's getBestMonsterTarget takes a living one first), sleeps ActionDelay, and has no
     /// living target to wait for.
     /// </summary>
-    internal void KillLoop(Func<SimMonster, bool> matches, CancellationToken? token)
+    internal void KillLoop(Func<SimMonster, bool> matches, string? asked, CancellationToken? token)
     {
+        using var search = World.Searching(matches, wholeMap: false, asked);
         if (!Waits.ForTrue(() => token?.IsCancellationRequested == true || NotPlaying || World.MonstersInCell().Any(matches), Waits.Timeout(10, Waits.MonsterActionTimeout)))
             return;
         var inCell = World.MonstersInCell().Where(matches).ToList();
@@ -283,6 +288,7 @@ public sealed class HuntApi : ApiBase
     /// </summary>
     private void Search(Func<SimMonster, bool> wanted, Action prepare, string what, CancellationToken? token)
     {
+        using var search = World.Searching(wanted, wholeMap: true, what);
         var noted = false;
         while (token?.IsCancellationRequested != true)
         {
@@ -337,10 +343,12 @@ public sealed class HuntApi : ApiBase
         foreach (var n in nameList)
             World.EnsureRequestedMonster(n);
 
+        bool Wanted(SimMonster m) => nameList.Any(n => SimWorld.NameMatches(m.Name, n));
+        using var search = World.Searching(Wanted, wholeMap: true, string.Join(", ", nameList));
         while (!Ctx.StopRequested && !required.AllHeld())
         {
             Ctx.ThrowIfStopping();
-            var mon = FindAndJump(m => nameList.Any(n => SimWorld.NameMatches(m.Name, n)));
+            var mon = FindAndJump(Wanted);
             if (mon == null)
             {
                 if (!World.AllMonsters().Any(m => nameList.Any(n => SimWorld.NameMatches(m.Name, n))))
@@ -375,7 +383,7 @@ public sealed class HuntApi : ApiBase
         if (monster.Deaths == deaths)
             _kill.KillOne(monster, token);
         else
-            _kill.KillLoop(next, token);
+            _kill.KillLoop(next, monster.Name, token);
     }
 
     private SimMonster? FindAndJump(Func<SimMonster, bool> predicate)

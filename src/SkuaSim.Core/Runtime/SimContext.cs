@@ -30,6 +30,7 @@ public sealed class SimContext
         ProcRng = new Random(StableHash.Of(seed, RngDomains.Procs));
         SkuaFlavor = skuaFlavor;
         clock.Context = this;
+        Record = new RunRecorder(this);
         Proxies = new ProxyHub(this);
         World = new SimWorld(this);
     }
@@ -69,6 +70,8 @@ public sealed class SimContext
     public string SkuaFlavor { get; }
     public ProxyHub Proxies { get; }
     public SimWorld World { get; }
+    /// <summary>What happened in the run and where its time went.</summary>
+    public RunRecorder Record { get; }
 
     /// <summary>Local AE calendar snapshot (only loaded when the scenario enables calendar server boosts).</summary>
     /// <summary>Skua's class skill rotations (UserAdvancedSkills.json, AdvancedSkills.json), from the install or the snapshot.</summary>
@@ -225,6 +228,9 @@ public sealed class SimContext
         Trace.Info($"Event {eventName}({ArgFormatter.FormatArgs(args)}) -> {del.GetInvocationList().Length} handler(s)");
         EventDispatchDepth++;
         t_handlerDepth++;
+        // The handler is the script's own code, also when the event comes in the middle of a Skua call.
+        var main = Clock.IsMainThread;
+        var outer = main ? Record.Enter(null) : default;
         try
         {
             foreach (var handler in del.GetInvocationList())
@@ -248,6 +254,8 @@ public sealed class SimContext
         {
             EventDispatchDepth--;
             t_handlerDepth--;
+            if (main)
+                Record.Leave(outer);
         }
         return results;
     }

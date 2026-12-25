@@ -1,3 +1,5 @@
+using SkuaSim.Core.Runtime;
+
 namespace SkuaSim.Core.World;
 
 /// <summary>Answers of the server that Skua's <c>ScriptWait</c> keeps as an auto-reset event: one answer lets one wait through.</summary>
@@ -122,11 +124,15 @@ public sealed partial class SimWorld
         {
             // Faults and server refusals apply to the script's joins, not to the start position or the relogin join.
             if (FaultRefuses("join", name))
+            {
+                Record.Add(new RunEvent(RunEventKind.JoinRefused) { Map = name, Reason = "scenario fault" });
                 return;
+            }
             if (JoinRefusal(name) is { } refusal)
             {
                 // The server refuses the join: the character stays where it is and the client gets the warning.
                 SendServerString("warning", refusal);
+                Record.Add(new RunEvent(RunEventKind.JoinRefused) { Map = name, Reason = refusal });
                 return;
             }
             EnterMap(name, room, cell, pad, MapLoadMs, raiseEvents: true);

@@ -652,7 +652,10 @@ public sealed class FlashApi : ApiBase
             args is { Length: > 0 } && int.TryParse(args[0]?.ToString(), out var qid))
         {
             lock (World.Sync)
+            {
                 World.ActiveQuests.Remove(qid);
+                World.QuestsChanged(qid);
+            }
         }
         return "true";
     }
