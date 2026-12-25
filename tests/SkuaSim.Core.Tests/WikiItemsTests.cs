@@ -52,6 +52,7 @@ internal static class WikiItemsTests
         Directory.CreateDirectory(dir);
         TestLines();
         TestCatalogAndUpdate(dir);
+        TestSnapshot(dir);
     }
 
     private static void TestLines()
@@ -76,6 +77,30 @@ internal static class WikiItemsTests
         Assert(mutation.StatMods.Count == 0 && fire.DurationMs == null && fire.AuraName == null && fire.CooldownMs == 20000, "Chance and random picks give no numbers");
         Assert(ConsumableText.Read("Use to increase your critical strike chance by 20%, but reduces your evasion by 5% for 15 minutes.").Words.Count == 0, "'but' does not join a list");
         Console.WriteLine("   OK: wiki note lines read by rule; chance, random and unapplied target effects stay open");
+    }
+
+    /// <summary>A snapshot keeps its own copy of the wiki file; one made without it never reads the live one.</summary>
+    private static void TestSnapshot(string dir)
+    {
+        var data = Path.Combine(dir, "gamedata.json"); // written by the test before, with the wiki file beside it
+        var live = Path.Combine(dir, UsableItemWiki.DefaultFileName);
+        var root = DataSnapshot.FolderFor(data);
+        DataSnapshot Create(string name) => DataSnapshot.Create(name, data, null, null, root, new DateTime(2026, 12, 25, 0, 0, 0, DateTimeKind.Utc));
+        bool Known(DataSnapshot s) => GameDataCatalog.Load(s.GameDataPath, null).Usables.Find(5575, "Potion of Speed", "Item")!.HasKnownEffect;
+
+        File.Move(live, live + ".away");
+        var old = Create("without");
+        File.Move(live + ".away", live);
+        var with = Create("with");
+        Assert(with.Manifest.Files.Any(f => f.Name == UsableItemWiki.DefaultFileName && f.Sha256.Length == 64) && with.Verify().Count == 0, "The file is in the manifest");
+        Assert(old.Manifest.Files.All(f => f.Name != UsableItemWiki.DefaultFileName) && !Known(old), "A snapshot without the file does not read the live one");
+
+        File.Move(live, live + ".away");
+        Assert(Known(with), "The snapshot reads its own copy");
+        File.Move(live + ".away", live);
+        File.AppendAllText(Path.Combine(with.Directory, UsableItemWiki.DefaultFileName), " ");
+        Assert(with.Verify().Single().Contains(UsableItemWiki.DefaultFileName, StringComparison.Ordinal), "A changed file is reported");
+        Console.WriteLine("   OK: snapshots freeze the wiki file, report changes to it, and an older one never reads the live file");
     }
 
     private static void TestCatalogAndUpdate(string dir)
