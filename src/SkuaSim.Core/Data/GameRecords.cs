@@ -202,6 +202,10 @@ public sealed class GameRecords(GameDataCatalog data, AqwClassCatalog? wikiClass
         if (data.Captured.Shops.GetValueOrDefault(id) is not { } shop)
             return new("shop", name, name, DataEvidence.Invented, 0, "times", [new("items and prices", Knowledge.Missing, DataEvidence.Invented, 0, "the shop was never opened by a collector")]);
         var source = SourceOf("shop:" + name);
-        return new("shop", shop.Name, name, source, 1, "times", [new("items and prices", Knowledge.Known, source, 1, $"{shop.Items.Count} items")]);
+        var facts = new List<Evidence> { new("items and prices", Knowledge.Known, source, 1, $"{shop.Items.Count} items") };
+        // Collected before the amount was read (schema 8): inks and other stacks come several at a time, and one is assumed.
+        if (shop.Items.Count(i => i.Quantity == null && i.MaxStack > 1) is > 0 and var stacks)
+            facts.Add(new("amount per purchase", Knowledge.Weak, source, 0, $"not recorded for {stacks} items that stack, so one per purchase is assumed"));
+        return new("shop", shop.Name, name, source, 1, "times", facts);
     }
 }

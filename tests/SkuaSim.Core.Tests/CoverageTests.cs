@@ -298,6 +298,7 @@ internal static class CoverageTests
         File.WriteAllText(script, """
             using System;
             using System.Collections.Generic;
+            using System.Linq;
             using Skua.Core.Interfaces;
             using Skua.Core.Options;
 
@@ -324,6 +325,11 @@ internal static class CoverageTests
                     bot.Map.GetMapItem(7);
                     KillMonster("covvoid", "r3", "Left", "Cov Bat", "Cov Mark", 2, 100);
                     KillMonster("covvoid", "r2", "Left", "Cov Bat", "Cov Fang", 1, 100);
+                    bot.Log("temp: " + string.Join(", ", bot.TempInv.Items.OrderBy(i => i.ID).Select(i => $"{i.ID} x{i.Quantity}")));
+                    // As CoreBots.EnsureCompleteMulti turns in.
+                    bot.Log($"turn-ins: {bot.Flash.CallGameFunction<int>("world.maximumQuestTurnIns", 990201)} {bot.Flash.CallGameFunction<int>("world.maximumQuestTurnIns", 990202)}");
+                    bot.Flash.CallGameFunction("world.tryQuestComplete", 990202, -1, false, 1);
+                    bot.Wait.ForQuestComplete(990202);
                 }
 
                 private void KillMonster(string map, string cell, string pad, string monster, string item, int quant, int most)
@@ -345,8 +351,8 @@ internal static class CoverageTests
         SimulationReport Go(string path) => runner.Run(new SimulationRunOptions { ScriptPath = path, Scenario = Scenario.Load(Path.Combine(dir, "scenario.json")), GameDataPath = Path.Combine(dir, "gamedata.json"), QuestDataPath = Path.Combine(dir, "QuestData.json") });
         var report = Go(script);
         var logs = report.ScriptLogs.Select(l => l.Text).ToList();
-        var got = string.Join(", ", report.FinalState.TempInventory.OrderBy(i => i.Id).Select(i => $"{i.Id} x{i.Quantity}"));
-        Assert(report.Outcome == SimulationOutcome.Completed && got == "990022 x2, 990023 x1, 990024 x1", $"{report.Outcome} ({report.StopReason}): {got}");
+        Assert(report.Outcome == SimulationOutcome.Completed && logs.Any(l => l.EndsWith("temp: 990022 x2, 990023 x1, 990024 x1")), $"{report.Outcome} ({report.StopReason}): {string.Join("; ", logs)}");
+        Assert(logs.Any(l => l.EndsWith("turn-ins: 0 1")) && report.QuestTurnIns.GetValueOrDefault(990202) == 1 && report.FinalState.TempInventory.Count == 0, "Turned in through the client's own function: " + string.Join("; ", logs));
         Assert(logs.Any(l => l.EndsWith("before the quest: False")) && logs.Any(l => l.EndsWith("there: True")) && logs.Any(l => l.EndsWith("category: Generic")) && logs.Any(l => l.EndsWith("category: Select Some")), string.Join("; ", logs));
 
         var waits = Path.Combine(dir, "CovWaits.cs");
