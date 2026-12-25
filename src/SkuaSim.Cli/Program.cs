@@ -9,7 +9,7 @@ var installation = SkuaInstallation.Detect();
 SkuaAssemblyResolver.Register(installation.ProbeDirectories);
 return CliEntry.Execute(args, installation);
 
-internal static class CliEntry
+internal static partial class CliEntry
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static int Execute(string[] args, SkuaInstallation installation)
@@ -37,6 +37,7 @@ internal static class CliEntry
             "items-update" => RunItemsUpdate(rest, installation),
             "class-specs" => RunClassSpecs(rest, installation),
             "whatif" => RunWhatIf(rest, installation),
+            "experiment" => RunExperiment(rest, installation),
             "import-data" => RunImportData(rest, installation),
             "snapshot" => RunSnapshot(rest, installation),
             "bug-report" => RunBugReport(rest, installation),
@@ -44,98 +45,6 @@ internal static class CliEntry
             "class-kpm" => RunClassKpm(rest, installation),
             _ => RunUnknown(cmd, installation)
         };
-    }
-
-    /// <summary>
-    /// "What if the character owned these items?" Runs the script twice with the same seed — the scenario as it is, and
-    /// with the --add items in the inventory (quest pets, unlock weapons…) — and compares what each run achieved.
-    /// </summary>
-    private static int RunWhatIf(string[] args, SkuaInstallation installation)
-    {
-        var adds = GetOptions(args, "--add");
-        if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal) || adds.Count == 0)
-        {
-            Console.Error.WriteLine("Usage: skuasim whatif <script.cs> --add \"Item name\" [--add ...] [--scenario <file.json>] [--max-virtual-min <num>] [--seed <int>] [--gamedata <path>] [--report <path.md>]");
-            return 1;
-        }
-        var scriptPath = ResolveScriptPath(args[0], installation);
-        var scenarioPath = GetOption(args, "--scenario") ?? GetOption(args, "-s");
-        Scenario LoadScenario() => !string.IsNullOrEmpty(scenarioPath) ? Scenario.Load(scenarioPath) : new Scenario();
-        var minutes = GetOption(args, "--max-virtual-min") is { } m &&
-                      double.TryParse(m, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var vm) ? vm : 60;
-        int? seed = GetOption(args, "--seed") is { } s && int.TryParse(s, out var sv) ? sv : null;
-        var gameData = GetOption(args, "--gamedata");
-
-        var runner = new SimulationRunner(installation);
-        SimulationReport Run(Scenario scenario, string label)
-        {
-            scenario.Limits.MaxVirtualMinutes = minutes;
-            Console.WriteLine($"Running {label}...");
-            return runner.Run(new SimulationRunOptions { ScriptPath = scriptPath, Scenario = scenario, SeedOverride = seed, GameDataPath = gameData, DataSnapshot = GetOption(args, "--data") });
-        }
-
-        var baseline = Run(LoadScenario(), "the scenario as it is");
-        var variantScenario = LoadScenario();
-        foreach (var name in adds)
-            if (!variantScenario.Inventory.Any(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase)))
-                variantScenario.Inventory.Add(new ItemSetup { Name = name });
-        var variant = Run(variantScenario, "with " + string.Join(", ", adds));
-
-        var markdown = WhatIfMarkdown(Path.GetFileName(scriptPath), adds, baseline, variant);
-        Console.WriteLine();
-        Console.WriteLine(markdown);
-        if ((GetOption(args, "--report") ?? GetOption(args, "-o")) is { } reportPath)
-        {
-            File.WriteAllText(Path.GetFullPath(reportPath), markdown);
-            Console.WriteLine($"Report saved to: {Path.GetFullPath(reportPath)}");
-        }
-        return baseline.Outcome is SimulationOutcome.CompileError ? 2 : 0;
-    }
-
-    private static string WhatIfMarkdown(string script, List<string> adds, SimulationReport a, SimulationReport b)
-    {
-        static Dictionary<string, long> Owned(SkuaSim.Core.World.WorldSnapshot s) =>
-            s.Inventory.Concat(s.Bank).GroupBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => (long)g.Sum(i => i.Quantity), StringComparer.OrdinalIgnoreCase);
-        static Dictionary<string, long> Gained(SimulationReport r)
-        {
-            var start = Owned(r.InitialState);
-            return Owned(r.FinalState).Select(kv => (kv.Key, Delta: kv.Value - start.GetValueOrDefault(kv.Key)))
-                .Where(x => x.Delta != 0).ToDictionary(x => x.Key, x => x.Delta, StringComparer.OrdinalIgnoreCase);
-        }
-
-        var sb = new System.Text.StringBuilder();
-        sb.AppendLine($"# What if — `{script}` with {string.Join(", ", adds.Select(x => $"**{x}**"))}");
-        sb.AppendLine($"Same seed ({a.Seed}) and limits; only the added item(s) differ.");
-        sb.AppendLine();
-        sb.AppendLine("| | Without | With |");
-        sb.AppendLine("|---|---|---|");
-        sb.AppendLine($"| Outcome | {a.Outcome} | {b.Outcome} |");
-        sb.AppendLine($"| Virtual time | {a.VirtualDuration:hh\\:mm\\:ss} | {b.VirtualDuration:hh\\:mm\\:ss} |");
-        sb.AppendLine($"| Kills | {a.Kills:N0} | {b.Kills:N0} |");
-        sb.AppendLine($"| Kills per minute (whole run / while fighting) | {SimulationReport.KpmText(a.TotalKpm)} / {SimulationReport.KpmText(a.FightingKpm)} | {SimulationReport.KpmText(b.TotalKpm)} / {SimulationReport.KpmText(b.FightingKpm)} |");
-        sb.AppendLine($"| Quest turn-ins | {a.QuestTurnIns.Values.Sum():N0} | {b.QuestTurnIns.Values.Sum():N0} |");
-        sb.AppendLine($"| Gold gained | {a.FinalState.Gold - a.InitialState.Gold:N0} | {b.FinalState.Gold - b.InitialState.Gold:N0} |");
-
-        var quests = a.QuestTurnIns.Keys.Union(b.QuestTurnIns.Keys).OrderBy(q => q)
-            .Where(q => a.QuestTurnIns.GetValueOrDefault(q) != b.QuestTurnIns.GetValueOrDefault(q)).ToList();
-        foreach (var q in quests)
-            sb.AppendLine($"| Quest {q} turn-ins | {a.QuestTurnIns.GetValueOrDefault(q):N0} | {b.QuestTurnIns.GetValueOrDefault(q):N0} |");
-
-        var ga = Gained(a);
-        var gb = Gained(b);
-        foreach (var item in ga.Keys.Union(gb.Keys, StringComparer.OrdinalIgnoreCase)
-                     .Where(k => ga.GetValueOrDefault(k) != gb.GetValueOrDefault(k) && !adds.Contains(k, StringComparer.OrdinalIgnoreCase))
-                     .OrderByDescending(k => Math.Abs(gb.GetValueOrDefault(k) - ga.GetValueOrDefault(k))).Take(15))
-            sb.AppendLine($"| {item} | {ga.GetValueOrDefault(item):+#,0;-#,0;0} | {gb.GetValueOrDefault(item):+#,0;-#,0;0} |");
-
-        var stillMissing = b.MissingUnlockItems.Where(m => !adds.Contains(m.Name, StringComparer.OrdinalIgnoreCase)).Take(10).ToList();
-        if (stillMissing.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("Other items the script checked and the character still does not own: " + string.Join(", ", stillMissing.Select(x => x.Name)) + ".");
-        }
-        return sb.ToString();
     }
 
     private static string CalendarPathFor(string[] args, SkuaInstallation installation) =>
@@ -1051,6 +960,9 @@ internal static class CliEntry
         Console.WriteLine("  skuasim class-specs census [--classes <path>] [--out <path>] [--coverage <file.md>] [--no-parse] [--captured <names.txt> [--a4-queue <file.md>]]");
         Console.WriteLine("                                 List every class-page sentence by skill set in data\\aqw_class_specs.json (offline)");
         Console.WriteLine("  skuasim whatif <script.cs> --add \"Item\" [--add ...] [--scenario <file.json>] [--max-virtual-min <num>]   Compare a run with and without items (quest pets...)");
+        Console.WriteLine("  skuasim experiment <file.json> [--jobs <n>] [--out <report.md>] [--json <file>] [--confirm-all] [--data <snapshot>] [--gamedata <path>]");
+        Console.WriteLine("                                 Run a script with many combinations (class, gear, options, any scenario field) and seeds, and rank them");
+        Console.WriteLine("  skuasim experiment <file.json> --only <combination> [--seed <int>] [--timeline <file.jsonl>] [--report <file>]   One run of it, in full");
         Console.WriteLine("  skuasim import-data <share.zip|gamedata.json> [...] [--gamedata <path>]   Add testers' shared data (data\\contrib\\, merged when simulating)");
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");
         Console.WriteLine("                                 data, QuestData.json, AE calendar, server list, AQW Wiki class catalog and specs) in data\\snapshots\\<name> (default name: today's UTC date)");

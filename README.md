@@ -288,6 +288,33 @@ wanted item (the item the script keeps asking for) and active quest; quests that
 The first line describes the run, the last one holds the full time tables. The file has no character name, no folder path and no PC time, does not
 change the result, and is byte-identical for the same script, scenario, seed and data. It stops after 1,000,000 events and then says so, as does the report.
 
+### Experiments: which setup is best
+
+`skuasim experiment <file.json>` runs one script with many variants of a scenario and says which variant did best, by how much, and why the
+others failed. Example: [scenarios/experiments/sandsea_class_and_boost.json](scenarios/experiments/sandsea_class_and_boost.json).
+
+```powershell
+dotnet run --project src\SkuaSim.Cli -- experiment scenarios\experiments\sandsea_class_and_boost.json --out report.md
+```
+
+| Field | Meaning |
+|---|---|
+| `script`, `scenario` | The script (as for `run`) and the base scenario (relative to the file) |
+| `limits` | Changes to the scenario's `limits`, for all runs |
+| `seeds` | How many (from the scenario's seed on; default 5) or a list. Every combination gets the same ones |
+| `vary` | The parts that change: each has a `name` and named `values`. A value is a piece of scenario JSON laid over the base, so any field can vary (class, gear, `options`, `cbo`, `world`, `maps` …) |
+| `mode` | `all` = every combination (more than 100 need `--confirm-all`); `step` = one part at a time from the best so far. Default: `all` up to 24 combinations, `step` above |
+| `goal` | What is better, first one first. Default `["success", "time"]`; also `kpm`, `deaths`, `item:<name>` and any number of the JSON report as `{ "number": "...", "best": "high" }` |
+
+In a value, objects are merged, a list replaces the base's list, `"inventory+": [...]` adds to it, and `null` removes a field. A field the scenario
+does not have is an error, and so are two parts that set the same field. A run succeeds when the scenario's `asserts` pass, or without any when the script completed.
+
+- The table has one line per combination: runs, success rate, typical, best and worst virtual time, KPM, deaths. A difference that is not larger than it varies from seed to seed is marked **not decided**.
+- Failed runs are counted by cause, with a command that repeats one of them (`--only <combination> --seed <n> --timeline <file>`).
+- `step` drops clearly bad values after a few seeds and tests the best ones with more. It does not prove that its best is the best of all; the report says how many combinations were tested.
+- A line marked * rests on data the simulator made up; the report lists it.
+- `--jobs <n>` sets how many runs go at the same time (default: from the processors and the free memory). It changes the time, never the result. `--json <file>` saves the numbers.
+
 ### Potions, elixirs, tonics and scrolls
 
 Put them in the scenario's `inventory` (`{ "name": "Potent Battle Elixir", "category": "Item", "quantity": 20 }`). A script equips one
