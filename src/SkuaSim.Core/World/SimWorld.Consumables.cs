@@ -126,7 +126,7 @@ public sealed partial class SimWorld
                     {
                         _itemSent = false;
                         var accepted = Alive && Inventory.Contains(item.Owned) && (target == null || target.Alive && Eq(target.Cell, Cell));
-                        if (_skillUsedAtMs[ItemSlot] != NeverUsedMs) // a class change in between made the slot ready
+                        if (_skillUsedAtMs[ItemSlot] >= sent) // a class change in between made the slot ready
                             _skillUsedAtMs[ItemSlot] = accepted ? sent + Math.Max(ping - ping / 2, MinLatencyOneWayMs) : stamp;
                         if (accepted)
                             UseItem(item.Owned, item.Usable, target);
