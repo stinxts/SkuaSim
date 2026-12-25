@@ -52,6 +52,56 @@ public sealed partial class MeasuredClassDamage
             .Select(s => new TargetAura(s.Slot, int.Parse(s.Match.Groups[2].ValueSpan, CultureInfo.InvariantCulture), 1000 * int.Parse(s.Match.Groups[1].ValueSpan, CultureInfo.InvariantCulture)))
             .FirstOrDefault();
 
+    /// <summary>
+    /// A state in which every skill hits one monster only. The skill in <paramref name="Slot"/> starts it with its <paramref name="UsesNeeded"/>th
+    /// use in a row (2 = "use again"), for <paramref name="DurationMs"/>; a use of one of <paramref name="EndSlots"/> ends it.
+    /// </summary>
+    public sealed record AreaRemoval(int Slot, int UsesNeeded, int DurationMs, IReadOnlyList<int> EndSlots);
+
+    /// <summary>"removing all of your skills' area of effect". The game sends one of the apostrophes in a broken encoding.</summary>
+    [GeneratedRegex(@"\bremov(?:es|ing) all of your skills\W{1,3}area of effect\b", RegexOptions.IgnoreCase)]
+    private static partial Regex AreaRemovalText();
+
+    [GeneratedRegex(@"\buse again\b[^.]*$", RegexOptions.IgnoreCase)]
+    private static partial Regex UseAgainBefore();
+
+    /// <summary>"for 15 seconds" in the same sentence, or "Effects last 20 seconds" in a later one.</summary>
+    [GeneratedRegex(@"^[^.]*?\bfor (\d+) seconds?\b|\beffects last (\d+) seconds?\b", RegexOptions.IgnoreCase)]
+    private static partial Regex DurationAfter();
+
+    /// <summary>"removing your Convergence", "ending all Blood Arts effects".</summary>
+    [GeneratedRegex(@"\b(?:remov|end)(?:s|es|ing) (?:your|all) ([^.,]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex EndingText();
+
+    /// <summary>
+    /// From the skill texts: Dragon of Time ("Converge ... removing all of your skills' area of effect", ended by "removing your Convergence"),
+    /// Legion SwordMaster Assassin ("Use again to apply Burning Sensation, removing ...", ended by "ending all Blood Arts effects") and the four
+    /// Chaos Slayers ("for 15 seconds"). Another skill ends it when its text ends a captured own aura that the starting text names; a text without
+    /// a duration takes that aura's. Null when neither tells how long it lasts.
+    /// </summary>
+    public static AreaRemoval? AreaRemovalOf(CapturedClassProfile captured)
+    {
+        var skills = captured.Skills.Where(s => s.Slot is > 0 and < Slots).OrderBy(s => s.Slot).ToList();
+        foreach (var skill in skills)
+        {
+            var text = skill.Description ?? "";
+            if (AreaRemovalText().Match(text) is not { Success: true } match)
+                continue;
+            // "Converge your strikes" names the aura Convergence.
+            var own = captured.Auras.Values.Where(a => a.TargetScope == "self" && a.Name.Length > 3 &&
+                text.Contains(a.Name.EndsWith("nce", StringComparison.Ordinal) ? a.Name[..^3] : a.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+            var ends = skills.Where(s => s != skill)
+                .Select(s => (s.Slot, Aura: EndingText().Matches(s.Description ?? "").Select(m => own.Find(a => m.Groups[1].Value.Contains(a.Name, StringComparison.OrdinalIgnoreCase))).FirstOrDefault(a => a != null)))
+                .Where(s => s.Aura != null).ToList();
+            var tail = DurationAfter().Match(text[(match.Index + match.Length)..]);
+            var seconds = tail.Success ? int.Parse(tail.Groups[1].Success ? tail.Groups[1].ValueSpan : tail.Groups[2].ValueSpan, CultureInfo.InvariantCulture)
+                : ends.Select(e => e.Aura!.DurationSeconds).DefaultIfEmpty(0).Max();
+            if (seconds > 0)
+                return new(skill.Slot, UseAgainBefore().IsMatch(text[..match.Index]) ? 2 : 1, seconds * 1000, [.. ends.Select(e => e.Slot)]);
+        }
+        return null;
+    }
+
     /// <summary>The cost a skill text states; <paramref name="unknown"/>: it names a cost without its size, or only in some state.</summary>
     public static HpCost? HpCostOf(string? text, out bool unknown)
     {
