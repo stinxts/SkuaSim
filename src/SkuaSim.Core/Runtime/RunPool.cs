@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace SkuaSim.Core.Runtime;
 
 /// <summary>Work beside each other in one process, as far as the processors and the free memory reach.</summary>
@@ -19,12 +21,26 @@ public static class RunPool
     public static int DefaultJobs(long freeBytes, int processors) =>
         (int)Math.Clamp(Math.Min(processors / 2, (freeBytes - ReserveBytes - DataBytes) / RunBytes), 1, 64);
 
+    /// <summary>
+    /// Physical memory left on the PC, asked from Windows: the numbers of the garbage collector are those of its last collection, and a
+    /// collection to renew them stops every run (it took 90 % of the time while workers waited for memory).
+    /// </summary>
     private static long FreeBytes()
     {
-        GC.Collect(0); // the numbers are those of the last collection
-        var memory = GC.GetGCMemoryInfo();
-        return Math.Max(0, memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes);
+        var status = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+        return GlobalMemoryStatusEx(ref status) ? (long)status.AvailablePhysical : long.MaxValue;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatus
+    {
+        public uint Length, Load;
+        public ulong TotalPhysical, AvailablePhysical, TotalPageFile, AvailablePageFile, TotalVirtual, AvailableVirtual, AvailableExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
 
     /// <summary>Calls <paramref name="make"/> once for each number below <paramref name="count"/>, in that order of starting. The first exception ends the work and is thrown.</summary>
     public static void Run(int count, int jobs, Action<int> make)
