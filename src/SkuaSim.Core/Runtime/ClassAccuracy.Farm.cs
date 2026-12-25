@@ -93,8 +93,9 @@ public static partial class ClassAccuracy
     /// <summary>
     /// One farm room. <see cref="Key"/> is the simulated character's bucket, <see cref="OtherKeys"/> how many other enhancement sets
     /// the class has with this weapon; <see cref="Uses"/> the simulated skill uses per minute (slots 0-4).
+    /// <see cref="RealTargets"/>, <see cref="SimTargets"/>: monsters reached per use of the slots 0-4, avoided hits too; 0 = no use or no hit.
     /// </summary>
-    public sealed record FarmRow(string Class, int WeaponId, string Key, int OtherKeys, string Mode, FarmSpeed Real, FarmSpeed Sim, double[] Uses, double Deaths, CapturedPace? Pace = null, CapturedPace? RoomPing = null, string Room = "", string DataFrom = SamplerData, bool SkillsRan = true, Survival? Survival = null)
+    public sealed record FarmRow(string Class, int WeaponId, string Key, int OtherKeys, string Mode, FarmSpeed Real, FarmSpeed Sim, double[] Uses, double Deaths, CapturedPace? Pace = null, CapturedPace? RoomPing = null, string Room = "", string DataFrom = SamplerData, bool SkillsRan = true, Survival? Survival = null, double[]? RealTargets = null, double[]? SimTargets = null)
     {
         public bool FromSampler => DataFrom == SamplerData;
         public double Ratio => Sim.Kpm / Real.Kpm;
@@ -194,9 +195,9 @@ public static partial class ClassAccuracy
                     var real = new FarmSpeed(fights.Fights * 60 / (seconds * SamplerView.TimeOverWindows(cls.SamplerByPhase?.GetValueOrDefault(farmRoom.Phase))), overkill, fights.WindowDamageSum / seconds, fights.WindowResults * 60 / seconds);
                     // With --ping capture the room runs at its own measured ping; the ping inside the pace (CapturePing) stays what it was.
                     var roomPing = ping.AtCapture && CapturePing.Of(room.Ping) is { } roomMs ? new CapturedPace(roomMs, "room") : null;
-                    var (sim, uses, deaths, pace, dataFrom, taken) = FarmFight(database, cls, farmRoom, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture, waitsForRespawn, roomPing?.PingMs, outOfSample, soloRespawn: !legacyRooms && !hardRoom, killDelayMs, ownHealing);
+                    var (sim, uses, targets, deaths, pace, dataFrom, taken) = FarmFight(database, cls, farmRoom, gears[0], mode, holdout, dir, runner, dataFolder, rotations, ping, capture, waitsForRespawn, roomPing?.PingMs, outOfSample, soloRespawn: !legacyRooms && !hardRoom, killDelayMs, ownHealing);
                     rows.Add(new FarmRow(cls.Name, weaponId, gears[0].Key, gears.Count - 1, mode, real, sim, uses, deaths, pace, roomPing, farmRoom.Name, dataFrom, !stopped.Contains(farmRoom.Phase),
-                        legacyRooms ? null : Survival.Of(cls.SamplerByPhase?.GetValueOrDefault(farmRoom.Phase), taken)));
+                        legacyRooms ? null : Survival.Of(cls.SamplerByPhase?.GetValueOrDefault(farmRoom.Phase), taken), TargetsPerUse(farmRoom.Buckets[gears[0].Key]), targets));
                 }
             }
         }
@@ -210,7 +211,11 @@ public static partial class ClassAccuracy
     private static long DirectUses(CapturedSkillCombat bucket) =>
         Enumerable.Range(0, 5).Sum(i => bucket.ByActRef.TryGetValue(i == 0 ? "aa" : "a" + i, out var s) ? s.Uses : 0);
 
-    private static (FarmSpeed Speed, double[] Uses, double Deaths, CapturedPace? Pace, string DataFrom, SimTaken Taken) FarmFight(GameDatabase database, CapturedClassProfile cls, FarmRoom at, Gear gear, string mode,
+    /// <summary>Results per use of the slots 0-4 in the game.</summary>
+    private static double[] TargetsPerUse(CapturedSkillCombat bucket) =>
+        [.. Enumerable.Range(0, 5).Select(i => bucket.ByActRef.GetValueOrDefault(i == 0 ? "aa" : "a" + i) is { Uses: > 0 } s ? (s.Hits + s.Crits + s.Misses + s.Dodges) / (double)s.Uses : 0)];
+
+    private static (FarmSpeed Speed, double[] Uses, double[] Targets, double Deaths, CapturedPace? Pace, string DataFrom, SimTaken Taken) FarmFight(GameDatabase database, CapturedClassProfile cls, FarmRoom at, Gear gear, string mode,
         bool holdout, string dir, SimulationRunner runner, string dataFolder, IReadOnlyList<string> rotations, AccuracyPing ping, CapturePing capture, bool waitsForRespawn, int? roomPingMs, bool outOfSample, bool soloRespawn, int? killDelayMs, bool ownHealing)
     {
         var script = Path.Combine(dir, $"ClassAccuracyFarm{mode}.cs");
@@ -234,6 +239,7 @@ public static partial class ClassAccuracy
 
         double kills = 0, killedHp = 0, killedDamage = 0, damage = 0, attacks = 0, deaths = 0;
         var uses = new double[5];
+        var targets = new double[5];
         CapturedPace? pace = null;
         var dataFrom = "";
         var maxHp = 0;
@@ -264,11 +270,14 @@ public static partial class ClassAccuracy
             pace = AccuracyPing.Of(state);
             dataFrom = DataFrom(report);
             for (var i = 0; i < uses.Length; i++)
+            {
                 uses[i] += state.SkillUses[i];
+                targets[i] += state.SkillTargets[i];
+            }
         }
         const double Total = Seeds * (double)FightSeconds;
         return (new FarmSpeed(kills * 60 / Total, killedHp > 0 ? killedDamage / killedHp : 0, damage / Total, attacks * 60 / Total),
-            [.. uses.Select(u => u * 60 / Total)], deaths / Seeds, pace, dataFrom, new SimTaken(maxHp, attacksTaken * 60 / Total, damageTaken * 60 / Total, healing * 60 / Total));
+            [.. uses.Select(u => u * 60 / Total)], [.. targets.Select((t, i) => uses[i] > 0 ? t / uses[i] : 0)], deaths / Seeds, pace, dataFrom, new SimTaken(maxHp, attacksTaken * 60 / Total, damageTaken * 60 / Total, healing * 60 / Total));
     }
 
     public static string FarmReport(FarmResult result, bool holdout = false, string ping = "")
@@ -316,15 +325,17 @@ public static partial class ClassAccuracy
         if (result.LeftOut.Count > 0)
             text.AppendLine(ci, $"Left out, {result.LeftOut.Count} rooms: {string.Join("; ", result.LeftOut)}.").AppendLine();
         text.AppendLine("\"+n\" after the gear: the class has n other enhancement sets with this weapon; the one with the most uses is taken. Attacks = results on monsters per minute; the game's also count each weapon proc.").AppendLine();
-        text.AppendLine("| Class | Room | Gear bucket | Mode | Real KPM | Simulated KPM | Ratio | Overkill real / sim | Farm DPS real / sim | Attacks/min real / sim | Simulated uses/min (slots 0-4) | Simulated ping (source) | Max HP real / sim | Monster attacks/min real / sim | Damage taken/min real / sim | Deaths real / sim | Healing/min real / sim |");
-        text.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+        text.AppendLine("| Class | Room | Gear bucket | Mode | Real KPM | Simulated KPM | Ratio | Overkill real / sim | Farm DPS real / sim | Attacks/min real / sim | Simulated uses/min (slots 0-4) | Simulated ping (source) | Max HP real / sim | Monster attacks/min real / sim | Damage taken/min real / sim | Deaths real / sim | Healing/min real / sim | Targets per use real (slots 0-4) | simulated |");
+        text.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         foreach (var r in result.Rows)
             text.AppendLine(ci, $"| {r.Class}{(r.SkillsRan ? "" : "!")}{(r.FromSampler || result.LegacyRooms ? "" : "*")} | {r.Room} | {r.Key.Replace("|", " ")}{(r.OtherKeys > 0 ? $" +{r.OtherKeys}" : "")} | {r.Mode} | {r.Real.Kpm:0.0} | {r.Sim.Kpm:0.0} | {r.Ratio:0.00} | " +
                 $"{r.Real.Overkill:0.00} / {r.Sim.Overkill:0.00} | {r.Real.Dps:N0} / {r.Sim.Dps:N0} | {r.Real.Attacks:0} / {r.Sim.Attacks:0} | " +
                 $"{string.Join("/", r.Uses.Select(u => u.ToString("0", ci)))} | {PingCell(r)} | " +
-                $"{(r.Survival is { } s ? string.Create(ci, $"{s.RealMaxHp:N0} / {s.SimMaxHp:N0} | {s.RealAttacks:0} / {s.SimAttacks:0} | {s.RealDamage:N0} / {s.SimDamage:N0} | {s.RealDeaths:0.0}") : "- | - | - | -")} / {r.Deaths:0.0} | {(r.Survival is { } h ? string.Create(ci, $"{h.RealHealing:N0} / {h.SimHealing:N0}") : "-")} |");
+                $"{(r.Survival is { } s ? string.Create(ci, $"{s.RealMaxHp:N0} / {s.SimMaxHp:N0} | {s.RealAttacks:0} / {s.SimAttacks:0} | {s.RealDamage:N0} / {s.SimDamage:N0} | {s.RealDeaths:0.0}") : "- | - | - | -")} / {r.Deaths:0.0} | {(r.Survival is { } h ? string.Create(ci, $"{h.RealHealing:N0} / {h.SimHealing:N0}") : "-")} | {TargetsCell(r.RealTargets)} | {TargetsCell(r.SimTargets)} |");
         return text.ToString();
     }
+
+    private static string TargetsCell(double[]? targets) => targets == null ? "-" : string.Join("/", targets.Select(t => t.ToString("0.00", CultureInfo.InvariantCulture)));
 
     private static double Median(List<Survival> rows, Func<Survival, double> of) => ClassKpmTable.Median([.. rows.Select(of)]);
 

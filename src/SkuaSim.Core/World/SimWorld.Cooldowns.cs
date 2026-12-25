@@ -47,6 +47,9 @@ public sealed partial class SimWorld
     /// <summary>Uses of each slot (0-5) that actually fired, for the report and tests.</summary>
     public long[] SkillUses { get; } = new long[6];
 
+    /// <summary>Monsters those uses reached, avoided hits too (captured classes only), as the Collector counts results per use.</summary>
+    public long[] SkillTargets { get; } = new long[6];
+
     /// <summary>Skill uses the game refused for lack of mana (only when mana is modelled).</summary>
     public long SkillsRefusedForMana { get; private set; }
 
@@ -313,6 +316,7 @@ public sealed partial class SimWorld
     {
         DropSentActions();
         _autoAttackDueMs = _attacksHeldUntilMs = NeverUsedMs;
+        ResetAreaRemoval();
         Array.Fill(_skillUsedAtMs, NeverUsedMs);
         _autoAttackChain++;
         _autoAttackChainActive = false;
