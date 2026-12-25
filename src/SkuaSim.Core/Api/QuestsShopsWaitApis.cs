@@ -528,9 +528,10 @@ public sealed class WaitApi : ApiBase
     // ScriptWait.cs:209-215: polls of WAIT_SLEEP / 5; the default timeout -1 never gives up.
     public bool ForMonsterDeath(int timeout) => ForTrue(() => World.Target is not { Alive: true }, timeout, WAIT_SLEEP / 5);
     // ScriptWait.cs:217-225.
-    public bool ForMonsterSpawn(string name, int timeout) => ForTrue(() => World.FindMonster(name) != null, T(timeout, MonsterActionTimeout));
+    // It asks Monsters.Exists, which a corpse satisfies until its respawn: only a cell without the monster makes it wait.
+    public bool ForMonsterSpawn(string name, int timeout) => ForTrue(() => NotPlaying || World.MonstersInCell().Any(m => SimWorld.NameMatches(m.Name, name)), T(timeout, MonsterActionTimeout));
     public bool ForMonsterSpawn(int id, int timeout) =>
-        ForTrue(() => World.MonstersInCell().Any(m => m.Alive && (m.MapID == id || m.MonID == id)), T(timeout, MonsterActionTimeout));
+        ForTrue(() => NotPlaying || World.MonstersInCell().Any(m => m.MapID == id || m.MonID == id), T(timeout, MonsterActionTimeout));
     // ScriptWait.cs:248-256 waits for the drop to leave the drop list. The simulator also asks for it here (Skua does not).
     public bool ForPickup(string name, int timeout) => ForPickup(name, null, timeout);
     public bool ForPickup(int id, int timeout) => ForPickup(null, id, timeout);

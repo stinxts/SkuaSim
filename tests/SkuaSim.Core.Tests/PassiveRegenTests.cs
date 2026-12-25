@@ -70,6 +70,7 @@ internal static class PassiveRegenTests
             {
                 Bot = bot;
                 _start = DateTime.Now;
+                bot.Options.ActionDelay = 0; // the watches start with the jump out of the fight, not after Skua's 800 ms
                 bot.Map.Join("zzregen", "Enter", "Spawn");
         //BODY
             }

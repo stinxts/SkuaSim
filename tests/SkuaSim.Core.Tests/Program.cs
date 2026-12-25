@@ -3968,6 +3968,7 @@ internal static class CoreTests
 
         var script = Path.Combine(tempDir, "RealDataBot.cs");
         File.WriteAllText(script, """
+        using System;
         using Skua.Core.Interfaces;
 
         public class RealDataBot
@@ -3976,12 +3977,15 @@ internal static class CoreTests
             {
                 bot.Map.Join("zzrewardmap");
                 var gold0 = bot.Player.Gold;
+                var diedAt = DateTime.MinValue;
+                bot.Events.MonsterKilled += _ => { if (diedAt == DateTime.MinValue) diedAt = DateTime.Now; };
                 bot.Hunt.Monster("Reward Wolf");
                 bot.Log($"WOLF gold+={bot.Player.Gold - gold0}");
-                bot.Sleep(1_500);
-                bot.Log($"AFTER1500 alive={bot.Monsters.MapMonsters.Exists(m => m.Name == "Reward Wolf" && m.HP > 0)}");
-                bot.Sleep(1_500);
-                bot.Log($"AFTER3000 alive={bot.Monsters.MapMonsters.Exists(m => m.Name == "Reward Wolf" && m.HP > 0)}");
+                // From the death itself: Hunt.Monster returns about 1.6 s after it. Skua's hunt sleeps ActionDelay after its attack and then calls
+                // Kill.Monster, which attacks the corpse and sleeps ActionDelay once more.
+                while (!bot.Monsters.MapMonsters.Exists(m => m.Name == "Reward Wolf" && m.HP > 0))
+                    bot.Sleep(10);
+                bot.Log($"RESPAWN={(long)(DateTime.Now - diedAt).TotalMilliseconds};");
                 var gold1 = bot.Player.Gold;
                 bot.Hunt.Monster("Plain Imp");
                 bot.Log($"IMP gold+={bot.Player.Gold - gold1}");
@@ -4040,7 +4044,8 @@ internal static class CoreTests
             $"Kill gold must use the measured average (90) and the 3 x level rule (60): {Logs(baseline)}");
         Assert(baseline.SynthesizedData.Any(s => s.Key == "killgold:plain imp") && !baseline.SynthesizedData.Any(s => s.Key == "killgold:reward wolf"),
             "Only the rule-based reward may be flagged as synthesized");
-        Assert(Has(baseline, "AFTER1500 alive=False") && Has(baseline, "AFTER3000 alive=True"),
+        var respawn = baseline.ScriptLogs.Select(l => System.Text.RegularExpressions.Regex.Match(l.Text, @"RESPAWN=(\d+);")).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value)).FirstOrDefault();
+        Assert(respawn is >= 2_500 and <= 2_510, // steps of 10 ms
             $"The spawn's measured 2.5 s respawn must be used: {Logs(baseline)}");
         Assert(baseline.FinalState.Factions.Any(f => f.Name == "Test Faction" && f.TotalRep == 50 + 1000),
             $"Kill rep (50) and the observed quest rep (1000) must go to the named faction: {string.Join(", ", baseline.FinalState.Factions.Select(f => $"{f.Name}={f.TotalRep}"))}");

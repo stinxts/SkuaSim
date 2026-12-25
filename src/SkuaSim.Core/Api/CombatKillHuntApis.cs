@@ -138,7 +138,7 @@ public sealed class KillApi : ApiBase
     {
         if (monster == null)
             return;
-        KillLoop(() => World.MonstersInCell().FirstOrDefault(m => m.Alive && (m.MapID == monster.MapID || SimWorld.Eq(m.Name, monster.Name))), token);
+        KillLoop(m => m.MapID == monster.MapID || SimWorld.Eq(m.Name, monster.Name), token);
     }
 
     public void Monster(string name) => Monster(name, null);
@@ -146,14 +146,14 @@ public sealed class KillApi : ApiBase
     public void Monster(string name, CancellationToken? token)
     {
         World.EnsureRequestedMonster(name);
-        KillLoop(() => World.FindMonster(name, currentCellOnly: true, aliveOnly: true), token);
+        KillLoop(m => SimWorld.NameMatches(m.Name, name), token);
     }
 
     public void Monster(int id) => Monster(id, null);
 
     public void Monster(int id, CancellationToken? token)
     {
-        KillLoop(() => World.MonstersInCell().FirstOrDefault(m => m.Alive && (m.MapID == id || m.MonID == id)), token);
+        KillLoop(m => m.MapID == id || m.MonID == id, token);
     }
 
     public void ForItem(string name, string item, int quantity, bool tempItem) =>
@@ -182,39 +182,34 @@ public sealed class KillApi : ApiBase
         foreach (var n in nameList)
             World.EnsureRequestedMonster(n);
 
-        var missingWarned = false;
         while (!Ctx.StopRequested && !required.AllHeld())
         {
             Ctx.ThrowIfStopping();
-            var target = World.MonstersInCell().FirstOrDefault(m => m.Alive && nameList.Any(n => SimWorld.NameMatches(m.Name, n)));
-            if (target == null)
+            bool Wanted(SimMonster m) => nameList.Any(n => SimWorld.NameMatches(m.Name, n));
+            if (!World.AllMonsters().Any(Wanted))
             {
-                var anywhere = World.AllMonsters().FirstOrDefault(m => nameList.Any(n => SimWorld.NameMatches(m.Name, n)));
-                if (anywhere == null)
-                {
-                    if (!missingWarned)
-                    {
-                        missingWarned = true;
-                        Ctx.Trace.Warn($"Kill.ForItems: monster [{string.Join(", ", nameList)}] does not exist on map '{World.MapName}'.");
-                    }
-                    return;
-                }
-                Waits.ForMonsterSpawn(nameList.FirstOrDefault() ?? "*", 10);
-                Sleep(ActionDelayMs);
-                continue;
+                Ctx.Trace.Warn($"Kill.ForItems: monster [{string.Join(", ", nameList)}] does not exist on map '{World.MapName}'.");
+                return;
             }
-            KillOne(target, null);
-            Sleep(ActionDelayMs);
+            KillLoop(Wanted, null);
+            Sleep(Math.Max(1, ActionDelayMs));
         }
     }
 
-    /// <summary>ScriptKill._Kill: up to 10 polls for a living monster, then the kill.</summary>
-    internal void KillLoop(Func<SimMonster?> selector, CancellationToken? token)
+    /// <summary>
+    /// ScriptKill._Kill: Wait.ForMonsterSpawn (up to 10 polls), then the kill. That wait asks Monsters.Exists, which a corpse satisfies until
+    /// its respawn; Skua then attacks the corpse (skua.swf's getBestMonsterTarget takes a living one first), sleeps ActionDelay, and has no
+    /// living target to wait for.
+    /// </summary>
+    internal void KillLoop(Func<SimMonster, bool> matches, CancellationToken? token)
     {
-        SimMonster? target = null;
-        Waits.ForTrue(() => token?.IsCancellationRequested == true || (target = selector()) != null, Waits.Timeout(10, Waits.MonsterActionTimeout));
-        if (target != null)
+        if (!Waits.ForTrue(() => token?.IsCancellationRequested == true || NotPlaying || World.MonstersInCell().Any(matches), Waits.Timeout(10, Waits.MonsterActionTimeout)))
+            return;
+        var inCell = World.MonstersInCell().Where(matches).ToList();
+        if (inCell.FirstOrDefault(m => m.Alive) is { } target)
             KillOne(target, token);
+        else if (inCell.Count > 0)
+            Sleep(Math.Max(1, ActionDelayMs));
     }
 
     /// <summary>
@@ -258,7 +253,7 @@ public sealed class HuntApi : ApiBase
         World.EnsureRequestedMonster(name);
         var mon = FindAndJump(m => SimWorld.NameMatches(m.Name, name));
         if (mon != null)
-            HuntDown(mon, () => World.FindMonster(name, currentCellOnly: true, aliveOnly: true), token);
+            HuntDown(mon, m => SimWorld.NameMatches(m.Name, name), token);
         else
             Sleep(250);
     }
@@ -269,7 +264,7 @@ public sealed class HuntApi : ApiBase
     {
         var mon = FindAndJump(m => m.MonID == id || m.MapID == id);
         if (mon != null)
-            HuntDown(mon, () => World.MonstersInCell().FirstOrDefault(m => m.Alive && (m.MonID == id || m.MapID == id)), token);
+            HuntDown(mon, m => m.MonID == id || m.MapID == id, token);
         else
             Sleep(250);
     }
@@ -323,7 +318,7 @@ public sealed class HuntApi : ApiBase
                 Sleep(500);
                 continue;
             }
-            HuntDown(mon, () => World.MonstersInCell().FirstOrDefault(m => m.Alive && SimWorld.Eq(m.Name, mon.Name)), null);
+            HuntDown(mon, m => SimWorld.Eq(m.Name, mon.Name), null);
             Until(() => NotPlaying || !required.PickupsPending(), 10, Waits.WAIT_SLEEP);
         }
     }
@@ -337,9 +332,9 @@ public sealed class HuntApi : ApiBase
 
     /// <summary>
     /// ScriptHunt._Hunt: the attack and ActionDelay, then Kill.Monster with the same name, which attacks and waits once more. When the monster
-    /// died in the first delay, that is another monster of the name.
+    /// died in the first delay, that is another monster of the name, or its own corpse.
     /// </summary>
-    private void HuntDown(SimMonster monster, Func<SimMonster?> next, CancellationToken? token)
+    private void HuntDown(SimMonster monster, Func<SimMonster, bool> next, CancellationToken? token)
     {
         var deaths = monster.Deaths;
         if (World.Attack(monster))

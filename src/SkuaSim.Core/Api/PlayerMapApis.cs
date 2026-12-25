@@ -198,9 +198,14 @@ public sealed class MonstersApi : ApiBase
     /// <summary>Dead monsters are in it, as in the game: skua.swf's <c>Monster.availableMonstersInCell</c> only asks for a movie clip, which a corpse keeps until it respawns.</summary>
     public List<Monster> CurrentAvailableMonsters => CurrentMonsters;
 
-    public bool Exists(string name) => World.FindMonster(name) != null;
+    /// <summary>IScriptMonster.Exists looks through CurrentAvailableMonsters, so a corpse counts too.</summary>
+    public bool Exists(string name)
+    {
+        World.EnsureRequestedMonster(name);
+        return World.MonstersInCell().Any(m => SimWorld.NameMatches(m.Name, name));
+    }
 
-    public bool Exists(int id) => World.MonstersInCell().Any(m => m.Alive && (m.MonID == id || m.MapID == id));
+    public bool Exists(int id) => World.MonstersInCell().Any(m => m.MonID == id || m.MapID == id);
 
     public Dictionary<string, List<Monster>> GetCellMonsters() =>
         World.AllMonsters().GroupBy(m => m.Cell, StringComparer.OrdinalIgnoreCase)
