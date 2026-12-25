@@ -286,15 +286,35 @@ public sealed class SimulationRunner
             snapshot = DataSnapshot.Load(snapshotDir);
         }
 
+        var gameDataPath = snapshot?.GameDataPath ?? options.GameDataPath ?? FindDefaultGameDataPath();
+        var questDataPath = snapshot?.QuestDataPath ?? options.QuestDataPath ?? _installation.QuestDataFile;
+        GameDataCatalog catalog;
+        try
+        {
+            catalog = options.Shared?.Catalog(gameDataPath, questDataPath, includeContributions: snapshot == null)
+                      ?? GameDataCatalog.Load(gameDataPath, questDataPath, includeContributions: snapshot == null);
+        }
+        catch (GameDataUnavailableException ex)
+        {
+            return new SimulationReport
+            {
+                ScriptPath = scriptFullPath,
+                ScenarioName = scenario.Name,
+                Seed = seed,
+                Outcome = SimulationOutcome.ScriptException,
+                StopReason = "game data not readable",
+                ExceptionText = ex.Message,
+                CompileDuration = compileResult.Elapsed,
+                RealDuration = session.CurrentActiveRealDuration(null),
+                DataInfo = $"{gameDataPath} (not readable)"
+            };
+        }
+
         // Load compiled assemblies into an isolated per-run AssemblyLoadContext so static singletons
         // (such as CoreBots.Instance) start completely fresh on every simulation run.
         var loadContext = new SimScriptLoadContext();
         var mainAssembly = LoadUnitsIntoContext(compileResult.Units, compileResult.Main, loadContext);
 
-        var gameDataPath = snapshot?.GameDataPath ?? options.GameDataPath ?? FindDefaultGameDataPath();
-        var questDataPath = snapshot?.QuestDataPath ?? options.QuestDataPath ?? _installation.QuestDataFile;
-        var catalog = options.Shared?.Catalog(gameDataPath, questDataPath, includeContributions: snapshot == null)
-                      ?? GameDataCatalog.Load(gameDataPath, questDataPath, includeContributions: snapshot == null);
         var dataInfo = snapshot != null
             ? $"snapshot {snapshot.Describe()}"
             : $"live {catalog.CapturedPath ?? "(no gamedata.json)"}" + (catalog.Contributions.Count(c => c.Status == "merged") is var n and > 0 ? $" + {n} shared file(s)" : "");
@@ -315,6 +335,8 @@ public sealed class SimulationRunner
         slot.Trace = trace;
         trace.Info($"Seed {seed}.");
         trace.Info($"Game data: {dataInfo}.");
+        if (catalog.CapturedPath == null)
+            trace.Warn("No gamedata.json was found: this run has no collected data, so every map and monster it needs is invented.");
         if (snapshot != null)
             foreach (var problem in snapshot.Verify())
                 trace.Warn($"Data snapshot {snapshot.Name}: {problem} — results may differ from runs made with the original snapshot.");
@@ -959,7 +981,8 @@ public sealed class SimulationRunner
             candidates.Add(Path.Combine(cur.FullName, "data", "gamedata.json"));
 
         candidates.Add(Path.Combine(_installation.UserDataDirectory, "SkuaSim", "gamedata.json"));
-        return candidates.FirstOrDefault(File.Exists);
+        // A file being replaced at this moment is still the one to read, not a reason to take the next.
+        return candidates.FirstOrDefault(GameDataCatalog.IsLiveFile);
     }
 
     /// <summary>

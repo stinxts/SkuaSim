@@ -110,8 +110,8 @@ public static partial class ProtocolRegistry
         // ---- monsters and maps ----
         In("mtls", "State of a monster.", "cmd", "id", "o.intHP", "o.intMP", "o.intState", "o.intSG", "o.intAct");
         In("str:respawnMon", "A monster is back.", "arg0");
-        // Game.as:1539-1583: slot MonMapID becomes another monster of its cluster, dead, with its HP and level.
-        In("str:spcs", "Monster swap in a map slot (client code; never sampled).", "arg0", "arg1", "arg2", "arg3", "arg4", "arg5");
+        // Game.as:1539-1583: slot MonMapID (arg0) becomes another monster of its cluster (arg1, its MonID), dead.
+        In("str:spcs", "Monster swap in a map slot.", "arg0", "arg1", "arg2", "arg3", "arg4", "arg5");
         In("str:mtcid", "The server moves the character to a cell by number.", "arg0", "arg1");
         In("str:dungeonCompleted", "End of a dungeon; arguments never sampled.");
         In("moveToArea", "Room joined: map, monsters, requirements.",

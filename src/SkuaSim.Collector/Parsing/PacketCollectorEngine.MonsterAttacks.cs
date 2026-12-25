@@ -268,6 +268,8 @@ public sealed partial class PacketCollectorEngine
     {
         if (dataObj["o"] is not JObject o || !_mapMonsters.TryGetValue(ParseInt(dataObj["id"]), out var active))
             return;
+        if (ParseInt(o["intHP"], -1) > 0)
+            ApplyMonsterSwapLocked(active.MapID);
         var key = active.Key;
         if (o["intHP"] != null && ParseInt(o["intHP"], -1) is > 0 and var hp)
         {
