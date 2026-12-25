@@ -382,7 +382,7 @@ Each item names its owner (docs/DEV_TEAM.md). Order inside the stage: 1 and 2 ca
      classes), at an aura's end, and gains cut at full HP as a lower bound (Legion DoomKnight, reported). The HP a skill costs is measured when its text gives no size. Farm with own healing: KPM error 7.3 / 11.4 % -> 6.8 / 10.8 %, deaths 288 -> 253
      (real about 235); out of sample 8.7 / 13.9 % -> 8.7 / 12.8 %; hard 15.2 / 24.6 % -> 14.3 / 22.4 %; too fast 175 -> 188 rooms; single target identical. Worse in KPM: Dragon of Time 19 -> 45 % and Legion SwordMaster Assassin 36 -> 51 % (too fast, their
      deaths hid it), Hollowborn Vindicator (its Safeguard shield is not simulated) and Flame Dragon Warrior (takes too much damage in revenant), both 12 -> 24 % (die too often). Blood Sorceress and Troll Spellsmith also die too often.
-   - **Next: skills that remove the area of effect (approved by the user 2026-12-24).** Dragon of Time, Legion SwordMaster Assassin and the four Chaos Slayers hit one target after such a skill (captured: Dragon of Time skills 3 and 4 hit 1.0 of 4). Then the 200 ms kill delay is checked again.
+   - **Next: skills that remove the area of effect (approved by the user 2026-12-24).** Dragon of Time, Legion SwordMaster Assassin and the four Chaos Slayers hit one target after such a skill (captured: Dragon of Time skills 3 and 4 hit 1.0 of 4). The kill delay stays at 200 ms, not checked again (last calibration stage, §5).
    - **Collector (open, low priority):** 49 of 113 classes have no `StatsByProfile` in any sampler phase (all 49 have class-level stats). Likely cause (read in the code,
      not tested): when the gear signature changes after the server's stat packet, `NoteGearContextLocked` waits for another full stat packet, which only the next equip brings.
      *1.16.1 checked with the night run of 2026-12-24:* deaths are counted and private rooms recognized; 113 classes now have all 7 phases.
@@ -480,7 +480,10 @@ communities, and the 243 dangling / 25 self-loop edges from extraction.
 - **Small limits:** house items are edited only in scenario JSON; the class rank is one value per character, not per class.
 
 ## 5. Phase 4 — Multi-client (Army), live loadouts, consumables, boss/aura scripts
-Starts after §3. **Open decision first:** a clock coordinator for up to 20 clients (today one script thread drives
+**User decision 2026-12-24: features before calibration.** The stage "skills that remove the area of effect" (§3.2 item 19) is the last calibration stage; class errors left after it are known limits.
+Order: CBO and Skua options (item 2) with live swaps (item 3), consumables (item 4), Skua's waits and ping outside the fight (§3.2 item 20), Army (items 1 and 6), boss scripts (item 5), then §6.
+**After the features: a validation round of the whole simulator** (user, same day): new fights and script runs in the game against SkuaSim, on a new `gamedata.json` / snapshot if needed.
+**Open decision before the Army:** a clock coordinator for up to 20 clients (today one script thread drives
 `SimClock`) and per-account RNG streams so multi-client runs stay deterministic; start with 2 clients.
 **Real multi-client data to use here:** the Relic of Chaos army test (§4, complete 2026-12-19): one drop roll per kill for the whole room,
 room caps, respawn-bound vs damage-bound rooms, rooms of 3/4/6 and a solo player (script version 2 with `SplitTest` on branch `worktree-agent-a5dcb46b78c8367bb`).
