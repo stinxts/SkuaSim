@@ -3015,6 +3015,7 @@ try
     SamplerTests.Run(Assert, tempDir);
     FightTests.Run(Assert, tempDir);
     MonsterSwapTests.Run(Assert);
+    AnnouncedDropTests.Run(Assert);
 
     Console.WriteLine("   OK: All Collector tests passed successfully!");
 }
