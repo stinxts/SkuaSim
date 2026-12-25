@@ -70,11 +70,16 @@ public sealed partial class PacketCollectorEngine
         }
         if (!StringMessageCommands.Contains(cmd))
             return;
-        // popup: [kind, text]; logoutWarning: [text, seconds] (client code). The others are all text.
-        var words = cmd == "popup" ? strParts.Skip(3) : cmd == "logoutWarning" ? strParts.Skip(2).Take(1) : strParts.Skip(2);
-        var text = string.Join(" | ", words.Where(t => t?.Type == JTokenType.String).Select(t => t!.ToString()).Where(s => s.Trim().Length > 0));
+        var text = StringMessageText(cmd, strParts);
         NoteRefusedItemWarningLocked(text);
         RecordServerMessageLocked(cmd, text);
+    }
+
+    /// <summary>popup: [kind, text]; logoutWarning: [text, seconds] (client code). The others are all text.</summary>
+    private static string StringMessageText(string cmd, JArray strParts)
+    {
+        var words = cmd == "popup" ? strParts.Skip(3) : cmd == "logoutWarning" ? strParts.Skip(2).Take(1) : strParts.Skip(2);
+        return string.Join(" | ", words.Where(t => t?.Type == JTokenType.String).Select(t => t!.ToString()).Where(s => s.Trim().Length > 0));
     }
 
     /// <summary>JSON packet: any non-empty <c>strMessage</c> / <c>msg</c> field; <c>unm</c> feeds the name mask.</summary>
@@ -91,30 +96,36 @@ public sealed partial class PacketCollectorEngine
         }
     }
 
+    /// <summary>
+    /// The anonymized template of a server message, or null when it may name a player or is empty. <paramref name="skipped"/>:
+    /// it was refused for what it may say.
+    /// </summary>
+    private string? CleanServerMessageLocked(string rawText, bool broadcast, out string preceding, out bool skipped)
+    {
+        var recent = (PacketTimeUtc - _lastClientCommandUtc).TotalSeconds <= PrecedingCommandWindowSeconds;
+        preceding = recent && _lastClientCommand.Length > 0 ? _lastClientCommand : "none";
+        skipped = false;
+        if (string.IsNullOrWhiteSpace(rawText))
+            return null;
+        skipped = PlayerTargetedClientCommands.Contains(preceding) ||
+                  preceding.StartsWith("cmd:", StringComparison.Ordinal) && !string.Equals(preceding, "cmd:tfer", StringComparison.OrdinalIgnoreCase) ||
+                  broadcast && SocialWords.IsMatch(rawText);
+        if (skipped)
+            return null;
+        var text = AnonymizeServerMessage(rawText, _selfUsername, _knownPlayerNames);
+        if (broadcast)
+            text = LeadingName.Replace(text, "<PLAYER>");
+        return text.Length == 0 ? null : text;
+    }
+
     private void RecordServerMessageLocked(string kind, string rawText)
     {
-        if (string.IsNullOrWhiteSpace(rawText))
-            return;
-
-        var recent = (PacketTimeUtc - _lastClientCommandUtc).TotalSeconds <= PrecedingCommandWindowSeconds;
-        var preceding = recent && _lastClientCommand.Length > 0 ? _lastClientCommand : "none";
-        if (PlayerTargetedClientCommands.Contains(preceding) ||
-            (preceding.StartsWith("cmd:", StringComparison.Ordinal) && !string.Equals(preceding, "cmd:tfer", StringComparison.OrdinalIgnoreCase)))
+        if (CleanServerMessageLocked(rawText, BroadcastKinds.Contains(kind), out var preceding, out var skipped) is not { } text)
         {
-            SessionServerMessagesSkipped++;
+            if (skipped)
+                SessionServerMessagesSkipped++;
             return;
         }
-
-        if (BroadcastKinds.Contains(kind) && SocialWords.IsMatch(rawText))
-        {
-            SessionServerMessagesSkipped++;
-            return;
-        }
-        var text = AnonymizeServerMessage(rawText, _selfUsername, _knownPlayerNames);
-        if (BroadcastKinds.Contains(kind))
-            text = LeadingName.Replace(text, "<PLAYER>");
-        if (text.Length == 0)
-            return;
         var key = kind + "|" + text;
         if (!_delta.ServerMessages.TryGetValue(key, out var msg))
         {

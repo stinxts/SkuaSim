@@ -231,6 +231,7 @@ public sealed partial class PacketCollectorEngine
                         Diagnostics.PacketSchemaSampler.ArgumentObject(strParts[0]!.ToString(), strParts.Skip(2)));
                     NotePlayersOfStringPacketLocked(strParts);
                     NoteOtherPlayersOfStringLocked(strParts);
+                    RecordFightStringLocked(strParts);
                     SchemaSampler.TryCaptureStringPacket(strParts, _selfPlayerEntityId, _selfUsername, _currentMapName);
                     HandleStringMessageLocked(strParts);
                     HandleMapSignalLocked(strParts);
@@ -279,6 +280,7 @@ public sealed partial class PacketCollectorEngine
                 : _currentMapName;
             SchemaSampler.TryCaptureProtocol(cmd, dataObj, _selfPlayerEntityId, _selfUsername, sampleMap);
             ArchiveLocked(PacketDirection.Inbound, cmd, dataObj, sampleMap);
+            RecordFightPacketLocked(cmd, dataObj); // before the handlers: they change what the fight starts from
 
             switch (cmd)
             {
