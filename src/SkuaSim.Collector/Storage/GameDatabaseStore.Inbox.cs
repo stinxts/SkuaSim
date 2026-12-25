@@ -281,7 +281,7 @@ public sealed partial class GameDatabaseStore
     {
         foreach (var target in MirrorFilePaths.Prepend(PrimaryFilePath))
         {
-            var ours = new Regex("^" + Regex.Escape(Path.GetFileName(target)) + @"\.\d+-\d{14}\.tmp$", RegexOptions.IgnoreCase);
+            var ours = new Regex("^" + Regex.Escape(Path.GetFileName(target)) + @"(\.bak)?\.\d+-\d{14}\.tmp$", RegexOptions.IgnoreCase);
             DeleteOld(Path.GetDirectoryName(target) ?? ".", ours.IsMatch);
         }
         DeleteOld(InboxDirectory, _ => true);

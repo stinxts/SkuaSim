@@ -851,10 +851,45 @@ public sealed partial class GameDatabaseStore
 
     private static void SwapIn(string tmpPath, string filePath, bool backupExisting)
     {
-        if (backupExisting && File.Exists(filePath))
-            File.Replace(tmpPath, filePath, filePath + ".bak", ignoreMetadataErrors: true);
-        else
+        if (!backupExisting || !File.Exists(filePath))
+        {
             File.Move(tmpPath, filePath, overwrite: true);
+            return;
+        }
+        var bakPath = filePath + ".bak";
+        try
+        {
+            File.Replace(tmpPath, filePath, bakPath, ignoreMetadataErrors: true);
+        }
+        catch (IOException ex) when (ex.HResult == UnableToRemoveReplaced && File.Exists(bakPath))
+        {
+            ReplaceWithBackupInUse(tmpPath, filePath, bakPath);
+        }
+    }
+
+    /// <summary>ERROR_UNABLE_TO_REMOVE_REPLACED: File.Replace changed nothing.</summary>
+    private const int UnableToRemoveReplaced = unchecked((int)0x80070497);
+
+    /// <summary>
+    /// The swap while somebody reads the .bak: a reader that opened gamedata.json before the last swap holds the .bak since
+    /// then. Windows does not replace an open file, not even one shared for delete, but it renames it: the old .bak steps
+    /// aside, and the reader goes on with it. Between the two steps the primary is still in place.
+    /// </summary>
+    private static void ReplaceWithBackupInUse(string tmpPath, string filePath, string bakPath)
+    {
+        var asidePath = $"{bakPath}.{TempFileTag}.tmp";
+        File.Move(bakPath, asidePath, overwrite: true);
+        try
+        {
+            File.Replace(tmpPath, filePath, bakPath, ignoreMetadataErrors: true);
+        }
+        catch
+        {
+            try { File.Move(asidePath, bakPath, overwrite: false); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* the primary is already the .bak */ }
+            throw;
+        }
+        TryDelete(asidePath);
     }
 
     private static string BuildTempFileTag()
