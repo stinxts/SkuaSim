@@ -174,6 +174,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "area") // skills that remove the area of effect only (113)
+            {
+                AreaRemovalTests.Run(installation, tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "defense") // how a class takes monster attacks (110), across processes (13) and the cleanup of old folders (111)
             {
                 ClassDefenseTests.Run(installation, tempDir);
@@ -249,6 +255,7 @@ internal static class CoreTests
             SoloMonsterDataTests.Run(installation, tempDir);
             ClassDefenseTests.Run(installation, tempDir);
             ClassHealingTests.Run(installation, tempDir);
+            AreaRemovalTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
