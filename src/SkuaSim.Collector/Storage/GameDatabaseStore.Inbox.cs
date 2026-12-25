@@ -110,6 +110,9 @@ public sealed partial class GameDatabaseStore
         return saved;
     }
 
+    /// <summary>FAT32 and exFAT keep a file's time rounded up to 2 s, so one just written can look like it is from the future.</summary>
+    private static readonly TimeSpan FileTimeRounding = TimeSpan.FromSeconds(2);
+
     /// <summary>True when there is new data and gamedata.json was not saved within <see cref="MergeInterval"/>.</summary>
     public bool MergeIsDue()
     {
@@ -118,7 +121,7 @@ public sealed partial class GameDatabaseStore
         if (!File.Exists(PrimaryFilePath))
             return true;
         var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(PrimaryFilePath);
-        return age < TimeSpan.Zero || age >= MergeInterval; // negative: the PC clock was set back
+        return age < -FileTimeRounding || age >= MergeInterval; // negative: the PC clock was set back
     }
 
     private bool HasNewInboxFiles() => InboxFiles().Any(f => f.IsNew);

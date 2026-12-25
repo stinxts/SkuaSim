@@ -91,6 +91,17 @@ internal static class InboxTests
             store.SaveDelta(Delta("third"));
             assert(!store.MergeIsDue() && store.MergeInboxIfDue() == null && Store(path).MergeInboxNow() != null,
                 "The background merge waits for its interval, the one the user asks for does not");
+            // FAT32 rounds the file's time up to 2 s: that is a file just written, not a clock that was set back.
+            store.SaveDelta(Delta("fourth"));
+            // The next even second is what such a disk would store, so the test is the same on every disk; it is taken over 1 s ahead.
+            while (DateTime.UtcNow.Ticks % (2 * TimeSpan.TicksPerSecond) > TimeSpan.TicksPerSecond)
+                Thread.Sleep(20);
+            var now = DateTime.UtcNow;
+            File.SetLastWriteTimeUtc(path, now.AddTicks(2 * TimeSpan.TicksPerSecond - now.Ticks % (2 * TimeSpan.TicksPerSecond)));
+            assert(!store.MergeIsDue(), "A file time rounded up to 2 s does not make the merge due");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(1));
+            assert(store.MergeIsDue(), "A file time further ahead is a clock that was set back: the merge is due");
+            assert(Store(path).MergeInboxNow() != null, "The merge after it");
         }
 
         // A client dies after saving gamedata.json and before cleaning up: its files are new again by name, not by content.

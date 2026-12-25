@@ -123,6 +123,7 @@ public sealed partial class PacketCollectorEngine
         lock (_sync)
         {
             CommitEndedPvpMatchIfDueLocked();
+            SettleAnnouncedDropsLocked(onlyOld: true);
             FinalizeDueCreditedKillsLocked(PacketTimeUtc);
             CommitDueSharedKillsLocked(PresenceClockUtc());
             CloseTurnInsLocked(PacketTimeUtc);
@@ -140,6 +141,7 @@ public sealed partial class PacketCollectorEngine
         lock (_sync)
         {
             CommitEndedPvpMatchIfDueLocked();
+            SettleAnnouncedDropsLocked(onlyOld: true);
             FinalizeDueCreditedKillsLocked(PacketTimeUtc);
             CommitDueSharedKillsLocked(PresenceClockUtc());
             CloseTurnInsLocked(PacketTimeUtc);
@@ -225,6 +227,7 @@ public sealed partial class PacketCollectorEngine
                 SchemaSampler.CountCommand(strName);
                 lock (_sync)
                 {
+                    SettleAnnouncedDropsLocked();
                     SamplerHousekeepingLocked(PacketTimeUtc);
                     SchemaSampler.CountStringPacketShape(strParts, _selfUsername);
                     SchemaSampler.ObserveFields(Protocol.PacketDirection.Inbound, strName,
@@ -263,6 +266,7 @@ public sealed partial class PacketCollectorEngine
         lock (_sync)
         {
             SessionPacketsProcessed++;
+            SettleAnnouncedDropsLocked(cmd is "dropItem" or "addItems" ? dataObj["items"] as JObject : null);
             SamplerHousekeepingLocked(PacketTimeUtc);
             NotePlayersOfPacketLocked(cmd, dataObj);
             NoteOtherPlayersLocked(cmd, dataObj);
@@ -602,9 +606,7 @@ public sealed partial class PacketCollectorEngine
             if (_recentDropItemTimes.TryGetValue(item.ID, out var prevTime) && (now - prevTime).TotalMilliseconds < 1500)
                 return;
 
-            _recentDropItemTimes[item.ID] = now;
-            if (!TryClaimQuestOfferLocked(item.ID, item.Name ?? string.Empty, 1, fromDrop: true, fromPacket: false))
-                AttributeDropToMonster(item.ID, item.Name ?? string.Empty, item.Temp, Math.Max(1, item.Quantity), packet: "event");
+            _announcedDrops.Add((item, now));
         }
     }
 
@@ -1091,6 +1093,7 @@ public sealed partial class PacketCollectorEngine
             if (prop.Value is not JObject itemToken)
                 continue;
 
+            TakeAnnouncedDropLocked(itemToken, prop.Name);
             var item = UpsertItemFromJson(itemToken, prop.Name);
             if (item == null)
                 continue;
@@ -1189,6 +1192,7 @@ public sealed partial class PacketCollectorEngine
             if (prop.Value is not JObject itemToken)
                 continue;
 
+            var announced = TakeAnnouncedDropLocked(itemToken, prop.Name);
             var item = UpsertItemFromJson(itemToken, prop.Name);
             if (item == null)
                 continue;
@@ -1223,7 +1227,7 @@ public sealed partial class PacketCollectorEngine
             // attribute it to the monster if a kill just happened or if it's a temporary item in combat.
             if (!_recentDropItemTimes.TryGetValue(item.ID, out var recentDropTime) || (now - recentDropTime).TotalMilliseconds >= 1500)
             {
-                if (item.Temp || (now - _lastKillTimeUtc).TotalSeconds <= 3.0)
+                if (announced || item.Temp || (now - _lastKillTimeUtc).TotalSeconds <= 3.0)
                 {
                     var qty = Math.Max(1, ParseInt(itemToken["iQty"], 1));
                     // In an addItems entry that carries "iQtyNow" (the new total), "iQty" is the amount added.
@@ -2077,7 +2081,7 @@ public sealed partial class PacketCollectorEngine
         _lastAttributedDropUtc = now;
         _lastAttributedDropItem = itemId;
         CountDropAttribution("delay_ms:" + DelayBucket((now - kill.At).TotalMilliseconds));
-        var requiredBy = _delta.Items.TryGetValue(itemId, out var itemInfo) ? itemInfo.RequiredByQuestIds.ToArray() : Array.Empty<int>();
+        var requiredBy = _sessionItemQuests.TryGetValue(itemId, out var itemQuests) ? itemQuests : Array.Empty<int>();
         var drop = new PendingDrop(itemId, itemName, isTemp, measuredQuantity, requiredBy);
         if (kill.SharedId != null)
         {
@@ -2271,9 +2275,13 @@ public sealed partial class PacketCollectorEngine
             item.Meta = string.Join(",", metaValues.Properties().Take(8).Select(p => p.Value.Type == JTokenType.Boolean ? p.Name : $"{p.Name}:{p.Value}"));
 
         // "sReqQuests": comma-separated IDs of the quests that use this item (a quest-gated item when non-empty).
-        foreach (var part in (itemObj["sReqQuests"]?.ToString() ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            if (int.TryParse(part, out var reqQuestId) && reqQuestId > 0)
-                item.RequiredByQuestIds.Add(reqQuestId);
+        if (itemObj["sReqQuests"] is { } reqQuests)
+        {
+            var questIds = reqQuests.ToString().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(part => int.TryParse(part, out var id) ? id : 0).Where(id => id > 0).Distinct().ToArray();
+            item.RequiredByQuestIds.UnionWith(questIds);
+            _sessionItemQuests[item.ID] = questIds;
+        }
 
         item.LastSeenUtc = PacketTimeUtc;
         return item;
