@@ -38,6 +38,8 @@ internal static partial class CliEntry
             "class-specs" => RunClassSpecs(rest, installation),
             "whatif" => RunWhatIf(rest, installation),
             "experiment" => RunExperiment(rest, installation),
+            "coverage" => RunCoverage(rest, installation),
+            "test-scripts" => RunTestScripts(rest, installation),
             "import-data" => RunImportData(rest, installation),
             "snapshot" => RunSnapshot(rest, installation),
             "bug-report" => RunBugReport(rest, installation),
@@ -963,6 +965,10 @@ internal static partial class CliEntry
         Console.WriteLine("  skuasim experiment <file.json> [--jobs <n>] [--out <report.md>] [--json <file>] [--confirm-all] [--data <snapshot>] [--gamedata <path>]");
         Console.WriteLine("                                 Run a script with many combinations (class, gear, options, any scenario field) and seeds, and rank them");
         Console.WriteLine("  skuasim experiment <file.json> --only <combination> [--seed <int>] [--timeline <file.jsonl>] [--report <file>]   One run of it, in full");
+        Console.WriteLine("  skuasim coverage <script.cs> [--scenario <file.json>] [--run] [--out <file.md>] [--json <file>]   What is known, weak or missing of what the script uses");
+        Console.WriteLine("  skuasim coverage --all [--folder <folder>] [--out <file.md>] [--json <file>]   The same over all scripts, with what to capture in the game next");
+        Console.WriteLine("  skuasim test-scripts [--folder <folder>] [--jobs <n>] [--resume] [--sample <n>] [--scenario <file.json>] [--out <file.md>]   Run every script and");
+        Console.WriteLine("                                        say how it ends and what stops most of them; --resume goes on where it was stopped");
         Console.WriteLine("  skuasim import-data <share.zip|gamedata.json> [...] [--gamedata <path>]   Add testers' shared data (data\\contrib\\, merged when simulating)");
         Console.WriteLine("  skuasim snapshot create [<name>] [--note <text>] [--gamedata <path>]   Freeze the current data (gamedata.json + shared");
         Console.WriteLine("                                 data, QuestData.json, AE calendar, server list, AQW Wiki class catalog and specs) in data\\snapshots\\<name> (default name: today's UTC date)");

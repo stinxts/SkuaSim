@@ -20,7 +20,7 @@ public sealed class ConfidenceLedger
 {
     private readonly Dictionary<(ConfidencePart Part, Basis Basis), long> _amounts = new();
     private readonly Dictionary<(string Bases, string? Item), (Basis[] Bases, long Ms)> _time = new();
-    private readonly Dictionary<string, Basis> _rates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (Basis Basis, MonsterPlace From)> _rates = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new(); // a script task that lost its turn may still count while the report is made
 
     public void Add(ConfidencePart part, Basis basis, long amount)
@@ -32,11 +32,11 @@ public sealed class ConfidenceLedger
     }
 
     /// <summary>A monster could have dropped this item: the time the script farms it rests on that chance, the least known one of several.</summary>
-    public void Rate(string item, Basis basis)
+    public void Rate(string item, Basis basis, MonsterPlace from)
     {
         lock (_gate)
-            if (!_rates.TryGetValue(item, out var known) || known.State < basis.State)
-                _rates[item] = basis;
+            if (!_rates.TryGetValue(item, out var known) || known.Basis.State < basis.State)
+                _rates[item] = (basis, from);
     }
 
     /// <summary>Time passed on something that rests on <paramref name="bases"/>, while the script farmed <paramref name="item"/>.</summary>
@@ -67,7 +67,7 @@ public sealed class ConfidenceLedger
 
         foreach (var ((_, item), (bases, ms)) in _time)
         {
-            var all = item != null && _rates.TryGetValue(item, out var rate) ? [.. bases, rate] : bases;
+            var all = item != null && _rates.TryGetValue(item, out var rate) ? [.. bases, rate.Basis] : bases;
             Book(ConfidencePart.Time, all.Length == 0 ? Knowledge.Known : all.Max(b => b.State), ms);
             foreach (var basis in all.Distinct())
                 Blame(ConfidencePart.Time, basis, ms);
@@ -84,6 +84,7 @@ public sealed class ConfidenceLedger
         {
             Rows = table,
             Died = died,
+            Farmed = [.. _time.Keys.Where(k => k.Item != null && _rates.ContainsKey(k.Item)).Select(k => k.Item!).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).Select(i => new FarmedItem(i, _rates[i].From))],
             Causes = [.. causes.Select(c => new ConfidenceCause(c.Key.State, c.Key.Cause,
                     Enum.GetValues<ConfidencePart>().Where(p => c.Value[(int)p] > 0).ToDictionary(p => p, p => (double)c.Value[(int)p] / totals[p])))
                 .OrderByDescending(c => c.Shares.GetValueOrDefault(ConfidencePart.Time)).ThenByDescending(c => c.Shares.Values.Max()).ThenBy(c => c.State == Knowledge.Missing ? 0 : 1).ThenBy(c => c.Cause, StringComparer.Ordinal)]
@@ -97,6 +98,12 @@ public sealed record ConfidenceRow(ConfidencePart Part, long Total, long Measure
 /// <summary>One thing that is not or hardly known, and the share of each part that rests on it. Several can hold for the same time.</summary>
 public sealed record ConfidenceCause(Knowledge State, string Cause, IReadOnlyDictionary<ConfidencePart, double> Shares);
 
+/// <summary>A monster on a map, as a run met it.</summary>
+public sealed record MonsterPlace(string Map, string Monster);
+
+/// <summary>An item the script farmed, and the monster whose drop rate for it is known worst.</summary>
+public sealed record FarmedItem(string Item, MonsterPlace From);
+
 /// <summary>What the result of a run rests on.</summary>
 public sealed class ConfidenceReport
 {
@@ -106,6 +113,7 @@ public sealed class ConfidenceReport
 
     public IReadOnlyList<ConfidenceRow> Rows { get; init; } = [];
     public IReadOnlyList<ConfidenceCause> Causes { get; init; } = [];
+    public IReadOnlyList<FarmedItem> Farmed { get; init; } = [];
 
     /// <summary>The character died, so the damage it took counts for the word; damage it survived changed little.</summary>
     public bool Died { get; init; }
@@ -145,7 +153,7 @@ public sealed class ConfidenceReport
         if (Rows.Count == 0)
             return;
         sb.AppendLine("## What this result rests on");
-        sb.AppendLine($"**Confidence: {Word}** ({Rule}).");
+        sb.AppendLine($"Confidence: **{Word}** (the rule is at the top).");
         sb.AppendLine();
         sb.AppendLine("| Part | Measured or given | Weakly measured | Invented |");
         sb.AppendLine("|---|---|---|---|");

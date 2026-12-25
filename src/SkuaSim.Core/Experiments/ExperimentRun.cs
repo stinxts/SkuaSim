@@ -64,9 +64,9 @@ public sealed partial class ExperimentRun
     [GeneratedRegex(@"since then: (\S+) x")]
     private static partial Regex RepeatedCall();
 
-    private static string FirstLine(string text) => text.ReplaceLineEndings("\n").Split('\n')[0].Trim();
+    internal static string FirstLine(string text) => text.ReplaceLineEndings("\n").Split('\n')[0].Trim();
 
-    private static int FingerprintOf(SimulationReport r)
+    internal static int FingerprintOf(SimulationReport r)
     {
         var s = r.FinalState;
         var parts = new List<string>

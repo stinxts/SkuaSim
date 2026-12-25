@@ -12,6 +12,10 @@ public sealed partial class SimWorld
     /// <summary>What the parts of the run rest on so far.</summary>
     public ConfidenceLedger RestsOn { get; } = new();
 
+    /// <summary>The monsters the player hit and the shops the script opened, for the coverage of a run (Coverage/ScriptCoverage.cs).</summary>
+    public HashSet<MonsterPlace> Fought { get; } = [];
+    public HashSet<int> ShopsOpened { get; } = [];
+
     /// <summary>What a monster's place and HP, its attacks and its respawn rest on; worked out once per monster.</summary>
     internal sealed record MonsterBasis(Basis Place, Basis Attacks, Basis Respawn);
 
@@ -80,7 +84,7 @@ public sealed partial class SimWorld
     private Basis NoteDropRate(SimMonster monster, string item, Evidence rate)
     {
         var basis = Basis.Of($"{item} from {monster.Name}", rate);
-        RestsOn.Rate(item, basis);
+        RestsOn.Rate(item, basis, new(Record.Clean(MapName) ?? "", monster.Name));
         return basis;
     }
 }

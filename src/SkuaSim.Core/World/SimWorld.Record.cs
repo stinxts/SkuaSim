@@ -257,6 +257,11 @@ public sealed partial class SimWorld
     private void RecordHit(int slot, SimMonster monster, int damage, bool crit, string? effect = null)
     {
         RestsOn.Add(ConfidencePart.DamageDealt, _classBasis, damage);
+        if (!monster.Fought)
+        {
+            monster.Fought = true;
+            Fought.Add(new(Record.Clean(MapName) ?? "", monster.Name));
+        }
         Record.Add(new RunEvent(RunEventKind.Hit)
         {
             Source = RunEvent.Player, Target = monster.Name, TargetId = monster.MapID, Skill = slot, SkillName = SkillNameOf(slot),

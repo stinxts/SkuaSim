@@ -17,6 +17,10 @@ public sealed partial class SimulationReport
     /// <summary>What the result rests on: measured, weakly measured and invented data.</summary>
     public ConfidenceReport RestsOn { get; init; } = new();
 
+    /// <summary>The monsters the player hit and the shops the script opened.</summary>
+    public IReadOnlyList<MonsterPlace> Fought { get; init; } = [];
+    public IReadOnlyList<int> ShopsOpened { get; init; } = [];
+
     public string? TimelineFilePath { get; init; }
     public long TimelineEvents { get; init; }
 

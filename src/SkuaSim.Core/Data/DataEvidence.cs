@@ -23,7 +23,7 @@ public static class DataEvidence
 
     /// <summary>The limits in words, for the reports.</summary>
     public static readonly string Limits =
-        $"weak = fewer than {GameDataCatalog.MinSoloRespawns} respawns, {GameDataCatalog.MinHits} hits or {GameDataCatalog.MinSoloIntervals} attack intervals of a monster " +
+        $"weak = fewer than {GameDataCatalog.MinSoloRespawns} respawns, {GameDataCatalog.MinHits} hits or {GameDataCatalog.MinSoloIntervals} attack intervals of a monster (or none: then that of monsters near its level) " +
         $"(20 respawns are right to about 4 %, 20 intervals miss the full measurement by 2 % at the median), a drop rate from fewer than {DropRates.MinCreditedKillsForRate} credited kills or from " +
         "collectors before 1.4.0 (they counted other players' kills), a class only seen in group fights";
 
@@ -52,7 +52,7 @@ public static class DataEvidence
         var solo = attacks.HitSource == GameDataCatalog.SoloSource;
         var hits = solo ? monster!.SoloCombat!.Hits + monster.SoloCombat.Crits : monster!.Combat.Hits + monster.Combat.Crits;
         if (attacks.IntervalMs is not { } interval)
-            return new(what, Knowledge.Missing, Invented, hits, "the time between its attacks was never measured");
+            return new(what, Knowledge.Weak, Collector, hits, "the time between its attacks was never measured, so it is that of monsters near its level");
         var detail = catalog.Captured.CombatWorld?.Monsters.GetValueOrDefault(monster.Key ?? "");
         var intervals = (attacks.IntervalSource == GameDataCatalog.SoloSource ? detail?.SoloIntervals : detail?.Intervals)?.Counts.Values.Sum() ?? 0;
         var value = $"{hit.ToString("0", CultureInfo.InvariantCulture)} damage every {Seconds(interval)}";

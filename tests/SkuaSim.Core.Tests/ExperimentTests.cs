@@ -261,7 +261,7 @@ internal static class ExperimentTests
     private static void TestJobDefaults()
     {
         const long gb = 1L << 30;
-        Assert(ExperimentRunner.DefaultJobs(64 * gb, 12) == 6 && ExperimentRunner.DefaultJobs(1 * gb, 12) == 1 && ExperimentRunner.DefaultJobs(64 * gb, 1) == 1 && ExperimentRunner.DefaultJobs(5 * gb / 2, 32) is > 1 and < 16,
+        Assert(RunPool.DefaultJobs(64 * gb, 12) == 6 && RunPool.DefaultJobs(1 * gb, 12) == 1 && RunPool.DefaultJobs(64 * gb, 1) == 1 && RunPool.DefaultJobs(5 * gb / 2, 32) is > 1 and < 16,
             "The default number of jobs follows processors and free memory");
     }
 

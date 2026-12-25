@@ -269,6 +269,7 @@ public sealed class ScriptUseReader
     {
         var name = call.Expression switch
         {
+            MemberAccessExpressionSyntax { Expression: PredefinedTypeSyntax or IdentifierNameSyntax { Identifier.ValueText: "String" } } => null, // string.Join
             MemberAccessExpressionSyntax access => access.Name.Identifier.ValueText,
             IdentifierNameSyntax id => id.Identifier.ValueText,
             _ => null

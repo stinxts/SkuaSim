@@ -143,6 +143,8 @@ public sealed partial class SimulationReport
             sb.AppendLine($"- **Scenario:** `{ScenarioName}`");
         sb.AppendLine($"- **Seed:** `{Seed}`");
         sb.AppendLine($"- **Outcome:** **{Outcome}**{(string.IsNullOrEmpty(StopReason) ? "" : $" ({StopReason})")}");
+        if (RestsOn.Rows.Count > 0)
+            sb.AppendLine($"- **Confidence:** **{RestsOn.Word}** ({ConfidenceReport.Rule})");
         if (Assertions.Count > 0)
             sb.AppendLine($"- **Assertions:** **{(AssertionsFailed == 0 ? "PASSED" : "FAILED")}** ({Assertions.Count - AssertionsFailed}/{Assertions.Count} passed)");
         sb.AppendLine($"- **Compile Time:** `{CompileDuration.TotalMilliseconds:F0} ms`");

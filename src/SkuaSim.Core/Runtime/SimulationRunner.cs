@@ -570,6 +570,8 @@ public sealed class SimulationRunner
             VirtualDuration = TimeSpan.FromMilliseconds(clock.NowMs),
             Time = time,
             RestsOn = ctx.World.RestsOn.Report(ctx.World.Deaths > 0),
+            Fought = [.. ctx.World.Fought.OrderBy(f => f.Map, StringComparer.Ordinal).ThenBy(f => f.Monster, StringComparer.Ordinal)],
+            ShopsOpened = [.. ctx.World.ShopsOpened.Order()],
             LedToIt = ctx.Record.Incidents,
             TimelineFilePath = options.TimelineOutputPath,
             TimelineEvents = ctx.Record.FileEvents,

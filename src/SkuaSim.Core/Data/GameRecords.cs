@@ -22,7 +22,9 @@ public sealed record GameRecord(string Kind, string Name, string Id, string Sour
 /// </summary>
 public sealed class GameRecords(GameDataCatalog data, AqwClassCatalog? wikiClasses = null, Scenario? scenario = null)
 {
-    private const string Cells = "cells and monsters", Hp = "HP", Origin = "where it comes from", What = "what it is", Damage = "damage, mana and healing";
+    private const string Cells = "cells and monsters", Origin = "where it comes from", What = "what it is", Damage = "damage, mana and healing";
+
+    internal const string Hp = "HP", Drops = "drops";
 
     private readonly Lazy<ILookup<int, int>> _shopsOf = new(() => data.Captured.Shops.Values.SelectMany(s => s.Items.Select(i => (i.ID, Shop: s.ID))).Distinct().ToLookup(x => x.ID, x => x.Shop));
     private readonly Lazy<ILookup<int, int>> _questsGiving = new(() => data.Quests.Values.SelectMany(q => (q.Rewards ?? []).Where(r => r != null).Select(r => (r.ID, Quest: q.ID))).Distinct().ToLookup(x => x.ID, x => x.Quest));
@@ -102,7 +104,7 @@ public sealed class GameRecords(GameDataCatalog data, AqwClassCatalog? wikiClass
         {
             var rates = monster.Drops.Values.Select(d => DataEvidence.DropRate(data, d).State).ToList();
             var worst = rates.Max();
-            facts.Add(new("drops", worst, source, monster.CreditedKills,
+            facts.Add(new(Drops, worst, source, monster.CreditedKills,
                 $"{rates.Count} known, {rates.Count(r => r == Knowledge.Known)} with a measured rate, {rates.Count(r => r == Knowledge.Weak)} with a weak one, {rates.Count(r => r == Knowledge.Missing)} without one"));
         }
         return new("monster", spawn?.Name ?? monster?.Name ?? "", (spawn?.MonsterID ?? monster?.ID ?? 0).ToString(CultureInfo.InvariantCulture), source, monster?.AllKillsObserved ?? 0, "kills", facts);
@@ -178,8 +180,8 @@ public sealed class GameRecords(GameDataCatalog data, AqwClassCatalog? wikiClass
         return string.Join(", ", all.Take(3)) + (all.Count > 3 ? $" and {all.Count - 3} more" : "");
     }
 
-    /// <summary>The chance that <paramref name="monster"/> drops <paramref name="item"/>; null when the item is known to come from elsewhere or is never a drop.</summary>
-    public Evidence? Drop(string item, string monster, string? map)
+    /// <summary>The chance that <paramref name="monster"/> drops <paramref name="item"/>.</summary>
+    public Evidence Drop(string item, string monster, string? map)
     {
         const string what = "drop rate";
         if (scenario?.Maps.GetValueOrDefault(SimWorld.ParseMapRequest(map ?? "").Name)?.Monsters.Any(m => SimWorld.Eq(m.Name, monster) && m.Drops.ContainsKey(item)) == true)

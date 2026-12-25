@@ -44,6 +44,8 @@ public sealed class SimMonster
 
     /// <summary>What this monster's data rests on, once somebody asked (SimWorld.Confidence.cs).</summary>
     internal SimWorld.MonsterBasis? Basis { get; set; }
+    /// <summary>The player hit it at least once.</summary>
+    internal bool Fought { get; set; }
 
     /// <summary>The monster's current attack chain; events of an older chain do nothing.</summary>
     internal long AttackChain { get; set; }
@@ -2218,6 +2220,7 @@ public sealed partial class SimWorld
             return CurrentShop ?? new ShopInfo(shopId, "", new List<ShopItem>());
         lock (Sync)
         {
+            ShopsOpened.Add(shopId);
             var cached = ShopCache.FirstOrDefault(s => s.ID == shopId);
             if (cached == null)
             {
