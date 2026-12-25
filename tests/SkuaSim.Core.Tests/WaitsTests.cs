@@ -262,6 +262,7 @@ internal static class WaitsTests
             bot.Map.Join("waitb");
             Time("kill", () => bot.Kill.Monster("Wait Slime"));
             Time("nothingAlive", () => bot.Kill.Monster("Wait Slime"));
+            Time("nobody", () => bot.Kill.Monster("Wait Wall"));
             bot.Sleep(6000);
             Time("idleExit", () => bot.Combat.Exit());
             bot.Drops.Pickup("Wait Shard");
@@ -279,11 +280,11 @@ internal static class WaitsTests
         foreach (var ping in new int?[] { null, 300 })
         {
             var run = Go(runner, dir, "WaitFight" + ping, fight, ping);
-            Assert(Value(run, "kill") == "800" && Value(run, "nothingAlive") == "1000" && Value(run, "idleExit") == "0" && Value(run, "exit") == "1900" && Value(run, "combat") == "False",
-                $"Kill waits ActionDelay, 1 s for a spawn; Exit jumps twice with 300 ms between:\n{Log(run)}");
+            Assert(Value(run, "kill") == "800" && Value(run, "nothingAlive") == "800" && Value(run, "nobody") == "1000" && Value(run, "idleExit") == "0" && Value(run, "exit") == "1900" && Value(run, "combat") == "False",
+                $"Kill waits ActionDelay, on a corpse too, and 1 s for a monster that is not in the cell; Exit jumps twice with 300 ms between:\n{Log(run)}");
             Assert(Value(run, "shardAtOnce") == (ping == null ? "1" : "0") && Value(run, "shardThen") == "1" && Value(run, "shards") == "2", $"Pickups at ping {ping}:\n{Log(run)}");
-            // The slime dies in the first ActionDelay, so Kill.Monster then waits 1 s for another one, as in Skua.
-            Assert(Value(run, "hunt") == "1800", $"A hunt at ping {ping}:\n{Log(run)}");
+            // The slime dies in the first ActionDelay; Kill.Monster then attacks its corpse and waits ActionDelay again, as in Skua.
+            Assert(Value(run, "hunt") == "1600", $"A hunt at ping {ping}:\n{Log(run)}");
         }
 
         const string quests = """
@@ -361,7 +362,7 @@ internal static class WaitsTests
             """;
         int pickedUp = int.Parse(Value(Go(runner, dir, "WaitDrops", drops, null), "loop")), pickedUpLate = int.Parse(Value(Go(runner, dir, "WaitDropsSlow", drops, 300), "loop"));
         Assert(pickedUp is > 0 and <= 1000 && pickedUpLate is > 300 and <= 1300, $"The drop loop's 1 s timer, and the answer a ping later: {pickedUp} and {pickedUpLate} ms");
-        Console.WriteLine($"   OK: kill 0.8 s, hunt 1.8 s, exit 1.9 s; registered quests at {plain} ms (300 ms ping: {late})");
+        Console.WriteLine($"   OK: kill 0.8 s, hunt 1.6 s, exit 1.9 s; registered quests at {plain} ms (300 ms ping: {late})");
     }
 
     // ---------------------------------------------------------------- handlers, logout

@@ -122,7 +122,7 @@ internal static class CombatExitTests
                 int last = bot.Player.Health, gains = 0, kills = 0;
                 for (int i = 0; i < 12; i++)
                 {
-                    while (!bot.Monsters.Exists("Zz Weak")) { bot.Sleep(50); if (bot.Player.Health > last + 400) gains++; last = bot.Player.Health; }
+                    while (!bot.Monsters.CurrentMonsters.Any(m => m.Name == "Zz Weak" && m.HP > 0)) /* Monsters.Exists is also true for the corpse */ { bot.Sleep(50); if (bot.Player.Health > last + 400) gains++; last = bot.Player.Health; }
                     bot.Combat.Attack("Zz Weak");
                     while (bot.Player.HasTarget) { bot.Sleep(50); if (bot.Player.Health > last + 400) gains++; last = bot.Player.Health; }
                     kills++;
