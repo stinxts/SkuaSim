@@ -32,6 +32,9 @@ public sealed class TimeHookRewriter : CSharpSyntaxRewriter
     private static readonly HashSet<string> ClientFileNames = new(StringComparer.Ordinal)
         { "ClientFileSources", "Skua.Core.Models.ClientFileSources", "global::Skua.Core.Models.ClientFileSources" };
 
+    private static readonly HashSet<string> GcNames = new(StringComparer.Ordinal)
+        { "GC", "System.GC", "global::System.GC" };
+
     public int RewriteCount { get; private set; }
 
     public static SyntaxTree Rewrite(SyntaxTree tree, out int rewrites)
@@ -49,7 +52,8 @@ public sealed class TimeHookRewriter : CSharpSyntaxRewriter
             var target = member.Expression.ToString();
             var name = member.Name.Identifier.ValueText;
             if ((name == "Sleep" && ThreadNames.Contains(target)) || (name is "Delay" or "Run" or "WaitAll" or "WaitAny" && TaskNames.Contains(target)) ||
-                (name == "GetFolderPath" && EnvironmentNames.Contains(target)))
+                (name == "GetFolderPath" && EnvironmentNames.Contains(target)) ||
+                (name is "Collect" or "WaitForPendingFinalizers" && GcNames.Contains(target)))
             {
                 RewriteCount++;
                 var newArgs = (ArgumentListSyntax)Visit(node.ArgumentList)!;

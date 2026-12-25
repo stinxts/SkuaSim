@@ -636,6 +636,7 @@ public sealed partial class SimWorld
         {
             var result = new List<WantedItem>();
             var addedIds = new HashSet<int>();
+            var questItems = new Dictionary<string, ItemInfo>(StringComparer.OrdinalIgnoreCase);
 
             // 1. Active quest requirements are always primary farm targets. The quest the script accepted last comes
             // first (it is what the script is working on); quests the character already had from the scenario follow,
@@ -647,6 +648,7 @@ public sealed partial class SimWorld
                 foreach (var req in quest.Requirements)
                 {
                     var info = _ctx.Catalog.FindItem(req.ID) ?? InfoOf(req);
+                    questItems.TryAdd(req.Name.Trim(), info);
                     var have = Quantity(req.Temp ? TempInventory : Inventory, req.Name, req.ID);
                     if (have < req.Quantity && addedIds.Add(info.ID))
                         result.Add(new WantedItem(info, req.Quantity));
@@ -662,7 +664,9 @@ public sealed partial class SimWorld
                     continue;
                 int? id = key.StartsWith('#') && int.TryParse(key[1..], out var parsed) ? parsed : null;
                 var name = id.HasValue ? null : key;
-                var known = (id.HasValue ? _ctx.Catalog.FindItem(id.Value) : null) ?? _ctx.Catalog.FindItem(name);
+                // Quests have items of the same name with other IDs (675 of 13,688 names in QuestData.json of 2026-11): the script means that of
+                // the quest it is doing. Another item of the name would count for the script and never complete the quest.
+                var known = (id.HasValue ? _ctx.Catalog.FindItem(id.Value) : null) ?? (name != null ? questItems.GetValueOrDefault(name) : null) ?? _ctx.Catalog.FindItem(name);
 
                 var isPickupRegistered = (name != null && PickupNames.Contains(name))
                                          || (id.HasValue && PickupIds.Contains(id.Value))
@@ -673,6 +677,9 @@ public sealed partial class SimWorld
 
                 var info = known ?? ResolveItem(name, id, !q.FromInventory);
                 if (string.Equals(info.Category, "Class", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                // A temporary quest item only drops while one of its quests is active, as for the captured drops.
+                if (info.Temp && _ctx.Catalog.QuestsRequiringTempItem(info.ID) is { Count: > 0 } itsQuests && !itsQuests.Overlaps(ActiveQuests))
                     continue;
 
                 var have = Quantity(info.Temp ? TempInventory : Inventory, info.Name, info.ID);
@@ -1793,7 +1800,6 @@ public sealed partial class SimWorld
             {
                 Trace.Synthesize($"nodrop:{monster.Name.ToLowerInvariant()}:{id}",
                     $"'{wanted.Info.Name}' was captured dropping from {string.Join(", ", sources.Select(s => s.Name).Distinct().Take(3))}, not from '{monster.Name}': no drop synthesized.");
-                NoteDropRate(monster, wanted.Info.Name, new("drop rate", Knowledge.Weak, Data.DataEvidence.Collector, 0, "never seen dropping from it, only from others"));
                 continue;
             }
 
@@ -1909,7 +1915,11 @@ public sealed partial class SimWorld
                 return;
             }
 
-            var wanted = CurrentlyFarmedItems().FirstOrDefault();
+            // A quest that needs drops and a map item: the drops are those the script names where it kills on this map.
+            var candidates = CurrentlyFarmedItems();
+            var asked = ActiveQuests.SelectMany(q => LoadedQuests.TryGetValue(q, out var quest) ? quest.Requirements : []).Select(r => r.ID).ToHashSet();
+            var wanted = candidates.FirstOrDefault(w => asked.Contains(w.Info.ID) && !_ctx.IsHunted(MapName, w.Info.Name))
+                         ?? candidates.FirstOrDefault(w => asked.Contains(w.Info.ID)) ?? candidates.FirstOrDefault();
             if (wanted != null)
             {
                 Trace.Synthesize($"mapitem:{MapName}:{mapItemId}", $"Map item {mapItemId} on '{MapName}' has no captured data: assumed to give '{wanted.Info.Name}' (the item the script is looking for).");

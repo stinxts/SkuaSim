@@ -387,11 +387,15 @@ public sealed class SimulationRunner
                 ctx.ScriptMonsterHints[normMap] = list = new List<(string Cell, string MonsterName)>();
             foreach (var singleMon in hint.MonsterName.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                if (singleMon != "*" && !list.Any(x => string.Equals(x.MonsterName, singleMon, StringComparison.OrdinalIgnoreCase)))
+                // A kill call fights in the cell it names, so the monster has to stand in each of them; a hunt finds it anywhere.
+                if (singleMon != "*" && !list.Any(x => string.Equals(x.MonsterName, singleMon, StringComparison.OrdinalIgnoreCase) &&
+                                                       (hint.AnyCell || string.Equals(x.Cell, hint.Cell, StringComparison.OrdinalIgnoreCase))))
                     list.Add((hint.Cell, singleMon));
             }
         }
 
+        foreach (var (map, item) in compileResult.Units.SelectMany(u => u.HuntedItems))
+            ctx.AddHuntedItem(map, item);
         foreach (var shopHint in compileResult.Units.SelectMany(u => u.ShopHints))
         {
             if (!ctx.ScriptShopHints.TryGetValue(shopHint.ShopId, out var items))
@@ -577,6 +581,7 @@ public sealed class SimulationRunner
             TimelineEvents = ctx.Record.FileEvents,
             TimelineCut = ctx.Record.FileCut,
             NeverEnds = outcome == SimulationOutcome.Stalled ? ctx.NeverEnds : null,
+            StuckOn = outcome == SimulationOutcome.Stalled ? ctx.StuckOn : null,
             CutByRealTime = cutByRealTime ?? clock.CutByRealTime,
             TotalApiCalls = trace.TotalApiCalls,
             Kills = ctx.World.Kills,
@@ -777,6 +782,7 @@ public sealed class SimulationRunner
                     config.MultipleOptions[memberName] = list = new List<IOption>();
                 if (!list.Contains(opt))
                     list.Add(opt);
+                opt.Category = memberName.Replace('_', ' '); // as Skua's loader (ScriptManager.LoadScriptConfig); the merge scripts look for "Generic"
             }
 
             if (!config.OptionValues.ContainsKey(opt))

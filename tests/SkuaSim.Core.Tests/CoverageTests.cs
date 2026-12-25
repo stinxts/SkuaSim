@@ -31,6 +31,7 @@ internal static class CoverageTests
         TestCoverage(installation, dir);
         TestLedger();
         TestConfidence(runner, dir);
+        TestUncapturedQuest(runner, dir);
         TestSuite(runner, dir);
     }
 
@@ -75,7 +76,11 @@ internal static class CoverageTests
         File.WriteAllText(Path.Combine(dir, "gamedata.json"), JsonConvert.SerializeObject(Database(shared: false)));
         File.WriteAllText(Path.Combine(dir, GameDataContributions.FolderName, "tester.json"), JsonConvert.SerializeObject(Database(shared: true)));
         File.WriteAllText(Path.Combine(dir, "QuestData.json"), """
-            [ { "ID": 990200, "Name": "Cov Quest", "Requirements": [], "Rewards": [ { "ItemID": 990013, "sName": "Cov Reward", "iStk": 1, "iQty": 1, "bTemp": false } ], "AcceptRequirements": [] } ]
+            [ { "ID": 990200, "Name": "Cov Quest", "Requirements": [], "Rewards": [ { "ItemID": 990013, "sName": "Cov Reward", "iStk": 1, "iQty": 1, "bTemp": false } ], "AcceptRequirements": [] },
+              { "ID": 990201, "Name": "Cov First", "Requirements": [ { "ItemID": 990021, "sName": "Cov Mark", "iStk": 2, "iQty": 2, "bTemp": "1" } ], "Rewards": [], "AcceptRequirements": [] },
+              { "ID": 990202, "Name": "Cov Second", "Requirements": [
+                { "ItemID": 990024, "sName": "Cov Fang", "iStk": 1, "iQty": 1, "bTemp": "1" }, { "ItemID": 990023, "sName": "Cov Key", "iStk": 1, "iQty": 1, "bTemp": "1" },
+                { "ItemID": 990022, "sName": "Cov Mark", "iStk": 2, "iQty": 2, "bTemp": "1" } ], "Rewards": [], "AcceptRequirements": [] } ]
             """);
         File.WriteAllText(Path.Combine(dir, "scenario.json"), """
             {
@@ -109,6 +114,7 @@ internal static class CoverageTests
         Script("Broken", "this does not compile");
         Script("Lost", """bot.Map.Join("covnever"); while (!bot.ShouldExit) bot.Sleep(1000);""");
         Script("Army", "WaitForArmy();", "void WaitForArmy() { }");
+        Script("Sync", "EquipClassSync();", "void EquipClassSync() { }");
         Script("Field", "", "private readonly int _x = int.Parse(\"x\");");
         File.WriteAllText(Path.Combine(dir, "scripts", "Library.cs"), "public class Library { }");
     }
@@ -278,6 +284,81 @@ internal static class CoverageTests
         Console.WriteLine("   OK: the shares of a run add up to its time and kills, and name the least known things");
     }
 
+    // ---------------------------------------------------------------- what stopped most scripts
+
+    /// <summary>
+    /// A quest on a map nobody captured: the monster stands in every cell a kill call names, a map item gives what the script does not hunt
+    /// there, and of two quest items of one name the script gets that of its active quest, and none before it accepts the quest.
+    /// </summary>
+    private static void TestUncapturedQuest(SimulationRunner runner, string dir)
+    {
+        var script = Path.Combine(dir, "CovQuest.cs");
+        File.WriteAllText(script, """
+            using System;
+            using System.Collections.Generic;
+            using Skua.Core.Interfaces;
+            using Skua.Core.Options;
+
+            public class CovQuest
+            {
+                private IScriptInterface Bot => IScriptInterface.Instance;
+                public string OptionsStorage = "CovQuest";
+                public string[] MultiOptions = { "Generic", "Select_Some" };
+                public List<IOption> Generic = new() { new Option<bool>("one", "One", "a text", false) };
+                public List<IOption> Select_Some = new() { new Option<bool>("two", "Two", "a text", false) };
+
+                public void ScriptMain(IScriptInterface bot)
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    foreach (var name in MultiOptions)
+                        bot.Log("category: " + bot.Config!.MultipleOptions[name][0].Category);
+                    bot.Quests.EnsureLoad(990201);
+                    bot.Map.Join("covvoid");
+                    KillMonster("covvoid", "r2", "Left", "Cov Bat", "Cov Mark", 2, 4);
+                    bot.Log("before the quest: " + bot.TempInv.Contains("Cov Mark"));
+                    bot.Quests.EnsureAccept(990202);
+                    bot.Map.GetMapItem(7);
+                    KillMonster("covvoid", "r3", "Left", "Cov Bat", "Cov Mark", 2, 100);
+                    KillMonster("covvoid", "r2", "Left", "Cov Bat", "Cov Fang", 1, 100);
+                }
+
+                private void KillMonster(string map, string cell, string pad, string monster, string item, int quant, int most)
+                {
+                    Bot.Map.Jump(cell, pad);
+                    for (var i = 0; i < most && !Bot.ShouldExit && !Bot.TempInv.Contains(item, quant); i++)
+                        Bot.Kill.Monster(monster);
+                }
+
+                // A library also hunts an item of this name somewhere else.
+                private void HuntMonster(string map, string monster, string item) { }
+                private void Elsewhere() => HuntMonster("covother", "Cov Rat", "Cov Key");
+            }
+            """);
+        SimulationReport Go(string path) => runner.Run(new SimulationRunOptions { ScriptPath = path, Scenario = Scenario.Load(Path.Combine(dir, "scenario.json")), GameDataPath = Path.Combine(dir, "gamedata.json"), QuestDataPath = Path.Combine(dir, "QuestData.json") });
+        var report = Go(script);
+        var logs = report.ScriptLogs.Select(l => l.Text).ToList();
+        var got = string.Join(", ", report.FinalState.TempInventory.OrderBy(i => i.Id).Select(i => $"{i.Id} x{i.Quantity}"));
+        Assert(report.Outcome == SimulationOutcome.Completed && got == "990022 x2, 990023 x1, 990024 x1", $"{report.Outcome} ({report.StopReason}): {got}");
+        Assert(logs.Any(l => l.EndsWith("before the quest: False")) && logs.Any(l => l.EndsWith("category: Generic")) && logs.Any(l => l.EndsWith("category: Select Some")), string.Join("; ", logs));
+
+        var waits = Path.Combine(dir, "CovWaits.cs");
+        File.WriteAllText(waits, """
+            using Skua.Core.Interfaces;
+
+            public class CovWaits
+            {
+                public void ScriptMain(IScriptInterface bot)
+                {
+                    while (!bot.ShouldExit && !bot.TempInv.Contains("Cov Nothing", 3))
+                        bot.Sleep(1000);
+                }
+            }
+            """);
+        Assert(SkuaSim.Core.Experiments.ExperimentRun.CauseOf(Go(waits)) is var cause && cause.StartsWith("stuck: the script waits for item [Cov Nothing]"), cause);
+        Console.WriteLine("   OK: quests on a map nobody captured can be done, and a stuck run says what it waits for");
+    }
+
     // ---------------------------------------------------------------- all scripts
 
     private static void TestSuite(SimulationRunner runner, string dir)
@@ -297,7 +378,7 @@ internal static class CoverageTests
         var expected = new Dictionary<string, ScriptClass>
         {
             ["Army.cs"] = ScriptClass.SeveralAccounts, ["Broken.cs"] = ScriptClass.CompileError, ["Done.cs"] = ScriptClass.Finished, ["Field.cs"] = ScriptClass.ScriptError, ["Idle.cs"] = ScriptClass.Stuck,
-            ["Library.cs"] = ScriptClass.NoScript, ["Lost.cs"] = ScriptClass.MissingData, ["Stopped.cs"] = ScriptClass.Finished, ["Sub/Working.cs"] = ScriptClass.StillWorking,
+            ["Library.cs"] = ScriptClass.NoScript, ["Lost.cs"] = ScriptClass.MissingData, ["Stopped.cs"] = ScriptClass.Finished, ["Sync.cs"] = ScriptClass.SeveralAccounts, ["Sub/Working.cs"] = ScriptClass.StillWorking,
             ["Throws1.cs"] = ScriptClass.ScriptError, ["Throws2.cs"] = ScriptClass.ScriptError
         };
         Assert(classes.Count == expected.Count && expected.All(e => classes[e.Key] == e.Value), string.Join("\n", first));

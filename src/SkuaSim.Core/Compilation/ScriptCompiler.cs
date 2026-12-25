@@ -16,7 +16,7 @@ public sealed record CompileDiagnostic(string File, int Line, int Column, string
     public override string ToString() => $"{Path.GetFileName(File)}({Line},{Column}): {Id}: {Message}";
 }
 
-public sealed record SynthesizedMonsterHint(string Map, string Cell, string MonsterName);
+public sealed record SynthesizedMonsterHint(string Map, string Cell, string MonsterName, bool AnyCell = false);
 public sealed record SynthesizedShopHint(int ShopId, string ItemName);
 
 /// <summary>
@@ -34,6 +34,8 @@ public sealed class CompiledUnit
     public IReadOnlyList<string> ScriptMainClasses { get; init; } = Array.Empty<string>();
     public IReadOnlyList<SynthesizedMonsterHint> MonsterHints { get; init; } = Array.Empty<SynthesizedMonsterHint>();
     public IReadOnlyList<SynthesizedShopHint> ShopHints { get; init; } = Array.Empty<SynthesizedShopHint>();
+    /// <summary>Items the file kills monsters for, each with its map (empty when the call does not name it).</summary>
+    public IReadOnlyList<(string Map, string Item)> HuntedItems { get; init; } = [];
 }
 
 public sealed class ScriptCompileResult
@@ -333,7 +335,7 @@ public sealed class ScriptCompiler
             .Distinct()
             .ToList();
 
-        var (monsterHints, shopHints) = ExtractAstHints(tree.GetRoot());
+        var (monsterHints, shopHints, huntedItems) = ExtractAstHints(tree.GetRoot());
 
         return new UnitBuild
         {
@@ -349,15 +351,17 @@ public sealed class ScriptCompiler
                 TimeHookRewrites = rewrites,
                 ScriptMainClasses = scriptMainClasses,
                 MonsterHints = monsterHints,
-                ShopHints = shopHints
+                ShopHints = shopHints,
+                HuntedItems = huntedItems
             }
         };
     }
 
-    private static (List<SynthesizedMonsterHint> Monsters, List<SynthesizedShopHint> Shops) ExtractAstHints(SyntaxNode root)
+    private static (List<SynthesizedMonsterHint> Monsters, List<SynthesizedShopHint> Shops, List<(string Map, string Item)> HuntedItems) ExtractAstHints(SyntaxNode root)
     {
         var monsters = new List<SynthesizedMonsterHint>();
         var shops = new List<SynthesizedShopHint>();
+        var hunted = new List<(string, string)>();
         foreach (var inv in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
         {
             var methodName = inv.Expression switch
@@ -370,6 +374,8 @@ public sealed class ScriptCompiler
                 continue;
 
             var args = inv.ArgumentList.Arguments;
+            if (methodName is "KillMonster" or "HuntMonster" && GetArgument(args, methodName == "KillMonster" ? 4 : 2, "item") is { } itemExpr && GetStringLiteral(itemExpr) is { Length: > 0 } item)
+                hunted.Add(((GetStringLiteral(args[0].Expression) ?? "").Trim(), item.Trim()));
             if (methodName == "KillQuest" && args.Count >= 3)
             {
                 // CoreStory.KillQuest(int QuestID, string MapName, string MonsterName | string[] MonsterNames, ...)
@@ -378,7 +384,7 @@ public sealed class ScriptCompiler
                 var map = mapExpr == null ? null : GetStringLiteral(mapExpr);
                 var names = monExpr == null ? new List<string>() : GetStringLiterals(monExpr);
                 if (!string.IsNullOrWhiteSpace(map) && names.Count > 0)
-                    monsters.Add(new SynthesizedMonsterHint(map.Trim(), "r1", string.Join("|", names.Select(n => n.Trim()))));
+                    monsters.Add(new SynthesizedMonsterHint(map.Trim(), "r1", string.Join("|", names.Select(n => n.Trim())), AnyCell: true));
             }
             else if (methodName == "KillMonster" && args.Count >= 4)
             {
@@ -393,7 +399,7 @@ public sealed class ScriptCompiler
                 var map = GetStringLiteral(args[0].Expression);
                 var mon = GetStringLiteral(args[1].Expression);
                 if (!string.IsNullOrWhiteSpace(map) && !string.IsNullOrWhiteSpace(mon))
-                    monsters.Add(new SynthesizedMonsterHint(map.Trim(), "r1", mon.Trim()));
+                    monsters.Add(new SynthesizedMonsterHint(map.Trim(), "r1", mon.Trim(), AnyCell: true));
             }
             else if (methodName == "BuyItem" && args.Count >= 3)
             {
@@ -403,7 +409,7 @@ public sealed class ScriptCompiler
                     shops.Add(new SynthesizedShopHint(shopId.Value, itemName.Trim()));
             }
         }
-        return (monsters, shops);
+        return (monsters, shops, hunted);
     }
 
     internal static string? GetStringLiteral(ExpressionSyntax expr) =>

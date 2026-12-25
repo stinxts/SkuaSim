@@ -42,6 +42,8 @@ public sealed partial class SimulationReport
     /// <summary>For a stalled run: why the Skua call it was in could never end, when that is known. Not part of the report JSON (the warnings say it).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? NeverEnds { get; init; }
+    /// <summary>What a run without progress was at when it was stopped, by the record; null when the record names nothing.</summary>
+    public string? StuckOn { get; init; }
     public long TotalApiCalls { get; init; }
     public int Kills { get; init; }
     public int Deaths { get; init; }

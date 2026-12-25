@@ -210,7 +210,7 @@ public sealed class ScriptSuite(SimulationRunner runner, ScriptSuiteOptions opti
         return r.Outcome switch
         {
             SimulationOutcome.Completed => (ScriptClass.Finished, null),
-            SimulationOutcome.StoppedByScript => (ScriptClass.Finished, "stopped itself"),
+            SimulationOutcome.StoppedByScript => (ScriptClass.Finished, r.ScriptLogs.LastOrDefault(l => !l.Text.Contains("(StopBot)", StringComparison.Ordinal)) is { } said ? "stopped itself after: " + ExperimentRun.FirstLine(said.Text) : "stopped itself"),
             SimulationOutcome.CompileError => (ScriptClass.CompileError, cause),
             SimulationOutcome.LimitReached => (ScriptClass.StillWorking, null),
             _ when MissingFor(r) is { } missing => (ScriptClass.MissingData, missing),

@@ -257,6 +257,27 @@ public sealed partial class RunRecorder
 
     internal IReadOnlyList<RunIncident> Incidents => _incidents;
 
+    private const int DyingAgain = 3;
+
+    /// <summary>
+    /// What holds a run that made no progress since <paramref name="since"/>: the monster that keeps killing the character, else the item or
+    /// the monster the script waits for. Null when the record names neither.
+    /// </summary>
+    internal string? StuckOn(long since)
+    {
+        lock (_gate)
+        {
+            if (_incidents.Where(i => i.Kind == "death" && i.LastMs > since && i.Count >= DyingAgain).MaxBy(i => i.Count) is { } killer)
+                return $"the character dies again and again ({killer.Cause})";
+            if (_owner is not { } at)
+                return null;
+            var quest = at.Quest is { } key ? $" for quest {_ctx.World.QuestLabel(key)}" : "";
+            return at.Item is { } item ? $"the script waits for item [{item}]{quest} on map '{at.Map}'"
+                : at.Monster is { } monster ? $"the script waits for monster [{monster}]{quest} on map '{at.Map}'"
+                : null;
+        }
+    }
+
     // ---------------------------------------------------------------- the end
 
     /// <summary>

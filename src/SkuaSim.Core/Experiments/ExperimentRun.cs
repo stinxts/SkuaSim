@@ -54,7 +54,7 @@ public sealed partial class ExperimentRun
         {
             SimulationOutcome.CompileError => "does not compile: " + r.CompileErrors.FirstOrDefault(),
             SimulationOutcome.ScriptException => "exception: " + FirstLine(r.LedToIt.FirstOrDefault(i => i.Kind == nameof(SimulationOutcome.ScriptException))?.Cause ?? r.ExceptionText ?? r.StopReason ?? "unknown"),
-            SimulationOutcome.Stalled => "stuck: " + (r.NeverEnds ?? $"no progress on map '{r.FinalState.Map}', cell '{r.FinalState.Cell}'" + (RepeatedCall().Match(r.StopReason ?? "") is { Success: true } m ? $", repeating {m.Groups[1].Value}" : "")),
+            SimulationOutcome.Stalled => "stuck: " + (r.NeverEnds ?? r.StuckOn ?? $"no progress on map '{r.FinalState.Map}', cell '{r.FinalState.Cell}'" + (RepeatedCall().Match(r.StopReason ?? "") is { Success: true } m ? $", repeating {m.Groups[1].Value}" : "")),
             SimulationOutcome.LimitReached => FirstLine(r.StopReason ?? "limit reached"),
             _ when assert != null => $"assert failed: {assert.Description}",
             _ => $"ended as {r.Outcome}" + (r.StopReason is { Length: > 0 } reason ? $": {FirstLine(reason)}" : "")

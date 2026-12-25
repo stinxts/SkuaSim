@@ -160,7 +160,8 @@ public sealed class ScriptUseReader
     /// goes on only when the others are there.
     /// </summary>
     private static bool WaitsForAccounts(string method) =>
-        method.StartsWith("WaitForArmy", StringComparison.OrdinalIgnoreCase) || method.StartsWith("WaitForParty", StringComparison.OrdinalIgnoreCase) ||
+        method.Contains("WaitForArmy", StringComparison.OrdinalIgnoreCase) || method.Contains("WaitForParty", StringComparison.OrdinalIgnoreCase) ||
+        method.EndsWith("ClassSync", StringComparison.OrdinalIgnoreCase) ||
         method.Equals("waitForSignal", StringComparison.OrdinalIgnoreCase) || method.Equals("doForAll", StringComparison.OrdinalIgnoreCase);
 
     // ---------------------------------------------------------------- one file
