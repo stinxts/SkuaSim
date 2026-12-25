@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <!-- Loaded from the Skua install at run time, like SkuaSim.Core does. CodeAnalysis: source scan in WorldLockTests. -->
+    <Reference Include="Skua.Core.Models"><HintPath>$(VibeSkuaDir)\Skua.Core.Models.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Newtonsoft.Json"><HintPath>$(VibeSkuaDir)\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Microsoft.CodeAnalysis"><HintPath>$(VibeSkuaDir)\Microsoft.CodeAnalysis.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Microsoft.CodeAnalysis.CSharp"><HintPath>$(VibeSkuaDir)\Microsoft.CodeAnalysis.CSharp.dll</HintPath><Private>false</Private></Reference>

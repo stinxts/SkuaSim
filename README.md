@@ -103,7 +103,7 @@ Runs silently inside Skua or VibeSkua on a non-blocking background `Channel<Acti
   - **Consumable & Server Boosts (`Bot.Boosts`):** `2x` XP, Class Points, Gold, Reputation, and Server boost multipliers, plus the AE calendar's server boosts by virtual date (`boosts.aeCalendarServerBoosts`).
 - **Server Warnings & Fault Injection:**
   - Actions the AQW server refuses are refused in the simulator too, and the script receives the server's real message (texts captured by the collector) through `Bot.Events.ExtensionPacketReceived`, so listeners such as CoreBots' `MapIsMemberLocked` run: member-only / unavailable / event-locked joins, purchases without gold, AC or bag space, pickups of items in the bank or at a full stack. Scenario `world.memberOnlyMaps`, `world.unavailableMaps`, `world.eventLockedMaps`; the report lists every message sent.
-  - Scenario `faults`: deterministic server faults to test a script's recovery — `buyDesync`, `questDesync`, `slowDown`, `tooSoonAfterCombat`, `disconnect`, `joinFail`, `dropDrought` — triggered by the Nth occurrence of an action (`buy`, `sell`, `turnIn`, `accept`, `join`, `pickup`, `loadShop`, `kill`, `any`), optionally on one `target` and after a virtual minute. Example: [`scenarios/joinlegion_faults_lv100.json`](scenarios/joinlegion_faults_lv100.json).
+  - Scenario `faults`: deterministic server faults to test a script's recovery — `buyDesync`, `questDesync`, `slowDown`, `tooSoonAfterCombat`, `disconnect`, `joinFail`, `dropDrought` — triggered by the Nth occurrence of an action (`buy`, `sell`, `turnIn`, `accept`, `join`, `pickup`, `loadShop`, `kill`, `any`), optionally on one `target` and after a virtual minute. `Map.Join` tries up to `JoinMapTries` (3) times as Skua does and every try counts as an occurrence of `join`: for a join that really fails, name 3 occurrences in a row in `nth` or set `botOptions.JoinMapTries` to 1. Example: [`scenarios/joinlegion_faults_lv100.json`](scenarios/joinlegion_faults_lv100.json).
   - Scenario `asserts`: expected results checked when the run ends, so a bug scenario becomes a regression test. Checks: `outcome`, `item` (`in`: any/inventory/bank/temp/house), `questTurnIns`, `questCompleted`, `level`, `gold`, `coins`, `classRank`, `factionRank`, `kills`, `drops`, `deaths`, `virtualMinutes`, `map`, `mapVisited`, `serverMessage`, `scriptLog`, `warning`, `injectedFaults`, `synthesized`, `synthesizedMaps`, `unimplemented`; numbers use `min` / `max` / `exactly` (`gained: true` compares the change since the start). Without bounds, problem counts (deaths, synthesized, unimplemented) mean "none" and other counts "at least one"; an invalid assert fails, so a typo never passes. Results go to the report ("Scenario Assertions"), the UI status bar and Errors & Diagnostics, and the CLI exit code. Assert behavior, not values that change with the live `gamedata.json` (virtual time, kill counts on maps still being collected). Examples: [`scenarios/sandsea_rep_lv100.json`](scenarios/sandsea_rep_lv100.json), [`scenarios/shaman_rankup_lv100.json`](scenarios/shaman_rankup_lv100.json), [`scenarios/joinlegion_faults_lv100.json`](scenarios/joinlegion_faults_lv100.json):
     ```json
     "script": "Farm/REP/SandseaREP.cs",
@@ -254,6 +254,25 @@ dotnet run --project src\SkuaSim.Cli\SkuaSim.Cli.csproj -- calendar-update
 dotnet run --project src\SkuaSim.Cli\SkuaSim.Cli.csproj -- run "Farm/GoldFarm.cs" --start-date 2026-11-20T20:00:00Z --ae-calendar
 ```
 Script paths are relative to the VibeSkua `Scripts\` folder (`%APPDATA%\VibeSkua\Scripts`) or absolute.
+
+### CoreBots settings (CBO)
+
+By default a simulated CoreBots script finds no CBO file and runs with CoreBots' own defaults. To run it with your settings, give the run a CBO file (it is only read), or write the file's own keys in the scenario; keys in `cbo` win over the file:
+
+```json
+"cboFile": "my_cbo.txt",
+"cbo": { "SoloClassSelect": "ArchPaladin", "SoloModeSelect": "Base", "FarmClassSelect": "Legion Revenant", "FarmEquipCheck": false }
+```
+
+```powershell
+dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --cbo "%APPDATA%\VibeSkua\options\CBO_Storage(<name>).txt"
+```
+
+In the UI, use the "CoreBots Settings (CBO)" section of the scenario editor (**Load CBO...**). The file name (it holds the account name) is never written to reports, traces or exported scenarios; an exported scenario holds the values. Review them before sharing: script-specific keys may hold player names.
+
+- Classes and gear named by the settings must be in the scenario's inventory or bank. Missing ones are listed under "Scenario Problems" in the report and are not added.
+- Every run gets its own temporary options folder (and `%APPDATA%` stand-in), deleted afterwards, so scripts do not read or write your Skua options. A script that expects a file there finds nothing.
+- Skua options that have no effect in SkuaSim and were changed by the script are listed in the report.
 
 ### 5. Run the Automated Test Suites
 ```powershell

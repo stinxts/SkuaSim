@@ -17,6 +17,10 @@ if (args.Length >= 2 && args[0] == CoreTests.FingerprintArg)
 if (args.Length >= 4 && args[0] == ClassSampleTests.ChildArg)
     return ClassSampleTests.RunChild(installation, args[1], args[2], args[3]);
 
+// Child-process mode used by the CoreBots settings determinism test.
+if (args.Length >= 2 && args[0] == CboTests.ChildArg)
+    return CboTests.RunChild(installation, args[1]);
+
 return CoreTests.RunAll(installation);
 
 internal static class CoreTests
@@ -174,6 +178,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "cbo") // CoreBots settings, class swaps and Skua options (114)
+            {
+                CboTests.Run(installation, tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "area") // skills that remove the area of effect only (113)
             {
                 AreaRemovalTests.Run(installation, tempDir);
@@ -256,6 +266,7 @@ internal static class CoreTests
             ClassDefenseTests.Run(installation, tempDir);
             ClassHealingTests.Run(installation, tempDir);
             AreaRemovalTests.Run(installation, tempDir);
+            CboTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
@@ -3563,7 +3574,8 @@ internal static class CoreTests
         }
         """);
 
-        SimulationReport Run() => runner.Run(new SimulationRunOptions
+        // One try by default here, so the script sees the refused join; Skua itself tries JoinMapTries (3) times.
+        SimulationReport Run(int joinTries = 1) => runner.Run(new SimulationRunOptions
         {
             ScriptPath = script,
             GameDataPath = gameDataPath,
@@ -3573,7 +3585,8 @@ internal static class CoreTests
                 Player = new PlayerSetup { Username = "Tester", Level = 50, Gold = 1000, CompleteEquipment = false, MaxHealth = 10_000, DamagePerSecond = 5_000 },
                 BotOptions = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["AutoRelogin"] = System.Text.Json.JsonDocument.Parse("true").RootElement
+                    ["AutoRelogin"] = System.Text.Json.JsonDocument.Parse("true").RootElement,
+                    ["JoinMapTries"] = System.Text.Json.JsonSerializer.SerializeToElement(joinTries)
                 },
                 Faults = new List<FaultSetup>
                 {
@@ -3604,6 +3617,9 @@ internal static class CoreTests
             $"6 faults must fire and the unknown kind must be reported: {string.Join(" / ", report.InjectedFaults)}");
         var again = Run();
         Assert(again.InjectedFaults.SequenceEqual(report.InjectedFaults), "The same scenario must inject the same faults at the same times");
+        var retried = Run(joinTries: 3);
+        Assert(retried.ScriptLogs.Any(l => l.Text.Contains("join1=zzgemmap")) && retried.InjectedFaults.Any(f => f.Contains("joinFail")),
+            $"With Skua's 3 tries one refused join must be recovered inside Map.Join: {string.Join(" / ", retried.InjectedFaults)}");
         Console.WriteLine($"   OK: {report.InjectedFaults.Count} faults fired, script effects as expected, identical on a second run");
     }
 

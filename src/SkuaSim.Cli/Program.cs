@@ -548,7 +548,7 @@ internal static class CliEntry
 
     private static int RunSimulation(string[] args, SkuaInstallation installation)
     {
-        const string usage = "Usage: skuasim run [<script.cs>] [--scenario <file.json>] [--seed <int|random>] [--max-virtual-min <num>] [--max-real-sec <num>] [--max-no-progress-min <num>] [--ping <ms>] [--kill-delay <ms>] [--start-date <utc|now>] [--ae-calendar] [--report <path.md>] [--trace <path.jsonl>] [--export-scenario <path.json>]";
+        const string usage = "Usage: skuasim run [<script.cs>] [--scenario <file.json>] [--seed <int|random>] [--max-virtual-min <num>] [--max-real-sec <num>] [--max-no-progress-min <num>] [--ping <ms>] [--kill-delay <ms>] [--start-date <utc|now>] [--ae-calendar] [--cbo <CBO_Storage file>] [--report <path.md>] [--trace <path.jsonl>] [--export-scenario <path.json>]";
         var scenarioPath = GetOption(args, "--scenario") ?? GetOption(args, "-s");
         var scenario = !string.IsNullOrEmpty(scenarioPath) ? Scenario.Load(scenarioPath) : new Scenario();
         var scriptArg = args.Length > 0 && !args[0].StartsWith('-') ? args[0] : scenario.Script;
@@ -613,6 +613,19 @@ internal static class CliEntry
         }
         if (args.Any(a => string.Equals(a, "--ae-calendar", StringComparison.OrdinalIgnoreCase)))
             scenario.Boosts.AeCalendarServerBoosts = true;
+
+        // The CoreBots settings file replaces the scenario's cboFile; the scenario's "cbo" values still win over it.
+        if (args.Any(a => string.Equals(a, "--cbo", StringComparison.OrdinalIgnoreCase)))
+        {
+            var cboPath = GetOption(args, "--cbo");
+            if (string.IsNullOrWhiteSpace(cboPath) || !File.Exists(cboPath))
+            {
+                // The name is not echoed: CBO file names hold the account name.
+                Console.Error.WriteLine("Error: --cbo needs the path of an existing CBO_Storage file.");
+                return 1;
+            }
+            scenario.CboFile = Path.GetFullPath(cboPath);
+        }
 
         var reportPath = GetOption(args, "--report") ?? GetOption(args, "-o");
         var tracePath = GetOption(args, "--trace");
@@ -1008,6 +1021,7 @@ internal static class CliEntry
         Console.WriteLine();
         Console.WriteLine("Run Options:");
         Console.WriteLine("  --scenario, -s <file.json>     Scenario JSON file describing player/world state");
+        Console.WriteLine("  --cbo <file>                   CoreBots settings file (CBO_Storage) the script reads; only read, the scenario's \"cbo\" values win");
         Console.WriteLine("  --seed <int|random>            Seed of the random rolls (drops, crits...); same seed = same run (default: 42; random draws one, shown in the report)");
         Console.WriteLine("  --max-virtual-min <minutes>    Maximum simulated virtual time in minutes (default: 360)");
         Console.WriteLine("  --max-real-sec <seconds>       Maximum wall-clock time in seconds (default: 0 = unlimited)");

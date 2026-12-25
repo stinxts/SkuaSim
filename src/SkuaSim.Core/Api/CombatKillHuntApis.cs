@@ -216,6 +216,7 @@ public sealed class KillApi : ApiBase
 public sealed class HuntApi : ApiBase
 {
     private readonly KillApi _kill;
+    private long? _lastHuntJumpMs;
 
     public HuntApi(SimContext ctx, KillApi kill) : base(ctx) => _kill = kill;
 
@@ -308,7 +309,14 @@ public sealed class HuntApi : ApiBase
         var target = all.FirstOrDefault(m => m.Alive && SimWorld.Eq(m.Cell, World.Cell))
                      ?? all.FirstOrDefault(m => m.Alive);
         if (target != null && !SimWorld.Eq(World.Cell, target.Cell))
+        {
+            // Skua.Core ScriptHunt: at least HuntDelay between two cell jumps of a hunt.
+            var wait = _lastHuntJumpMs is { } last ? Ctx.GetBotOption("HuntDelay", 1000) - (Ctx.Clock.NowMs - last) : 0;
+            if (wait > 0)
+                Sleep((int)wait);
             World.Jump(target.Cell, "Left", autoCorrect: true);
+            _lastHuntJumpMs = Ctx.Clock.NowMs;
+        }
         return target;
     }
 }

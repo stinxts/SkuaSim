@@ -485,6 +485,9 @@ communities, and the 243 dangling / 25 self-loop edges from extraction.
 ## 5. Phase 4 — Multi-client (Army), live loadouts, consumables, boss/aura scripts
 **User decision 2026-12-24: features before calibration.** The stage "skills that remove the area of effect" (§3.2 item 19) is the last calibration stage; class errors left after it are known limits.
 Order: CBO and Skua options (item 2) with live swaps (item 3), consumables (item 4), Skua's waits and ping outside the fight (§3.2 item 20), Army (items 1 and 6), boss scripts (item 5), then §6.
+**Done 2026-12-25 (Calamitas; Core test 114, `SKUASIM_CORE_ONLY=cbo`): CBO settings (scenario `cbo`/`cboFile`, `run --cbo`, UI section), Skua options that change results, live class and enhancement swaps.** `Map.Join` now tries `JoinMapTries` times and waits `ActionDelay` (800 ms) as Skua does.
+Open from it: (a) scripts can still use the real network in a run (CoreBots' `CollectData` posts to a Google form when the user consented, file downloads) and write into the real `SkuaDIR` (`OneTimeMessages.txt`, `QuestData.json` repair): block both, next small stage;
+(b) the 800 ms come on top of the simulator's own `JoinDelayMs` (1,500 ms, origin unknown): settle it in the stage on Skua's waits; (c) the Collector's `ArmyMapCaps.txt` is not visible to army scripts in a run: Army stage; (d) `AggroAllMonsters` only reaches the own cell.
 **After the features: a validation round of the whole simulator** (user, same day): new fights and script runs in the game against SkuaSim, on a new `gamedata.json` / snapshot if needed.
 **Open decision before the Army:** a clock coordinator for up to 20 clients (today one script thread drives
 `SimClock`) and per-account RNG streams so multi-client runs stay deterministic; start with 2 clients.

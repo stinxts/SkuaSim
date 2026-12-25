@@ -285,6 +285,7 @@ public sealed partial class SimWorld
             enhShopItem ??= ShopCache.FirstOrDefault(s => s.ID == shopId)?.Items
                 .FirstOrDefault(i => i.ID == shopEnhItemId || i.ShopItemID == shopEnhItemId);
 
+            var knownEnhancement = enhShopItem != null;
             int patternId = enhShopItem?.EnhancementPatternID ?? 0;
             int procId = enhShopItem?.ProcID ?? 0;
             int enhLvl = enhShopItem?.Level ?? 0;
@@ -297,6 +298,7 @@ public sealed partial class SimWorld
                 var csi = capShop.Items.FirstOrDefault(i => i.ID == shopEnhItemId || i.ShopItemID == shopEnhItemId);
                 if (csi != null)
                 {
+                    knownEnhancement = true;
                     patternId = csi.EnhancementPatternID;
                     procId = csi.ProcID;
                     enhLvl = csi.Level;
@@ -341,7 +343,9 @@ public sealed partial class SimWorld
             Gold = Math.Max(0, Gold - cost);
             target.EnhancementPatternID = Math.Max(1, patternId);
             target.EnhancementLevel = Math.Clamp(enhLvl > 0 ? enhLvl : Level, 1, Level);
-            if (procId > 0)
+            // The new enhancement replaces the old one, its proc included (CoreAdvanced expects ProcID 0 after a plain or
+            // base Forge enhancement, else it would enhance again forever). An inferred enhancement keeps the old proc.
+            if (procId > 0 || knownEnhancement)
                 target.ProcID = procId;
 
             RecalculateStats();

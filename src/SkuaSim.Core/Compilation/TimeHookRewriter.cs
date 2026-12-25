@@ -5,7 +5,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace SkuaSim.Core.Compilation;
 
 /// <summary>
-/// Rewrites real-time APIs to the simulator's virtual clock hooks (SkuaSim.Runtime.SimHooks / SimStopwatch).
+/// Rewrites real-time APIs to the simulator's virtual clock hooks (SkuaSim.Runtime.SimHooks / SimStopwatch), and the
+/// user folders scripts use to the run's private ones.
 /// Purely syntactic and line-preserving, so compiler diagnostics and stack traces keep the original line numbers.
 /// </summary>
 public sealed class TimeHookRewriter : CSharpSyntaxRewriter
@@ -28,6 +29,9 @@ public sealed class TimeHookRewriter : CSharpSyntaxRewriter
     private static readonly HashSet<string> StopwatchQualifiedNames = new(StringComparer.Ordinal)
         { "System.Diagnostics.Stopwatch", "global::System.Diagnostics.Stopwatch" };
 
+    private static readonly HashSet<string> ClientFileNames = new(StringComparer.Ordinal)
+        { "ClientFileSources", "Skua.Core.Models.ClientFileSources", "global::Skua.Core.Models.ClientFileSources" };
+
     public int RewriteCount { get; private set; }
 
     public static SyntaxTree Rewrite(SyntaxTree tree, out int rewrites)
@@ -44,7 +48,8 @@ public sealed class TimeHookRewriter : CSharpSyntaxRewriter
         {
             var target = member.Expression.ToString();
             var name = member.Name.Identifier.ValueText;
-            if ((name == "Sleep" && ThreadNames.Contains(target)) || (name is "Delay" or "Run" or "WaitAll" or "WaitAny" && TaskNames.Contains(target)))
+            if ((name == "Sleep" && ThreadNames.Contains(target)) || (name is "Delay" or "Run" or "WaitAll" or "WaitAny" && TaskNames.Contains(target)) ||
+                (name == "GetFolderPath" && EnvironmentNames.Contains(target)))
             {
                 RewriteCount++;
                 var newArgs = (ArgumentListSyntax)Visit(node.ArgumentList)!;
@@ -83,6 +88,13 @@ public sealed class TimeHookRewriter : CSharpSyntaxRewriter
     {
         var target = node.Expression.ToString();
         var name = node.Name.Identifier.ValueText;
+
+        // The run's private options folder instead of the user's (Runtime/ScriptFolders.cs).
+        if (name == "SkuaOptionsDIR" && ClientFileNames.Contains(target))
+        {
+            RewriteCount++;
+            return SyntaxFactory.ParseExpression($"{Hooks}.SkuaOptionsDIR").WithTriviaFrom(node);
+        }
 
         string? hook = null;
         if (DateTimeNames.Contains(target))

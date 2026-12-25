@@ -13,6 +13,20 @@ public abstract class ApiBase
     protected SimWorld World => Ctx.World;
     protected IScriptInterface Bot => (IScriptInterface)Ctx.Bot!;
     protected void Sleep(int ms) => Ctx.Clock.Sleep(ms);
+
+    /// <summary>Skua's retry loop of bank and house moves: up to MaximumTries attempts, ActionDelay apart.</summary>
+    protected bool Retry(Func<bool> attempt)
+    {
+        var tries = Ctx.GetBotOption("MaximumTries", 10);
+        for (var i = 0; ;)
+        {
+            if (attempt())
+                return true;
+            if (Ctx.StopRequested || ++i >= tries)
+                return false;
+            Sleep(Math.Max(0, Ctx.GetBotOption("ActionDelay", 800)));
+        }
+    }
 }
 
 /// <summary>

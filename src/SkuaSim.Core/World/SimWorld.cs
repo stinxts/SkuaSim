@@ -514,6 +514,9 @@ public sealed partial class SimWorld
             MaxStack = finalCat is "Class" or "Armor" or "Helm" or "Cape" or "Pet" ? 1 : 1000,
             Temp = tempHint ?? false,
             Category = finalCat,
+            // The scenario may say that this unknown item is an AC item (its drop must keep the flag).
+            Coins = _ctx.Scenario.Inventory.Concat(_ctx.Scenario.Bank).Concat(_ctx.Scenario.House)
+                .Any(i => i.Coins == true && string.Equals(i.Name, finalName, StringComparison.OrdinalIgnoreCase)),
             ItemGroup = InferDefaultItemGroup(finalCat),
             Source = DataSource.Synthesized
         };
@@ -1820,11 +1823,18 @@ public sealed partial class SimWorld
                 _dropTickerActive = false;
                 return false;
             }
+            // Skua.Core ScriptDrop.HandleDrops, in its order: accept all; else AC drops, then reject all, else the pickup
+            // lists and RejectElse. With AcceptACDrops on (Skua's default) an AC drop is never rejected.
+            var acceptAll = _ctx.GetBotOption("AcceptAllDrops", false);
+            var acceptAc = _ctx.GetBotOption("AcceptACDrops", true);
+            var rejectAll = _ctx.GetBotOption("RejectAllDrops", false);
             foreach (var drop in DropStack.ToList())
             {
-                if (PickupNames.Contains(drop.Name) || PickupIds.Contains(drop.ID))
+                if (acceptAll || (acceptAc && drop.Coins))
                     Pickup(drop.Name, drop.ID);
-                else if (RejectElse)
+                else if (!rejectAll && (PickupNames.Contains(drop.Name) || PickupIds.Contains(drop.ID)))
+                    Pickup(drop.Name, drop.ID);
+                else if (rejectAll || RejectElse)
                     Reject(drop.Name, drop.ID);
             }
             return true;
@@ -2140,6 +2150,10 @@ public sealed partial class SimWorld
             QuestTurnIns[id] = QuestTurnIns.GetValueOrDefault(id) + 1;
             Trace.World($"Completed quest {id} ({q.Name}) (+{questGold} gold, +{questXp} xp).");
         }
+        // Bot.Lite.ReacceptQuest is the client's "Reaccept Quest After Turn-In" (Game.as, ccqr): accept it again unless it
+        // is a one-time quest; AcceptQuest refuses it when its requirements are not met.
+        if (_ctx.GetLiteFlag("ReacceptQuest") && !q.Once)
+            AcceptQuest(id, log: false);
         _ctx.RaiseEvent("QuestTurnedIn", id);
         return true;
     }

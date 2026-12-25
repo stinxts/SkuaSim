@@ -30,6 +30,9 @@ public sealed partial class SimWorld
                             $"(virtual time {endUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC). Based on: {baseName}.";
             s.StartDate = new DateTime(endUtc.Ticks - endUtc.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
             s.StartAtCurrentTime = false;
+            // CoreBots settings are exported as values: a CBO file path holds the account name.
+            s.Cbo = _ctx.CboLines is { } cboLines ? CboSettings.ToMap(cboLines) : s.Cbo;
+            s.CboFile = null;
 
             var p = s.Player;
             p.Level = Level;

@@ -35,8 +35,8 @@ public sealed class OptionsApi : ApiBase, IPropertyDefaults, IProxyAware
         ["DisableCollisions"] = true,
         ["DisableDeathAds"] = true,
         ["DisableFX"] = true,
-        ["MaximumTries"] = 20,
-        ["ActionDelay"] = 700,
+        ["MaximumTries"] = 10, // Skua.Core ScriptOption: "_maximumTries = 10"
+        ["ActionDelay"] = 800, // Skua.Core ScriptOption: "_actionDelay = 800"
         ["GuildColor"] = 0,
         ["HidePlayers"] = false,
         ["HuntBuffer"] = 1,
@@ -85,9 +85,45 @@ public sealed class OptionsApi : ApiBase, IPropertyDefaults, IProxyAware
         Ctx.OptionsState = state;
         foreach (var (k, v) in Ctx.Scenario.BotOptions)
         {
-            var targetType = Defaults.TryGetValue(k, out var d) && d != null ? d.GetType() : typeof(string);
-            state.Values[k] = SimContext.ConvertJson(v, targetType);
+            var name = Defaults.Keys.FirstOrDefault(n => string.Equals(n, k, StringComparison.OrdinalIgnoreCase)) ?? k;
+            var targetType = Defaults.TryGetValue(name, out var d) && d != null ? d.GetType() : typeof(string);
+            state.Values[name] = SimContext.ConvertJson(v, targetType);
         }
+        if (Value("AggroMonsters") || Value("AggroAllMonsters"))
+            World.StartAggroOptions();
+    }
+
+    private bool Value(string name) => _state?.Values.TryGetValue(name, out var v) == true ? v is true : Defaults[name] is true;
+
+    private void Store(string name, object value)
+    {
+        if (_state != null)
+            _state.Values[name] = value;
+    }
+
+    // Skua.Core ScriptOption: turning one of the two on turns the other off.
+    public bool AcceptAllDrops
+    {
+        get => Value("AcceptAllDrops");
+        set { Store("AcceptAllDrops", value); if (value) Store("RejectAllDrops", false); }
+    }
+
+    public bool RejectAllDrops
+    {
+        get => Value("RejectAllDrops");
+        set { Store("RejectAllDrops", value); if (value) Store("AcceptAllDrops", false); }
+    }
+
+    public bool AggroMonsters
+    {
+        get => Value("AggroMonsters");
+        set { Store("AggroMonsters", value); if (value) World.StartAggroOptions(); }
+    }
+
+    public bool AggroAllMonsters
+    {
+        get => Value("AggroAllMonsters");
+        set { Store("AggroAllMonsters", value); if (value) World.StartAggroOptions(); }
     }
 
     public ImmutableDictionary<string, Func<object>> OptionDictionary => ImmutableDictionary<string, Func<object>>.Empty;
@@ -793,11 +829,16 @@ public sealed class UltraBossHelperApi : ApiBase
     public bool ShouldUseSkill(IScriptTargetAuras targetAuras, Dictionary<string, Func<float, bool>> conditions) => true;
 }
 
-public sealed class LiteApi : ApiBase, IPropertyDefaults
+public sealed class LiteApi : ApiBase, IPropertyDefaults, IProxyAware
 {
     private readonly Dictionary<string, object?> _values = new(StringComparer.OrdinalIgnoreCase);
 
     public LiteApi(SimContext ctx) : base(ctx) { }
+
+    public void Attach(object proxy, ProxyState state) => Ctx.LiteState = state;
+
+    /// <summary>Values set through <see cref="Set"/> (property sets are kept by the proxy).</summary>
+    public IReadOnlyDictionary<string, object?> SetValues => _values;
 
     public bool TryGetDefault(string propertyName, out object? value)
     {

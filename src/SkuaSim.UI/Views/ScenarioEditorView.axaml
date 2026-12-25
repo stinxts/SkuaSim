@@ -376,6 +376,42 @@
                     <!-- 4. Quest Pets & Unlock Items (accept requirements from QuestData) -->
                     <Border Classes="Card">
                         <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                <TextBlock Text="CoreBots Settings (CBO)" Classes="SectionTitle" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Content="Load CBO..." Command="{Binding LoadCboCommand}"
+                                        ToolTip.Tip="Read a CBO_Storage file of CoreBots. Only its values are kept in the scenario." />
+                                <Button Grid.Column="2" Content="Clear" Command="{Binding ClearCboCommand}" />
+                            </Grid>
+                            <TextBlock Text="{Binding CboInfo}" Classes="MetricLabel" TextWrapping="Wrap" />
+                            <ItemsControl ItemsSource="{Binding CboSlots}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:CboSlotRow">
+                                        <Grid ColumnDefinitions="52,*,110" ColumnSpacing="6" Margin="0,2">
+                                            <TextBlock Text="{Binding Name}" Classes="MetricValue" VerticalAlignment="Center" />
+                                            <TextBox Grid.Column="1" Text="{Binding ClassName}" PlaceholderText="Class (CoreBots default: Generic)" />
+                                            <ComboBox Grid.Column="2" ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" HorizontalAlignment="Stretch" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <ItemsControl ItemsSource="{Binding CboFlags}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:CboFlagRow">
+                                        <CheckBox Content="{Binding Label}" IsChecked="{Binding Value}" IsThreeState="True" Margin="0,0,12,0"
+                                                  ToolTip.Tip="Checked: True. Unchecked: False. Middle: not set, CoreBots' default." />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="Card">
+                        <StackPanel Spacing="8">
                             <TextBlock Text="Quest Pets &amp; Unlock Items" Classes="SectionTitle" />
                             <TextBlock Text="{Binding UnlockCatalogInfo}" Classes="MetricLabel" TextWrapping="Wrap" />
                             <TextBox Text="{Binding UnlockSearchText}"

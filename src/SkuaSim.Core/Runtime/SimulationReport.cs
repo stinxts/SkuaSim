@@ -100,6 +100,15 @@ public sealed class SimulationReport
     /// <summary>Game data the run read: "snapshot &lt;name&gt; (…)" or "live &lt;gamedata.json path&gt;".</summary>
     public string? DataInfo { get; init; }
 
+    /// <summary>The CoreBots settings of the run in one line (classes per slot), null without scenario <c>cbo</c>.</summary>
+    public string? CboInfo { get; init; }
+
+    /// <summary>Things wrong with the scenario itself, e.g. a CBO class the character does not own.</summary>
+    public List<string> ScenarioProblems { get; init; } = new();
+
+    /// <summary>Bot.Options / Bot.Lite a script set to a non-default value that SkuaSim keeps but does not act on (names only).</summary>
+    public List<string> OptionsWithoutEffect { get; init; } = new();
+
     /// <summary>AE calendar file used for server boosts (null when the scenario does not use it).</summary>
     public string? CalendarInfo { get; init; }
 
@@ -143,6 +152,8 @@ public sealed class SimulationReport
         }
         if (!string.IsNullOrEmpty(ServersInfo))
             sb.AppendLine($"- **Server List:** `{ServersInfo}`");
+        if (!string.IsNullOrEmpty(CboInfo))
+            sb.AppendLine($"- **CoreBots Settings:** `{CboInfo}`");
         sb.AppendLine($"- **Total API Calls:** `{TotalApiCalls:N0}`");
         if (!string.IsNullOrEmpty(TraceFilePath))
             sb.AppendLine($"- **Full Trace File:** `{TraceFilePath}`");
@@ -173,6 +184,21 @@ public sealed class SimulationReport
             sb.AppendLine("```text");
             sb.AppendLine(ExceptionText);
             sb.AppendLine("```");
+            sb.AppendLine();
+        }
+
+        if (ScenarioProblems.Count > 0)
+        {
+            sb.AppendLine("## Scenario Problems");
+            foreach (var problem in ScenarioProblems)
+                sb.AppendLine($"- {problem}");
+            sb.AppendLine();
+        }
+
+        if (OptionsWithoutEffect.Count > 0)
+        {
+            sb.AppendLine("## Options Without Effect in SkuaSim");
+            sb.AppendLine($"The script changed these from Skua's default; SkuaSim keeps the values and reads them back, but acts on none: {string.Join(", ", OptionsWithoutEffect)}.");
             sb.AppendLine();
         }
 
