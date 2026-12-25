@@ -183,7 +183,8 @@ internal static class PassiveRegenTests
         // --- The scenario's fixed rates win over the measured rule, resting included.
         var fixedMana = Steps(RunBody(runner, tempDir, "FixedMana", mana, p => { Bench(p); p.ManaRegenPerSecond = 0.5; p.EnforceMana = true; }), "MCOMBAT");
         Check(fixedMana.Count is >= 19 and <= 21 && fixedMana.All(s => s.Gain == 1), $"manaRegenPerSecond 0.5 gives 20 mana in 40 s and no +3: {string.Join(" ", fixedMana)}");
-        const string fixedBody = """Hurt(2000); Leave(); Bot.Player.Rest(); Watch("FIXED", 10000);""";
+        // The combat upkeep stops within 1 s after the fight; a tick in that second goes to neither of the two.
+        const string fixedBody = """Hurt(2000); Leave(); Bot.Player.Rest(); Bot.Sleep(1100); Watch("FIXED", 10000);""";
         var rate = Steps(RunBody(runner, tempDir, "FixedHp", fixedBody, p => p.RegenPercentPerSecond = 1), "FIXED");
         Check(rate.Count is 9 or 10 && rate.All(s => s.Gain == 36), $"regenPercentPerSecond 1 gives 1 % per second, not 15 %: {string.Join(" ", rate)}");
         Check(Steps(RunBody(runner, tempDir, "ZeroHp", fixedBody, p => p.RegenPercentPerSecond = 0), "FIXED").Count == 0, "regenPercentPerSecond 0: HP never comes back");
