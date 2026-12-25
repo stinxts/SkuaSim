@@ -106,10 +106,17 @@ Out of the plan: perfecting each class's DPS (only if stage 7 shows that it chan
 | Before 1: consumables, run isolation | Done 2026-12-25 (Core tests 115, 116) |
 | Before 1: Skua's waits, wiki item data | Done 2026-12-25 (Core tests 117, 118) |
 | 1 | Done 2026-12-25 (Core test 119) |
-| 5, Collector part | Built 2026-12-25 (Collector 1.18.0, Collector test 47): fight recordings; 1.18.1 (test 48) follows a slot whose monster changes kind (`spcs`) |
+| 5, Collector part | Built 2026-12-25 (Collector 1.18.0, Collector test 47): fight recordings; 1.18.1 (test 48) follows a slot whose monster changes kind (`spcs`) and keeps the quests of a drop that Skua's event told first (test 49) |
 | 2 | Done 2026-12-25 (Core tests 120, 121) |
 | 3 | In work (MoonLord: coverage, confidence, all scripts; Calamitas: packet archives) |
 | 4, 5, 6, 7, 8 | Planned |
+
+Repair of `gamedata.json` still to do, in one migration, once every client runs Collector 1.18.1:
+- `chaoswar`: MonIDs 1193/1194 and 1195/1196 hold mixed counts.
+- 500 drops of quest items lack the quest mark. Mark only the 357 whose quest came from a packet, that no map item gives, that the monster's
+  official list does not contradict, and whose drops do not exceed the kills with the quest active. For 270 of the 414 records with a packet origin,
+  that origin is known only by comparison with the backup from before the v2 migration (`gamedata.pre-v2-manual-20261120-173107.json`): build a fixed list from it.
+  Leave the other 143 alone: being in a quest's requirements is no proof ("Evolution of Awe" drops without its quest).
 
 Open points kept from before: a second elixir or tonic adds up today, and no wiki page tells whether it replaces the first; Skua's join fails
 in 92 of 209 logged joins on this PC, about 10 s each, and the simulator does not imitate that on its own; the relogin default differs from Skua
