@@ -1,0 +1,60 @@
+# Army (multi-client) design — stage 4 of PLAN.md, approved with the plan on 2026-12-25
+
+Goal: run one army script on 2 to 20 simulated accounts at once, with the same result for the same script, scenario and seed.
+A run with one account must stay exactly as it is today.
+
+## What real army scripts need (read in VibeSkua's `Scripts\Army` and `Scripts\Ultras`)
+- The players' names come from script options (`player1`..`player20`, `CoreArmyLite.Players`).
+- Meeting: `WaitForParty` joins a map and looks at `Bot.Map.PlayerNames` once a second; after 30 s it starts `Butler` for a missing player.
+- Messages between clients are files: logs in the Skua options folder (`ArmyLogging`), and `*.sync` files (`WaitForArmy`, `ResolveSyncPath`).
+- Goto, party and aggro go out as raw packets (`gp`, `aggroMon`, `cmd ... goto`).
+
+## Design
+
+### 1. One clock, one script at a time
+All accounts share one `SimClock`. Each account's script thread takes its turn like today's background flows (`SimClock.Flows.cs`):
+it runs until it sleeps, then the earliest wake-up goes next, ties in account order. No two scripts ever run at the same moment, so
+results repeat. The cost: 20 accounts take about 20 times the real time of one.
+
+### 2. One world per account, shared rooms
+`SimWorld` (about 12,000 lines) keeps one player. What accounts share moves into a room object: map name, room number, monsters, their
+HP, aggro, auras, respawn, and who is there. Two accounts in the same map and room number get the same object.
+Rejected: one `SimWorld` with many players. It would touch nearly every line and put the single-account results at risk.
+
+### 3. Rules of a shared room
+- Every account that hit the monster gets the kill; the drop is rolled once per kill for the whole room (user's rule, confirmed by the
+  Relic test). Only accounts with the quest active get its quest items.
+- Rooms have the captured player limit; a full room refuses the join.
+- Damage taken: the monster's own attack chain, aimed by aggro. Who gets hit when several have aggro is not known yet: first look in the
+  captured data and the wiki, else report the assumption.
+- Buffs and heals for other players come with the boss script stage; until then a party skill acts on its owner only and is reported.
+
+### 4. Random numbers
+Each account has its own streams, seeded from seed + account number + domain. Account 1 uses today's seeds. A room has its own drop
+and monster streams, so what one account does outside the room does not change the luck inside it.
+
+### 5. Files and script state
+- The accounts of a run share one private options folder and one overlay (as clients on one PC do); each has its own CBO file.
+- Each account loads its own copy of the script, so static fields are not shared. `IScriptInterface.Instance` is switched with the turn.
+
+### 6. Scenario, CLI and UI
+- `accounts[]`: name, class, gear, inventory, quests, options, CBO, optional start delay. Missing fields come from the main player.
+- `player1`..`player20` are filled in from the accounts unless the scenario sets them.
+- Report: one summary for the army (kills per minute of the room, items in total) and one short section per account.
+- UI: an Army Overview tab, last.
+
+## Stages
+| Stage | Content | Done when |
+|---|---|---|
+| A1 | Shared clock, turns, per-account streams, files and script copies; 2 accounts in separate rooms | one account byte-identical to today; two runs with 2 accounts identical |
+| A2 | Shared rooms: monsters, aggro, kill credit, one drop roll, room limit, player lists | 2 to 7 accounts in one room; compared with the Relic test |
+| A3 | Goto, party, aggro packets, sync files, Butler | real scripts run to the end: `ArmyLeveling`, `ArmySpiritOrbs`, `ArmyFarmVoidAuras` |
+| A4 | Scenario editor, Army Overview, up to 20 accounts | a 20-account run finishes, its real time is written down |
+
+Check against reality: the Relic of Chaos army test (7 clients, rooms of 3, 4 and 6, three rounds). It is the only real army data. It is
+used to check the result, not to calibrate it, and solo data stays free of it.
+
+## Risks
+- The room split (A2) touches combat. `class-accuracy` single and farm must stay byte-identical after every stage.
+- A script that blocks outside the simulator falls back to the reported 2 s detach, as today; that run is then not repeatable.
+- Army kills will be off where a class strongly buffs others, until the boss script stage.
