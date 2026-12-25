@@ -1027,8 +1027,8 @@ internal static class CliEntry
         Console.WriteLine("  --max-real-sec <seconds>       Maximum wall-clock time in seconds (default: 0 = unlimited)");
         Console.WriteLine("  --max-no-progress-min <min>    Stop as Stalled after this many virtual minutes without player");
         Console.WriteLine("                                 progress (default: 60, 0 = disabled)");
-        Console.WriteLine("  --ping <ms>                    Network round trip in fights (0-5000). Not set: none simulated, captured classes keep the pace");
-        Console.WriteLine("                                 of the testers' connections; any number replaces their ping, so 0 is faster than not set");
+        Console.WriteLine("  --ping <ms>                    Network round trip in and outside fights (0-5000). Not set: none simulated, captured classes keep the pace");
+        Console.WriteLine("                                 of the testers' connections; any number replaces their ping, so 0 is faster in fights than not set");
         Console.WriteLine($"  --kill-delay <ms>              Time without attacks after the target dies (0-{SkuaSim.Core.World.SimWorld.MaxKillDelayMs}). Not set: {SkuaSim.Core.World.SimWorld.DefaultKillDelayMs}, calibrated to the game's kills per minute; 0 = off");
         Console.WriteLine("  --start-date <utc|now>         Virtual start time, e.g. 2026-11-20T19:00:00Z, or now for the PC clock (default: 2026-01-01T12:00Z);");
         Console.WriteLine("                                 drives day of week and daily/weekly resets (00:00 US Eastern, weekly on Friday)");

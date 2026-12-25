@@ -224,7 +224,8 @@ internal static class ClassFarmAccuracyTests
         var most = 20_000 / steady.IntervalMs + 1;
         Assert(Math.Abs(steady.Autos - most) <= 1, $"One target: a hit per {steady.IntervalMs:0} ms, got {steady.Autos}");
         var switching = Fight("SwingSwitch", "for (int i = 0; i < 50; i++) { bot.Combat.CancelTarget(); bot.Combat.Attack(1 + i % 15); bot.Sleep(400); }");
-        var jumping = Fight("SwingJump", "for (int i = 0; i < 50; i++) { bot.Map.Jump(i % 2 == 0 ? \"r2\" : \"r1\", \"Left\"); bot.Combat.Attack(i % 2 == 0 ? \"Pole\" : \"Post\"); bot.Sleep(400); }");
+        // ActionDelay 0: with Skua's 800 ms after each jump the loop would last 60 s instead of 20.
+        var jumping = Fight("SwingJump", "bot.Options.ActionDelay = 0; for (int i = 0; i < 50; i++) { bot.Map.Jump(i % 2 == 0 ? \"r2\" : \"r1\", \"Left\"); bot.Combat.Attack(i % 2 == 0 ? \"Pole\" : \"Post\"); bot.Sleep(400); }");
         var killing = Fight("SwingKill", "for (int i = 0; i < 200; i++) { if (!bot.Player.HasTarget) { var m = bot.Monsters.CurrentAvailableMonsters.FirstOrDefault(x => x.HP > 0); if (m != null) bot.Combat.Attack(m.MapID); } bot.Sleep(100); }", hp: 1);
         foreach (var (what, fight) in new[] { ("cancelled targets", switching), ("jumps", jumping), ("kills", killing) })
             Assert(fight.Autos <= most && fight.Autos >= 0.6 * most, $"Target changes by {what}: at most {most:0.0} auto attacks in 20 s, got {fight.Autos}");
@@ -236,8 +237,9 @@ internal static class ClassFarmAccuracyTests
         // At once after a long pause and with a new class; and a skill turns it on again while its cooldown still runs.
         var pause = Fight("SwingPause", "bot.Combat.Attack(1); bot.Sleep(50); bot.Combat.CancelTarget(); bot.Sleep(10000); bot.Combat.Attack(2); bot.Sleep(50);");
         Assert(pause.Autos == 2, $"After a long pause the first hit comes at once: {pause.Autos} hits");
-        var fresh = Fight("SwingClass", "bot.Combat.Attack(1); bot.Sleep(50); bot.Inventory.EquipItem(772); bot.Combat.CancelTarget(); bot.Combat.Attack(2); bot.Sleep(50);");
-        var same = Fight("SwingSame", "bot.Combat.Attack(1); bot.Sleep(50); bot.Combat.CancelTarget(); bot.Combat.Attack(2); bot.Sleep(50);");
+        // Out of combat first: Skua waits up to 5 s for that before it equips.
+        var fresh = Fight("SwingClass", "bot.Options.ActionDelay = 0; bot.Combat.Attack(1); bot.Sleep(50); bot.Map.Jump(\"r1\", \"Left\"); bot.Inventory.EquipItem(772); bot.Combat.Attack(2); bot.Sleep(50);");
+        var same = Fight("SwingSame", "bot.Options.ActionDelay = 0; bot.Combat.Attack(1); bot.Sleep(50); bot.Map.Jump(\"r1\", \"Left\"); bot.Combat.Attack(2); bot.Sleep(50);");
         Assert(fresh.Autos == 2 && same.Autos == 1, $"A new class starts with no cooldown ({fresh.Autos} hits), the same one does not ({same.Autos})");
         var skill = Fight("SwingSkill", "bot.Combat.Attack(1); bot.Sleep(50); bot.Combat.CancelAutoAttack(); bot.Combat.CancelTarget(); bot.Combat.SelectMonster(2); bot.Skills.UseSkill(1); bot.Sleep(20000);");
         Assert(Math.Abs(skill.Autos - most) <= 1, $"A skill on a new target turns the auto attack on when its cooldown ends: {skill.Autos} hits");

@@ -21,6 +21,10 @@ if (args.Length >= 4 && args[0] == ClassSampleTests.ChildArg)
 if (args.Length >= 2 && args[0] == CboTests.ChildArg)
     return CboTests.RunChild(installation, args[1]);
 
+// Child-process mode used by the determinism test of the waits.
+if (args.Length >= 2 && args[0] == WaitsTests.ChildArg)
+    return WaitsTests.RunChild(installation, args[1]);
+
 // Child-process mode used by the consumables determinism test.
 if (args.Length >= 2 && args[0] == ConsumableTests.ChildArg)
     return ConsumableTests.RunChild(installation, args[1]);
@@ -200,6 +204,21 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "waits") // Skua's own waits and the ping outside the fight (117), with the older tests that depend on them
+            {
+                WaitsTests.Run(installation, tempDir);
+                TestServerWarnings(runner, tempDir);
+                TestInjectedFaults(runner, tempDir);
+                TestScenarioAssertions(runner, tempDir);
+                TestRestRules(runner, tempDir);
+                TestWaitTimeoutsArePolls(runner, tempDir);
+                CombatExitTests.Run(runner, tempDir);
+                TestQuestPetsAndUnlockItems(runner, tempDir);
+                TestBackgroundTaskDeterminism(runner, tempDir);
+                WorldLockTests.Run();
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "area") // skills that remove the area of effect only (113)
             {
                 AreaRemovalTests.Run(installation, tempDir);
@@ -285,6 +304,7 @@ internal static class CoreTests
             CboTests.Run(installation, tempDir);
             ConsumableTests.Run(installation, tempDir);
             IsolationTests.Run(installation, tempDir);
+            WaitsTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
@@ -3592,8 +3612,8 @@ internal static class CoreTests
         }
         """);
 
-        // One try by default here, so the script sees the refused join; Skua itself tries JoinMapTries (3) times.
-        SimulationReport Run(int joinTries = 1) => runner.Run(new SimulationRunOptions
+        // One attempt by default here, so the script sees the refused join. Skua counts "++i < JoinMapTries": 2 is one attempt, its default 3 is two.
+        SimulationReport Run(int joinTries = 2) => runner.Run(new SimulationRunOptions
         {
             ScriptPath = script,
             GameDataPath = gameDataPath,
@@ -3604,6 +3624,7 @@ internal static class CoreTests
                 BotOptions = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["AutoRelogin"] = System.Text.Json.JsonDocument.Parse("true").RootElement,
+                    ["ReloginTryDelay"] = System.Text.Json.JsonSerializer.SerializeToElement(6000), // longer than Skua's own waits of the failed join (3.6 s)
                     ["JoinMapTries"] = System.Text.Json.JsonSerializer.SerializeToElement(joinTries)
                 },
                 Faults = new List<FaultSetup>

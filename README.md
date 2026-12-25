@@ -145,7 +145,8 @@ Terminal interface for scripting and automated regression runs: `db-stats`, `com
 | `--max-virtual-min <min>` | Virtual time limit (scenario default `360`; `0` = unlimited) |
 | `--max-real-sec <sec>` | Wall-clock limit (default `0` = unlimited) |
 | `--max-no-progress-min <min>` | Stop as Stalled after this long without progress (default `60`; `0` = off) |
-| `--ping <ms>` | Network round trip in fights, 0-5000. Not set (default): none simulated, captured classes keep the pace of the testers' connections. Any number replaces their ping, so `0` is faster than not set |
+| `--ping <ms>` | Network round trip, 0-5000: for the actions in a fight and for the answers outside it (joins, turn-ins, shops, equipping, bank, drops). Not set (default): none simulated, captured classes keep the pace of the testers' connections. Any number replaces their ping, so `0` is faster in fights than not set |
+| `world.joinDelayMs` (scenario) | From the join packet until the map is loaded, default 1400 (measured on 117 real joins). Skua's own waits after a join (two `ActionDelay`) come on top, so `Bot.Map.Join` takes about 3 s. With `--ping`, 310 ms of it are replaced by the ping |
 | `--start-date <utc\|now>` | Virtual start, e.g. `2026-11-20T19:00:00Z`, or `now` for the PC clock (default `2026-01-01T12:00Z`); the report prints the resolved start to reproduce a `now` run |
 | `--ae-calendar` | Apply the AE calendar's server boosts for the virtual date |
 | `--calendar <path>` | Calendar file (default `ae_calendar.json` next to `gamedata.json`) |

@@ -75,7 +75,7 @@ public sealed class CombatApi : ApiBase
 }
 
 /// <summary>The items a <c>ForItems</c> call of Kill or Hunt farms: added to the pickup list first, then picked up and counted.</summary>
-internal sealed class RequiredItems
+internal sealed class RequiredItems : IDisposable
 {
     private readonly SimWorld _world;
     private readonly List<(string Name, int Quantity, bool Temp)> _items;
@@ -91,16 +91,19 @@ internal sealed class RequiredItems
             _world.NoteItemQuery(name, null, quantity, temp);
             if (!temp)
                 lock (_world.Sync)
+                {
                     _world.PickupNames.Add(name);
+                    _world.PickupAtOnce.Add(name);
+                }
         }
     }
 
-    /// <summary>Asks for the drops of the kill just made (ScriptKill.ItemDropped picks them up in the same moment).</summary>
-    public void RequestPickups()
+    public void Dispose()
     {
-        foreach (var (name, _, temp) in _items)
-            if (!temp)
-                _world.RequestPickup(name, null);
+        lock (_world.Sync)
+            foreach (var (name, _, temp) in _items)
+                if (!temp)
+                    _world.PickupAtOnce.Remove(name);
     }
 
     public bool PickupsPending()
@@ -174,7 +177,7 @@ public sealed class KillApi : ApiBase
     public void ForItems(IEnumerable<string> names, IEnumerable<string> items, IEnumerable<int> quantities, IEnumerable<bool> tempItems)
     {
         var nameList = names.ToList();
-        var required = new RequiredItems(World, items, quantities, tempItems);
+        using var required = new RequiredItems(World, items, quantities, tempItems);
 
         foreach (var n in nameList)
             World.EnsureRequestedMonster(n);
@@ -201,7 +204,6 @@ public sealed class KillApi : ApiBase
                 continue;
             }
             KillOne(target, null);
-            required.RequestPickups();
             Sleep(ActionDelayMs);
         }
     }
@@ -302,7 +304,7 @@ public sealed class HuntApi : ApiBase
     public void ForItems(IEnumerable<string> names, IEnumerable<string> items, IEnumerable<int> quantities, IEnumerable<bool> tempItems)
     {
         var nameList = names.ToList();
-        var required = new RequiredItems(World, items, quantities, tempItems);
+        using var required = new RequiredItems(World, items, quantities, tempItems);
 
         foreach (var n in nameList)
             World.EnsureRequestedMonster(n);
@@ -322,7 +324,6 @@ public sealed class HuntApi : ApiBase
                 continue;
             }
             HuntDown(mon, () => World.MonstersInCell().FirstOrDefault(m => m.Alive && SimWorld.Eq(m.Name, mon.Name)), null);
-            required.RequestPickups();
             Until(() => NotPlaying || !required.PickupsPending(), 10, Waits.WAIT_SLEEP);
         }
     }

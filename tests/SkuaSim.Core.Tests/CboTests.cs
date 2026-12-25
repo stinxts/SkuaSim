@@ -343,7 +343,8 @@ internal static class CboTests
         Assert(Value(normal, "combatBefore=") == "combatBefore=False" && Value(normal, "combatAggro=") == "combatAggro=True hurt=True" && Value(normal, "combatAfter=") == "combatAfter=False", "AggroMonsters:\n" + log);
         Assert(Value(normal, "token=") == "token=1 rock=0 waiting=Plain Rock", "AcceptACDrops (on by default) takes the AC drop only:\n" + log);
         Assert(Value(normal, "reaccepted=") == "reaccepted=False" && Value(normal, "reacceptedLite=") == "reacceptedLite=True", "Bot.Lite.ReacceptQuest:\n" + log);
-        Assert(Value(normal, "refused=") != "refused=vipmap" && normal.ServerMessages.Values.Sum() >= 4, $"JoinMapTries 4: four refused attempts ({normal.ServerMessages.Values.Sum()})");
+        // Three, not four: ScriptMap._Join counts "++i < JoinMapTries", so the last try is never made.
+        Assert(Value(normal, "refused=") != "refused=vipmap" && normal.ServerMessages.Values.Sum() == 3, $"JoinMapTries 4: three refused attempts ({normal.ServerMessages.Values.Sum()})");
         var hunt = long.Parse(Value(normal, "huntMs=")["huntMs=".Length..]);
         Assert(hunt >= 25_000, $"HuntDelay 30 s holds the second jump ({hunt} ms)");
         Assert(normal.OptionsWithoutEffect.SequenceEqual(new[] { "Bot.Lite.UntargetDead", "Bot.Options.LagKiller", "Bot.Options.WalkSpeed" }),

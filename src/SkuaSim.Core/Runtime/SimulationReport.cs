@@ -228,7 +228,7 @@ public sealed class SimulationReport
             sb.AppendLine($"| Monster data: {quantity.Key} | {string.Join("; ", quantity.Select(l => $"{l.Source}: {Names(l.Monsters)}"))} |");
         sb.AppendLine(FinalState.PingMs is { } ping
             ? $"| Network ping | {ping} ms round trip; {(FinalState.CapturePingMs is { } captured ? $"{captured} ms taken out of the captured attack pace ({FinalState.CapturePingSource})" : "ping of the captured attack pace not known, none taken out")}; " +
-              $"{FinalState.ActionsSent:N0} actions sent, {FinalState.ActionsTooLate:N0} arrived after the monster's death |"
+              $"{FinalState.ActionsSent:N0} actions sent, {FinalState.ActionsTooLate:N0} arrived after the monster's death; answers outside the fight come one round trip later |"
             : "| Network ping | not set (captured classes keep the pace they were captured with) |");
         sb.AppendLine($"| Kill delay | {(FinalState.KillDelayMs == 0 ? "off" : $"{FinalState.KillDelayMs} ms without attacks or cooldown progress after the player's target dies (calibrated, not captured)")} |");
         if (FinalState.AuraTicks > 0)

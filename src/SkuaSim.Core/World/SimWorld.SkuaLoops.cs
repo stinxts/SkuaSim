@@ -8,6 +8,9 @@ public sealed partial class SimWorld
 {
     private const int LoopPollMs = 100; // ScriptWait.WAIT_SLEEP
 
+    /// <summary>Items a running Kill.ForItem or Hunt.ForItem picks up in the moment they drop (ScriptKill.ItemDropped). One entry per call.</summary>
+    public List<string> PickupAtOnce { get; } = new();
+
     private bool _dropLoopActive;
     private int _questLoop;
     private bool _questLoopActive;

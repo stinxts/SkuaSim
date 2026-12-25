@@ -1746,7 +1746,7 @@ public sealed partial class SimWorld
         Trace.World($"Drop: {info.Name} x{quantity} waiting for pickup [{source}]");
         _ctx.RaiseEvent("ItemDropped", NewItemBase(info, quantity), false, quantity);
 
-        if (_ctx.GetBotOption("AcceptAllDrops", false))
+        if (PickupAtOnce.Contains(info.Name, StringComparer.OrdinalIgnoreCase) || _ctx.GetBotOption("AcceptAllDrops", false))
             RequestPickup(info.Name, info.ID);
     }
 
