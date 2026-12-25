@@ -108,9 +108,17 @@ internal static class IsolationTests
                     Try("dns", () => Dns.GetHostEntry(Dns.GetHostName()));
                     Try("dns-static", () => GetHostAddresses("example.invalid"));
                     Try("ping", () => new Ping().Send("127.0.0.1"));
-                    Try("process-url", () => Process.Start("explorer", Url));
-                    Try("process-info", () => Process.Start(new ProcessStartInfo("cmd.exe", "/c echo x > \"MARKER\"") { CreateNoWindow = true }));
-                    Try("process-instance", () => { var p = new Process(); p.StartInfo.FileName = "cmd.exe"; p.StartInfo.Arguments = "/c echo x > \"MARKER\""; p.Start(); });
+                    var info = new ProcessStartInfo("cmd.exe", "/c echo x > \"MARKER\"") { CreateNoWindow = true };
+                    var process = new Process { StartInfo = info };
+                    Process none = null;
+                    Func<string, Process> byName = Process.Start;
+                    Func<ProcessStartInfo, Process> byInfo = Process.Start;
+                    Func<bool> instance = process.Start;
+                    bot.Log($"static={Process.Start("explorer", Url) == null} info={Process.Start(info) == null} named={Process.Start(fileName: "msiexec", arguments: Url) == null}");
+                    bot.Log($"instance={process.Start()} conditional={process?.Start()} null={none?.Start() == null}");
+                    bot.Log($"delegate={byName("notepad.exe") == null}/{byInfo(info) == null}/{instance()}");
+                    Skua.Core.Interfaces.IProcessService service = new Skua.Core.Services.ProcessStartService(null, null);
+                    Try("service", () => { service.OpenLink(Url); service?.OpenVSC(); Action<string> open = service.OpenLink; open(Url); });
                     Try("xml", () => System.Xml.Linq.XDocument.Load(Url));
                     bot.Log($"online={NetworkInterface.GetIsNetworkAvailable()}");
                 }
@@ -124,7 +132,9 @@ internal static class IsolationTests
             Thread.Sleep(300);
             Assert(!listener.Pending() && udp.Available == 0, "Nothing reached the local listeners:\n" + log);
             Assert(!File.Exists(marker), "No program was started");
-            Assert(!log.Contains("reached"), "Every call is refused:\n" + log);
+            Assert(log.Replace("service: reached", "").IndexOf("reached", StringComparison.Ordinal) < 0, "Every network call is refused:\n" + log);
+            foreach (var expected in new[] { "static=True info=True named=True", "instance=False conditional=False null=True", "delegate=True/True/False", "service: reached" })
+                Assert(log.Contains(expected), $"Nothing is started and nothing is thrown ('{expected}'):\n{log}");
             foreach (var (name, type) in new[]
                      {
                          ("static", "HttpRequestException"), ("new", "HttpRequestException"), ("handler", "HttpRequestException"), ("alias", "HttpRequestException"),
@@ -132,7 +142,7 @@ internal static class IsolationTests
                          ("webclient", "WebException"), ("webclient-target", "WebException"), ("webclient-sub", "WebException"), ("webrequest", "WebException"),
                          ("tcp-ctor", "SocketException"), ("tcp", "SocketException"), ("tcp-async", "SocketException"), ("tcp-conditional", "SocketException"),
                          ("socket", "SocketException"), ("udp", "SocketException"), ("dns", "SocketException"), ("dns-static", "SocketException"),
-                         ("ping", "PingException"), ("process-url", "Win32Exception"), ("process-info", "Win32Exception"), ("process-instance", "Win32Exception"),
+                         ("ping", "PingException"),
                          ("xml", "WebException")
                      })
                 Assert(log.Contains($"{name}: {type}"), $"{name} fails with {type}:\n{log}");
@@ -144,7 +154,8 @@ internal static class IsolationTests
             foreach (var expected in new[]
                      {
                          "HttpClient GET 127.0.0.1", "HttpClient POST 127.0.0.1", "WebClient 127.0.0.1", "WebRequest.Create 127.0.0.1", "TcpClient.Connect 127.0.0.1",
-                         "Dns.GetHostEntry this computer", "Dns.GetHostAddresses example.invalid", "Process.Start explorer", "Process.Start cmd.exe"
+                         "Dns.GetHostEntry this computer", "Dns.GetHostAddresses example.invalid", "Process.Start explorer", "Process.Start cmd.exe", "Process.Start msiexec", "Process.Start notepad.exe", "ProcessStartService.OpenLink 127.0.0.1",
+                         "ProcessStartService.OpenVSC"
                      })
                 Assert(calls.Contains(expected), $"Listed '{expected}': {listed}");
             foreach (var text in new[] { listed, report.ToMarkdown(), report.ToJson() })
@@ -154,7 +165,7 @@ internal static class IsolationTests
 
             var again = RunScript(runner, script);
             Assert(Logs(again) == log && again.BlockedNetworkCalls.SequenceEqual(calls) && again.VirtualDuration == report.VirtualDuration, "Two runs are identical");
-            Console.WriteLine($"   OK: 26 network paths refused with no connection ({calls.Count} listed), two runs identical, {(DateTime.UtcNow - started).TotalSeconds:F0}s");
+            Console.WriteLine($"   OK: network paths refused with no connection, nothing started ({calls.Count} listed), two runs identical, {(DateTime.UtcNow - started).TotalSeconds:F0}s");
         }
         finally
         {

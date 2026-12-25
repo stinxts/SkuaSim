@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
@@ -6,7 +5,9 @@ using System.Net.Mail;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Security;
 using System.Text.RegularExpressions;
+using Skua.Core.Interfaces;
 
 namespace SkuaSim.Runtime;
 
@@ -290,7 +291,6 @@ public static class SimNet
         var socket = new SocketException((int)SocketError.HostNotFound);
         Exception error = api.Split('.', ' ')[0] switch
         {
-            "Process" => new Win32Exception(2, "SkuaSim: a simulated run starts no program and opens no address."),
             "WebRequest" or "WebClient" => new WebException(Offline, socket, WebExceptionStatus.NameResolutionFailure, null),
             "Ping" => new PingException(Offline, socket),
             "SmtpClient" => new SmtpException(Offline, socket),
@@ -310,7 +310,7 @@ public static class SimNet
 
     private static readonly Regex HostName = new(@"^[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*$", RegexOptions.CultureInvariant);
 
-    private static string Host(object? operand)
+    internal static string Host(object? operand)
     {
         var host = operand switch
         {
@@ -320,7 +320,6 @@ public static class SimNet
             IPAddress address => address.ToString(),
             WebRequest request => request.RequestUri.Host,
             ProcessStartInfo info => Program(info.FileName),
-            Process process => Program(process.StartInfo.FileName),
             string text => Uri.TryCreate(text, UriKind.Absolute, out var parsed) && parsed.Host.Length > 0 ? parsed.Host : Program(text),
             _ => ""
         };
@@ -344,6 +343,48 @@ public static class SimNet
             return new HttpRequestException(Offline, new SocketException((int)SocketError.HostNotFound));
         }
     }
+}
+
+/// <summary>
+/// A simulated run starts no program and opens no link. Nothing is thrown, as a PC without internet would not throw:
+/// "Process.Start" returns null (false on an instance) and Skua's process service does nothing. Each is listed once.
+/// </summary>
+public static class SimProcess
+{
+    public static Process? Start(ProcessStartInfo startInfo) => Nothing("Process.Start", startInfo);
+    public static Process? Start(string fileName) => Nothing("Process.Start", fileName);
+    public static Process? Start(string fileName, string arguments) => Nothing("Process.Start", fileName);
+    public static Process? Start(string fileName, IEnumerable<string> arguments) => Nothing("Process.Start", fileName);
+    public static Process? Start(string fileName, string userName, SecureString password, string domain) => Nothing("Process.Start", fileName);
+    public static Process? Start(string fileName, string arguments, string userName, SecureString password, string domain) => Nothing("Process.Start", fileName);
+
+    /// <summary>Stands in for the receiver of an instance "Start()".</summary>
+    public static UnstartedProcess? Instance(Process? process) => process == null ? null : new UnstartedProcess(process);
+
+    /// <summary>Stands in for Skua's ProcessStartService when one of its methods is used.</summary>
+    public static UnstartedService? Service(IProcessService? service) => service == null ? null : new UnstartedService();
+
+    internal static Process? Nothing(string api, object? target)
+    {
+        SimHooks.Sandbox?.Block(api, SimNet.Host(target));
+        return null;
+    }
+}
+
+public sealed class UnstartedProcess(Process process)
+{
+    public bool Start()
+    {
+        SimProcess.Nothing("Process.Start", process.StartInfo);
+        return false;
+    }
+}
+
+public sealed class UnstartedService
+{
+    public void OpenLink(string link) => SimProcess.Nothing("ProcessStartService.OpenLink", link);
+    public void OpenVSC() => SimProcess.Nothing("ProcessStartService.OpenVSC", null);
+    public void OpenVSC(string path) => SimProcess.Nothing("ProcessStartService.OpenVSC", null);
 }
 
 /// <summary>Base class of a script's own HttpClient subclass.</summary>

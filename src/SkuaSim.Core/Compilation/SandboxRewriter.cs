@@ -15,6 +15,7 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
     private const string Net = "global::SkuaSim.Runtime.SimNet";
     private const string Files = "global::SkuaSim.Runtime.SimFiles";
     private const string Listing = "global::SkuaSim.Runtime.SimDirectory";
+    private const string Processes = "global::SkuaSim.Runtime.SimProcess";
 
     private static readonly SymbolDisplayFormat TypeFormat = SymbolDisplayFormat.FullyQualifiedFormat;
 
@@ -56,14 +57,13 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
         ["System.Net.NetworkInformation.Ping"] = new() { "Send", "SendAsync", "SendPingAsync" },
         ["System.Net.Mail.SmtpClient"] = new() { "Send", "SendAsync", "SendMailAsync" },
         ["System.Net.WebSockets.ClientWebSocket"] = new() { "ConnectAsync" },
-        ["System.Diagnostics.Process"] = new() { "Start" },
         ["Skua.Core.Utils.HttpClients"] = new(),
         ["Skua.Core.Models.Servers.ServerLatencyTester"] = new(),
         ["Skua.Core.Utils.ValidatedHttpExtensions"] = new()
     };
 
     private static readonly HashSet<string> HostParameters = new(StringComparer.OrdinalIgnoreCase)
-        { "host", "hostname", "hostNameOrAddress", "address", "addresses", "remoteEP", "endPoint", "uri", "requestUri", "requestUriString", "url", "fileName", "startInfo" };
+        { "host", "hostname", "hostNameOrAddress", "address", "addresses", "remoteEP", "endPoint", "uri", "requestUri", "requestUriString", "url" };
 
     private readonly SemanticModel _model;
     private int _rewrites;
@@ -94,6 +94,12 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
 
         if (type == "System.Net.NetworkInformation.NetworkInterface" && method.Name == "GetIsNetworkAvailable")
             return Changed(SyntaxFactory.LiteralExpression(SyntaxKind.FalseLiteralExpression).WithTriviaFrom(visited));
+
+        if (IsProcessStart(method))
+            return Changed(visited.WithExpression(SyntaxFactory.ParseExpression($"{Processes}.Start").WithTriviaFrom(visited.Expression)));
+
+        if (StandIn(method) is { } standIn)
+            return GuardReceiver(node, visited, method, standIn);
 
         if (Api(method) is { } api)
             return GuardCall(node, visited, method, api);
@@ -161,8 +167,8 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
             return Changed(cast.WithExpression(inner).WithTriviaFrom(visited));
         }
 
-        // Skua's own clients and services that reach out or start programs cannot be handed an offline handler: not built.
-        if (type is "Skua.Core.Utils.WebClient" or "Skua.Core.Services.DiscordWebhookService" or "Skua.Core.Services.ProcessStartService")
+        // Skua's own clients that reach out cannot be handed an offline handler: not built.
+        if (type is "Skua.Core.Utils.WebClient" or "Skua.Core.Services.DiscordWebhookService")
             return Changed(Call($"{Net}.Blocked<{constructor.ContainingType.ToDisplayString(TypeFormat)}>", [Text($"HttpClient ({constructor.ContainingType.Name})")])
                 .WithTriviaFrom(visited));
 
@@ -189,6 +195,8 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
             return visited;
         if (IsInfoChange(method))
             return Changed(visited.WithExpression(Call($"{Files}.Writable<{method.ContainingType.ToDisplayString(TypeFormat)}>", [visited.Expression])));
+        if (StandIn(method) is { } standIn)
+            return Changed(visited.WithExpression(Call(standIn, [visited.Expression])));
         if (Api(method) is { } api && HostArgument(call.ArgumentList, method) < 0)
             return Changed(visited.WithExpression(Call($"{Net}.Guard<{method.ContainingType.ToDisplayString(TypeFormat)}>", [Text(api), visited.Expression])));
         return visited;
@@ -239,6 +247,15 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
         // A method used as a delegate: "paths.Where(File.Exists)".
         if (symbol is not IMethodSymbol method || IsInNameof(original) || _model.GetTypeInfo(original).ConvertedType is not INamedTypeSymbol { TypeKind: TypeKind.Delegate } target)
             return visited;
+        if (IsProcessStart(method))
+            return Changed(SyntaxFactory.ParseExpression($"{Processes}.Start").WithTriviaFrom(visited));
+        if (StandIn(method) is { } standIn)
+        {
+            var receiver = visited is MemberAccessExpressionSyntax member ? member.Expression : SyntaxFactory.ThisExpression();
+            var call = SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, Call(standIn, [receiver.WithoutTrivia()]),
+                SyntaxFactory.IdentifierName(method.Name));
+            return Changed(call.WithTriviaFrom(visited));
+        }
         if (Api(method) is { } api)
             return Changed(Call($"{Net}.Blocked<{target.ToDisplayString(TypeFormat)}>", [Text(api)]).WithTriviaFrom(visited));
         var type = NameOf(method.ContainingType);
@@ -296,6 +313,17 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
             ? $"{method.ContainingType.Name}.{method.Name}"
             : null;
     }
+
+    private static bool IsProcessStart(IMethodSymbol method) =>
+        method is { IsStatic: true, Name: "Start" } && NameOf(method.ContainingType) == "System.Diagnostics.Process";
+
+    // Instance calls that would start a program: the receiver is replaced by one that starts nothing.
+    private static string? StandIn(IMethodSymbol method) => NameOf(method.ContainingType) switch
+    {
+        "System.Diagnostics.Process" when !method.IsStatic && method.Name == "Start" => $"{Processes}.Instance",
+        "Skua.Core.Services.ProcessStartService" or "Skua.Core.Interfaces.IProcessService" when method.Name is "OpenLink" or "OpenVSC" => $"{Processes}.Service",
+        _ => null
+    };
 
     private static bool IsInfoChange(IMethodSymbol method) =>
         !method.IsStatic && NameOf(method.ContainingType) is "System.IO.FileInfo" or "System.IO.DirectoryInfo" or "System.IO.FileSystemInfo" &&

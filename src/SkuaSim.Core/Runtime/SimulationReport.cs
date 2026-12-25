@@ -80,7 +80,7 @@ public sealed class SimulationReport
 
     /// <summary>Items that open quests (quest pets…) the script checked for and the character does not own.</summary>
     public List<World.MissingUnlockItem> MissingUnlockItems { get; init; } = new();
-    /// <summary>Network calls the script made and the run refused: API and host, each once.</summary>
+    /// <summary>Network calls and program starts the run refused: API and host, each once.</summary>
     public List<string> BlockedNetworkCalls { get; init; } = new();
     public Dictionary<string, long> UnimplementedCalls { get; init; } = new();
     public Dictionary<string, long> TopApiCalls { get; init; } = new();
@@ -207,7 +207,7 @@ public sealed class SimulationReport
         if (BlockedNetworkCalls.Count > 0)
         {
             sb.AppendLine("## Blocked network calls");
-            sb.AppendLine("A simulated run has no network: each of these failed as on a PC without internet.");
+            sb.AppendLine("A simulated run has no network and starts no program: network calls failed as on a PC without internet, programs and links were not opened.");
             foreach (var call in BlockedNetworkCalls)
                 sb.AppendLine($"- {call}");
             sb.AppendLine();

@@ -276,7 +276,7 @@ In the UI, use the "CoreBots Settings (CBO)" section of the scenario editor (**L
 
 ### No network, no changes to your Skua files
 
-A simulated script cannot reach the network: web requests, sockets, DNS, ping, mail and `Process.Start` fail at once, as on a PC without internet, and the report lists them under "Blocked network calls" (API and host only). Files it writes, moves or deletes in the Skua/VibeSkua folders go to a temporary copy of that run; the real files are still read. Not covered: reflection, `dynamic` objects, native code and third-party DLLs a script references, so this protects against ordinary scripts, not against hostile ones.
+A simulated script cannot reach the network: web requests, sockets, DNS, ping and mail fail at once, as on a PC without internet. No program or link is opened (`Process.Start` returns null or false, without an error). The report lists all of these under "Blocked network calls" (API and host only). Files it writes, moves or deletes in the Skua/VibeSkua folders go to a temporary copy of that run; the real files are still read. Not covered: reflection, `dynamic` objects, native code and third-party DLLs a script references, so this protects against ordinary scripts, not against hostile ones.
 
 ### 5. Run the Automated Test Suites
 ```powershell
