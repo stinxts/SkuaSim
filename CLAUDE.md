@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -70,7 +70,9 @@ dotnet run --project src\SkuaSim.UI
     auto attack loop, a non-automatic slot 0, the skill executor and the rotation loaded from Skua's
     (User)AdvancedSkills.json by `SkillRotation.cs`; a class with no known skill damage gets one class-level block).
   - Script files: a run has its own private AppData (`Runtime/ScriptFolders.cs`; `SkuaOptionsDIR` and `GetFolderPath(ApplicationData)` are rewritten to it), where the scenario's `cbo`/`cboFile` (`Scenarios/CboSettings.cs`)
-    becomes `CBO_Storage(<user>).txt`. Never let a run read or write the user's options folder. `SkuaDIR` is not redirected yet. Which Skua options have an effect: `Api/OptionEffects.cs`.
+    becomes `CBO_Storage(<user>).txt`. Never let a run read or write the user's options folder. Which Skua options have an effect: `Api/OptionEffects.cs`.
+    Scripts are also cut off from the network, from starting programs and from writing into the Skua folders (`Compilation/SandboxRewriter.cs`, `Runtime/RunSandbox.cs`: private overlay per run, refused calls listed in the report).
+  - Consumables: `Data/UsableItems.cs` (what an item does, by rules, never a list of names) and `World/SimWorld.Consumables.cs` (slot 5). An unknown effect is reported, never guessed.
   - `Scenarios/` — scenario JSON model + real AQW boost-gear and enhancement-unlock catalogs.
 - `src/SkuaSim.Cli`, `src/SkuaSim.UI` (Avalonia 12 + CommunityToolkit.Mvvm) — thin front-ends over Core.
 - `tools/skua/` — Skua scripts the user runs in Skua/VibeSkua (`SkuaSim_Diagnostic.cs`, `SkuaSim_SkillRange.cs` measures each skill's real range); `docs/` — bug report template, tester guide.
