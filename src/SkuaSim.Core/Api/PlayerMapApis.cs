@@ -114,16 +114,22 @@ public sealed class MapApi : ApiBase
     public List<PlayerInfo> Players => World.LoggedIn ? new List<PlayerInfo> { World.SelfInfo() } : new List<PlayerInfo>();
     public List<PlayerInfo> CellPlayers => Players;
 
-    public void Reload() => World.Join($"{World.MapName}-{World.RoomNumber}", World.Cell, World.Pad, ignoreCheck: true);
+    public void Reload() => World.ReloadMap();
 
-    // Skua.Core ScriptMap._Join: a private room number for a name without one (PrivateRooms, PrivateNumber), another
-    // attempt while the map has not changed (JoinMapTries), and ActionDelay after each attempt.
+    /// <summary>
+    /// ScriptMap._Join: nothing on the map it already is on; else up to JoinMapTries - 1 attempts, each the packet, Wait.ForMapLoad (20 polls
+    /// for the map, 20 until it is loaded), a cell jump with its own waits and ActionDelay. A name without a room gets the private room number.
+    /// In real Skua a join to the same map with another cell does nothing either; the simulator still changes the cell.
+    /// </summary>
     public void Join(string map, string cell, string pad, bool ignoreCheck, bool autoCorrect)
     {
         var name = SimWorld.ParseMapRequest(map).Name;
-        if (!ignoreCheck && World.MapLoaded && SimWorld.Eq(World.MapName, map))
+        if (string.IsNullOrEmpty(name) || NotPlaying || !World.MapLoaded)
+            return;
+        if (SimWorld.Eq(World.MapName, name))
         {
-            World.Join(map, cell, pad, ignoreCheck);
+            if (!string.IsNullOrWhiteSpace(cell) && !SimWorld.Eq(World.Cell, cell))
+                World.Jump(cell, pad, autoCorrect);
             return;
         }
         var request = map;
@@ -133,24 +139,39 @@ public sealed class MapApi : ApiBase
             request = $"{map.Split('-')[0]}-{(number > 0 ? number : 100_000)}";
         }
         var tries = Ctx.GetBotOption("JoinMapTries", 3);
-        for (var i = 0; ;)
+        for (var i = 1; i < tries && !SimWorld.Eq(World.MapName, name) && !Ctx.StopRequested; i++)
         {
-            World.Join(request, cell, pad, ignoreCheck);
-            Sleep(Math.Max(0, Ctx.GetBotOption("ActionDelay", 800)));
-            if (string.IsNullOrEmpty(name) || SimWorld.Eq(World.MapName, name) || Ctx.StopRequested || ++i >= tries)
+            World.RequestJoin(request, cell, pad);
+            if (!MayWait)
                 return;
+            Waits.ForMapLoad(name, 20);
+            // The join already put the character on the cell; a refused one leaves it where it was.
+            JumpAndWait(World.Cell, World.Pad, autoCorrect);
+            SleepActionDelay();
         }
     }
 
-    public void JoinIgnore(string map) => World.Join(map, "Enter", "Spawn", ignoreCheck: true);
+    public void JoinIgnore(string map) => Join(map, "Enter", "Spawn", ignoreCheck: true, autoCorrect: true);
 
-    public void JoinPacket(string map, string cell, string pad) => World.Join(map, cell, pad, ignoreCheck: true);
+    // Only the packet; Skua waits for nothing here.
+    public void JoinPacket(string map, string cell, string pad) => World.RequestJoin(map, cell, pad);
 
-    public void Jump(string cell, string pad, bool autoCorrect, bool clientOnly) => World.Jump(cell, pad, autoCorrect);
+    public void Jump(string cell, string pad, bool autoCorrect, bool clientOnly) => JumpAndWait(cell, pad, autoCorrect);
 
-    public void GetMapItem(int id) => World.GetMapItem(id, 1);
+    // ScriptMap._getMapItem: the client's lock (1 s after the last one) and ActionDelay before the request, no wait for the answer.
+    public void GetMapItem(int id)
+    {
+        AwaitClientLock("getMapItem");
+        SleepActionDelay();
+        if (World.TakeClientLock("getMapItem") || !MayWait)
+            World.AnswerLater("getMapItem", () => World.GetMapItem(id, 1));
+    }
 
-    public void GetMapItem(int id, int quantity) => World.GetMapItem(id, quantity);
+    public void GetMapItem(int id, int quantity)
+    {
+        for (var i = 0; i < quantity && !Ctx.StopRequested; i++)
+            GetMapItem(id);
+    }
 
     public bool PlayerExists(string name) => World.LoggedIn && SimWorld.Eq(name, World.Username);
 

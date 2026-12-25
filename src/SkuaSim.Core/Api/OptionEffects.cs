@@ -9,7 +9,7 @@ public static class OptionEffects
     private static readonly HashSet<string> Functional = new(StringComparer.OrdinalIgnoreCase)
     {
         "AcceptACDrops", "AcceptAllDrops", "RejectAllDrops", "AggroMonsters", "AggroAllMonsters", "HuntDelay", "ActionDelay",
-        "RestPackets", "MaximumTries", "JoinMapTries", "PrivateRooms", "PrivateNumber", "AutoRelogin", "ReloginTryDelay",
+        "RestPackets", "MaximumTries", "JoinMapTries", "QuestAcceptAndCompleteTries", "PrivateRooms", "PrivateNumber", "AutoRelogin", "ReloginTryDelay",
         "InfiniteRange"
     };
 

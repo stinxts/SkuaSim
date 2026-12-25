@@ -65,7 +65,7 @@ public sealed class QuestsApi : ApiBase
         foreach (var id in ids)
         {
             World.GetOrLoadQuest(id);
-            World.AcceptQuest(id, log: false);
+            World.AcceptOnRegister(id);
         }
         World.RegisterQuests(ids.Select(id => (id, -1)));
     }
@@ -76,7 +76,7 @@ public sealed class QuestsApi : ApiBase
         foreach (var (id, _) in quests)
         {
             World.GetOrLoadQuest(id);
-            World.AcceptQuest(id, log: false);
+            World.AcceptOnRegister(id);
         }
         World.RegisterQuests(quests);
     }
@@ -91,59 +91,128 @@ public sealed class QuestsApi : ApiBase
         }
     }
 
-    public void UnregisterAllQuests()
+    public void UnregisterAllQuests() => World.UnregisterAllQuests();
+
+    private int Tries => Ctx.GetBotOption("QuestAcceptAndCompleteTries", 30);
+
+    private bool Loaded(int id)
     {
         lock (World.Sync)
-            World.RegisteredQuests.Clear();
+            return World.LoadedQuests.ContainsKey(id);
     }
 
-    public bool Accept(int id) => World.AcceptQuest(id);
-    public void Accept(int[] ids)
+    /// <summary>
+    /// ScriptQuest.Accept. The client marks the quest as accepted itself, so Skua's Wait.ForQuestAccept sees it at once, except for a quest
+    /// that was never loaded: the client cannot accept that one and the wait runs its 14 polls of 50 ms (the simulator then accepts it anyway).
+    /// </summary>
+    public bool Accept(int id)
     {
-        if (ids == null) return;
-        foreach (var id in ids)
-            World.AcceptQuest(id);
+        if (!Loaded(id))
+            Until(() => NotPlaying, Waits.Timeout(14, Waits.QuestActionTimeout), Waits.WAIT_SLEEP / 2);
+        return World.AcceptQuest(id);
     }
 
-    public bool EnsureAccept(int id) => World.AcceptQuest(id);
-    public void EnsureAccept(int[] ids) => Accept(ids);
+    public void Accept(int[] ids) => Each(ids, Accept);
+
+    public bool EnsureAccept(int id)
+    {
+        if (!Loaded(id))
+        {
+            Accept(id);
+            SleepActionDelay();
+        }
+        return World.AcceptQuest(id);
+    }
+
+    public void EnsureAccept(int[] ids) => Each(ids, EnsureAccept);
+
+    private void Each(int[]? ids, Func<int, bool> action)
+    {
+        foreach (var id in ids ?? [])
+        {
+            action(id);
+            SleepActionDelay();
+        }
+    }
 
     public bool CanComplete(int id) => World.CanComplete(id);
-    public bool CanCompleteFullCheck(int id) => World.CanComplete(id);
 
-    public bool Complete(int id, int itemId, bool special) => World.CompleteQuest(id, itemId);
-    public void Complete(int[] ids)
+    public bool CanCompleteFullCheck(int id)
     {
-        if (ids == null) return;
-        foreach (var id in ids)
-            World.CompleteQuest(id, -1);
+        if (World.CanComplete(id))
+            return true;
+        EnsureLoad(id);
+        return World.CanComplete(id);
     }
 
-    public bool EnsureComplete(int id, int itemId, bool special) => World.CompleteQuest(id, itemId);
-    public void EnsureComplete(int[] ids) => Complete(ids);
+    public bool Complete(int id, int itemId, bool special) => TryComplete(id, itemId, log: true);
+
+    // ScriptQuest.Complete: the request, then up to 10 polls of 50 ms until the quest is no longer in progress; that is also its result.
+    private bool TryComplete(int id, int itemId, bool log)
+    {
+        if (World.CanComplete(id))
+            World.AnswerLater("tryQuestComplete", () => World.CompleteQuest(id, itemId));
+        else
+            World.CompleteQuest(id, itemId, log); // the client sends nothing: only the reason in the log
+        Until(() => NotPlaying || !IsInProgress(id), Waits.Timeout(10, Waits.QuestActionTimeout), Waits.WAIT_SLEEP / 2);
+        return !IsInProgress(id);
+    }
+
+    public void Complete(int[] ids) => Each(ids, id => TryComplete(id, -1, log: true));
+
+    // ScriptQuest._EnsureComplete: QuestAcceptAndCompleteTries attempts, ActionDelay apart.
+    public bool EnsureComplete(int id, int itemId, bool special)
+    {
+        if (id == 0)
+            return !IsInProgress(id);
+        for (var i = 0; i < Tries && !Ctx.StopRequested; i++)
+        {
+            if (TryComplete(id, itemId, log: i == 0))
+                return true;
+            if (!MayWait)
+                break;
+            SleepActionDelay();
+        }
+        return !IsInProgress(id);
+    }
+
+    public void EnsureComplete(int[] ids) => Each(ids, id => EnsureComplete(id, -1, false));
 
     public bool IsAvailable(int id)
     {
-        var q = World.GetOrLoadQuest(id);
+        var q = EnsureLoad(id);
         return q != null && World.IsQuestAvailable(q);
     }
 
-    public bool IsDailyComplete(int id) => World.DailiesCompleted.Contains(id);
-    public bool IsDailyComplete(Quest quest) => quest != null && IsDailyComplete(quest.ID);
+    public bool IsDailyComplete(int id) => IsDailyComplete(EnsureLoad(id)!);
+    public bool IsDailyComplete(Quest quest) => quest != null && World.DailiesCompleted.Contains(quest.ID);
     public bool IsInProgress(int id) => World.ActiveQuests.Contains(id);
-    public bool IsUnlocked(int id) => World.IsUnlocked(World.GetOrLoadQuest(id)!);
+    public bool IsUnlocked(int id) => World.IsUnlocked(EnsureLoad(id)!);
     public bool IsUnlocked(Quest quest) => quest != null && World.IsUnlocked(quest);
-    public bool HasBeenCompleted(int id) => World.HasBeenCompleted(World.GetOrLoadQuest(id)!);
+    public bool HasBeenCompleted(int id) => World.HasBeenCompleted(EnsureLoad(id)!);
     public bool HasBeenCompleted(Quest quest) => quest != null && World.HasBeenCompleted(quest);
 
     public void Load(int[] ids)
     {
         if (ids == null) return;
-        foreach (var id in ids)
-            World.GetOrLoadQuest(id);
+        for (var i = 0; i < ids.Length; i++)
+        {
+            World.GetOrLoadQuest(ids[i]);
+            if (ids.Length >= 30 && (i % 30 == 29 || i == ids.Length - 1))
+                SleepActionDelay(); // ScriptQuest.Load: chunks of 30 from 30 quests on
+        }
     }
 
-    public Quest? EnsureLoad(int id) => World.GetOrLoadQuest(id);
+    /// <summary>ScriptQuest.EnsureLoad looks again only after a second when the quest is not loaded yet.</summary>
+    public Quest? EnsureLoad(int id)
+    {
+        if (!Loaded(id))
+        {
+            World.GetOrLoadQuest(id);
+            SkuaSleep(1000);
+        }
+        return World.GetOrLoadQuest(id);
+    }
 
     public bool TryGetQuest(int id, out Quest? quest)
     {
@@ -153,7 +222,7 @@ public sealed class QuestsApi : ApiBase
 
     public bool UpdateQuest(int id)
     {
-        var q = World.GetOrLoadQuest(id);
+        var q = EnsureLoad(id);
         if (q != null && q.Slot >= 0)
         {
             lock (World.Sync)
@@ -211,30 +280,94 @@ public sealed class ShopsApi : ApiBase
         return unmet;
     }
 
-    public void BuyItem(string name, int quantity) => World.Buy(name, null, -1, quantity);
-    public void BuyItem(int id, int shopItemId, int quantity) => World.Buy(null, id, shopItemId, quantity);
+    // ScriptShop.cs: the client's shop lock (3 s after the last request) before the request, and up to 20 polls for the shop.
+    private void Request(int shopId)
+    {
+        if (World.CurrentShop?.ID == shopId || !World.TakeClientLock("loadShop"))
+            return; // the client sends nothing for the shop it shows, or while its lock runs
+        World.AnswerLater("loadShop", () => World.LoadShop(shopId));
+    }
+
+    private void AwaitShop(int shopId) => Until(() => World.CurrentShop?.ID == shopId, 20, Waits.WAIT_SLEEP);
+
+    public void Load(int id)
+    {
+        AwaitClientLock("loadShop");
+        Request(id);
+        AwaitShop(id);
+    }
+
+    private void SendBuy(string? name, int? itemId, int shopItemId, int quantity)
+    {
+        if (World.TakeClientLock("buyItem") || !MayWait)
+            World.AnswerLater("buyItem", () => World.Buy(name, itemId, shopItemId, quantity));
+    }
+
+    private void AwaitBuy()
+    {
+        if (MayWait)
+            Waits.ForItemBuy(10);
+    }
+
+    private void Buy(string? name, int? itemId, int shopItemId, int quantity)
+    {
+        if (!World.CanBuy(name, itemId, shopItemId, quantity))
+        {
+            World.Buy(name, itemId, shopItemId, quantity); // refused: Skua sends nothing and waits for nothing
+            return;
+        }
+        AwaitClientLock("buyItem");
+        SendBuy(name, itemId, shopItemId, quantity);
+        AwaitBuy();
+    }
+
+    public void BuyItem(string name, int quantity) => Buy(name, null, -1, quantity);
+    public void BuyItem(int id, int shopItemId, int quantity) => Buy(null, id, shopItemId, quantity);
 
     public void LoadAndBuyItem(int shopId, string name, int quantity)
     {
-        World.LoadShop(shopId);
-        World.Buy(name, null, -1, quantity);
+        Load(shopId);
+        BuyItem(name, quantity);
     }
 
     public void LoadAndBuyItem(int shopId, int itemId, int shopItemId, int quantity)
     {
-        World.LoadShop(shopId);
-        World.Buy(null, itemId, shopItemId, quantity);
+        Load(shopId);
+        BuyItem(itemId, shopItemId, quantity);
     }
 
-    public void EnsureLoadAndBuyItem(int shopId, string itemName, int quantity) => LoadAndBuyItem(shopId, itemName, quantity);
+    // The name form asks for the shop first and then waits for the client's locks, so it always takes both of them in full.
+    public void EnsureLoadAndBuyItem(int shopId, string itemName, int quantity)
+    {
+        Request(shopId);
+        AwaitClientLock("loadShop");
+        AwaitShop(shopId);
+        if (!World.CanBuy(itemName, null, -1, quantity))
+        {
+            World.Buy(itemName, null, -1, quantity);
+            return;
+        }
+        SendBuy(itemName, null, -1, quantity);
+        AwaitClientLock("buyItem");
+        AwaitBuy();
+    }
+
     public void EnsureLoadAndBuyItem(int shopId, int itemId, int shopItemId, int quantity) => LoadAndBuyItem(shopId, itemId, shopItemId, quantity);
 
-    public void Load(int id) => World.LoadShop(id);
     public void LoadArmourCustomizer() { }
     public void LoadHairShop(int id) { }
 
-    public void SellItem(string name, int quantity) => World.Sell(name, null, quantity);
-    public void SellItem(int id, int quantity) => World.Sell(null, id, quantity);
+    public void SellItem(string name, int quantity) => Sell(name, null, quantity);
+    public void SellItem(int id, int quantity) => Sell(null, id, quantity);
+
+    private void Sell(string? name, int? id, int quantity)
+    {
+        if (World.Quantity(World.Inventory, name, id) <= 0)
+            return;
+        World.AnswerLater("sellItem", () => World.Sell(name, id, quantity));
+        if (MayWait)
+            Waits.ForItemSell(10);
+    }
 }
 
 public sealed class ReputationApi : ApiBase
@@ -284,12 +417,12 @@ public sealed class ReputationApi : ApiBase
 /// of polls, not seconds. <c>ForTrue</c> (418-444) checks the predicate, gives up once <c>timeout &gt; 0</c> polls have
 /// passed, runs the loop function and sleeps <c>WAIT_SLEEP</c> (100 ms, line 141) or the sleep override; a timeout of 0
 /// or less never gives up. So the default <c>ForTrue(…, 10)</c> waits about 1 s of virtual time. With
-/// <c>OverrideTimeout</c> each wait uses its family's timeout (lines 143-157). Waits whose event the simulator raises
-/// synchronously (buy, sell, bank load, house moves, action locks) still return at once.
+/// <c>OverrideTimeout</c> each wait uses its family's timeout (lines 143-157). Buy, sell and bank load wait for one answer each
+/// (Skua's auto-reset events): a second wait for the same answer runs to its timeout. Only house moves return at once.
 /// </summary>
 public sealed class WaitApi : ApiBase
 {
-    public WaitApi(SimContext ctx) : base(ctx) { }
+    public WaitApi(SimContext ctx) : base(ctx) => ctx.WaitHandler = this;
 
     public int WAIT_SLEEP { get; set; } = 100;           // ScriptWait.cs:141
     public bool OverrideTimeout { get; set; }
@@ -302,6 +435,9 @@ public sealed class WaitApi : ApiBase
     public int GameActionTimeout { get; set; } = 40;     // :157
 
     private int T(int timeout, int overrideTimeout) => OverrideTimeout ? overrideTimeout : timeout;
+
+    /// <summary>The timeout of a wait inside one of Skua's API calls.</summary>
+    internal int Timeout(int timeout, int overrideTimeout) => T(timeout, overrideTimeout);
 
     private bool _forReferenceWarned;
 
@@ -330,31 +466,39 @@ public sealed class WaitApi : ApiBase
     public ValueTask<bool> ForAsync(Func<object> function, object value, int timeout, CancellationToken token) =>
         new(For(function, value, timeout));
 
-    // Synchronous in the simulator (no action locks, events raised at once): no wait.
-    public bool ForActionCooldown(GameActions action, int timeout) => true;
-    public bool ForActionCooldown(string action, int timeout) => true;
-    public bool ForBankLoad(int timeout) { lock (World.Sync) World.BankLoaded = true; return true; }
+    /// <summary>The name of the client's lock for each of Skua's actions (ScriptWait.lockedActions).</summary>
+    private static string LockName(GameActions action) => action == GameActions.Transfer ? "tfer" : char.ToLowerInvariant(action.ToString()[0]) + action.ToString()[1..];
+
+    public bool ForActionCooldown(GameActions action, int timeout) => ForActionCooldown(LockName(action), timeout);
+    public bool ForActionCooldown(string action, int timeout) => ForTrue(() => World.ClientActionFree(action), T(timeout, GameActionTimeout));
+
+    /// <summary>AutoResetEvent.WaitOne: the wait ends in the moment of the answer (steps of 10 ms), and the answer is used up.</summary>
+    private bool ForSignal(ClientSignal signal, int timeout) => ForTrue(() => World.TakeSignal(signal), Math.Max(1, timeout * WAIT_SLEEP / 10), 10);
+
+    public bool ForBankLoad(int timeout) => ForSignal(ClientSignal.BankLoaded, timeout);
+    public bool ForItemBuy(int timeout) => ForSignal(ClientSignal.ItemBought, T(timeout, ItemActionTimeout));
+    public bool ForItemSell(int timeout) => ForSignal(ClientSignal.ItemSold, T(timeout, ItemActionTimeout));
+
+    // Not simulated: house items do not move to and from the bank.
     public bool ForBankToHouseInventory(string name, int timeout) => true;
     public bool ForBankToHouseInventory(int id, int timeout) => true;
     public bool ForHouseInventoryToBank(string name, int timeout) => true;
     public bool ForHouseInventoryToBank(int id, int timeout) => true;
-    public bool ForItemBuy(int timeout) => true;
-    public bool ForItemSell(int timeout) => true;
 
     // ScriptWait.cs:288-295 / 308-315: Item timeout, polls of WAIT_SLEEP / 2.
     public bool ForBankToInventory(string name, int timeout) =>
-        ForTrue(() => World.Quantity(World.Inventory, name) > 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
+        ForTrue(() => NotPlaying || World.Quantity(World.Inventory, name) > 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
     public bool ForBankToInventory(int id, int timeout) =>
-        ForTrue(() => World.Quantity(World.Inventory, null, id) > 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
+        ForTrue(() => NotPlaying || World.Quantity(World.Inventory, null, id) > 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
     public bool ForInventoryToBank(string name, int timeout) =>
-        ForTrue(() => World.Quantity(World.Bank, name) > 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
+        ForTrue(() => NotPlaying || World.Quantity(World.Inventory, name) <= 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
     public bool ForInventoryToBank(int id, int timeout) =>
-        ForTrue(() => World.Quantity(World.Bank, null, id) > 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
+        ForTrue(() => NotPlaying || World.Quantity(World.Inventory, null, id) <= 0, T(timeout, ItemActionTimeout), WAIT_SLEEP / 2);
 
     // ScriptWait.cs:243-246: WAIT_SLEEP / 4 polls (25 x 100 ms) unless OverrideTimeout (Map timeout).
-    public bool ForCellChange(string name) => ForTrue(() => SimWorld.Eq(World.Cell, name), T(WAIT_SLEEP / 4, MapActionTimeout));
+    public bool ForCellChange(string name) => ForTrue(() => NotPlaying || SimWorld.Eq(World.Cell, name), T(WAIT_SLEEP / 4, MapActionTimeout));
     // ScriptWait.cs:204-207.
-    public bool ForCombatExit(int timeout) => ForTrue(() => !World.InCombat, T(timeout, PlayerActionTimeout));
+    public bool ForCombatExit(int timeout) => ForTrue(() => NotPlaying || !World.InCombat, T(timeout, PlayerActionTimeout));
     // ScriptWait.cs:258-266.
     public bool ForDrop(string name, int timeout) =>
         ForTrue(() => World.DropStack.Any(d => SimWorld.Eq(d.Name, name)) || World.Quantity(World.Inventory, name) > 0 || World.Quantity(World.TempInventory, name) > 0,
@@ -374,7 +518,7 @@ public sealed class WaitApi : ApiBase
     {
         var (norm, _) = SimWorld.ParseMapRequest(name);
         var t = T(timeout, MapActionTimeout);
-        return ForTrue(() => SimWorld.Eq(World.MapName, norm), t) && ForTrue(() => World.MapLoaded, t);
+        return ForTrue(() => SimWorld.Eq(World.MapName, norm), t) && ForTrue(() => NotPlaying || World.MapLoaded, t);
     }
     // ScriptWait.cs:209-215: polls of WAIT_SLEEP / 5; the default timeout -1 never gives up.
     public bool ForMonsterDeath(int timeout) => ForTrue(() => World.Target is not { Alive: true }, timeout, WAIT_SLEEP / 5);
@@ -382,25 +526,23 @@ public sealed class WaitApi : ApiBase
     public bool ForMonsterSpawn(string name, int timeout) => ForTrue(() => World.FindMonster(name) != null, T(timeout, MonsterActionTimeout));
     public bool ForMonsterSpawn(int id, int timeout) =>
         ForTrue(() => World.MonstersInCell().Any(m => m.Alive && (m.MapID == id || m.MonID == id)), T(timeout, MonsterActionTimeout));
-    // The simulator picks the drop up here (unchanged); Skua's ForPickup (248-256) only waits for it to leave the drop list.
-    public bool ForPickup(string name, int timeout)
+    // ScriptWait.cs:248-256 waits for the drop to leave the drop list. The simulator also asks for it here (Skua does not).
+    public bool ForPickup(string name, int timeout) => ForPickup(name, null, timeout);
+    public bool ForPickup(int id, int timeout) => ForPickup(null, id, timeout);
+
+    private bool ForPickup(string? name, int? id, int timeout)
     {
-        World.Pickup(name, null);
-        return World.Quantity(World.Inventory, name) > 0 || World.Quantity(World.TempInventory, name) > 0;
-    }
-    public bool ForPickup(int id, int timeout)
-    {
-        World.Pickup(null, id);
-        return World.Quantity(World.Inventory, null, id) > 0 || World.Quantity(World.TempInventory, null, id) > 0;
+        World.RequestPickup(name, id);
+        return ForTrue(() => NotPlaying || !World.DropListed(name, id), T(timeout, DropActionTimeout));
     }
     // ScriptWait.cs:199-202.
     public bool ForPlayerPosition(int x, int y, int timeout) =>
         ForTrue(() => World.PositionX == x && World.PositionY == y, T(timeout, PlayerActionTimeout));
     // ScriptWait.cs:333-341: Quest timeout, polls of WAIT_SLEEP / 2.
     public bool ForQuestAccept(int id, int timeout) =>
-        ForTrue(() => World.ActiveQuests.Contains(id), T(timeout, QuestActionTimeout), WAIT_SLEEP / 2);
+        ForTrue(() => NotPlaying || World.ActiveQuests.Contains(id), T(timeout, QuestActionTimeout), WAIT_SLEEP / 2);
     public bool ForQuestComplete(int id, int timeout) =>
-        ForTrue(() => !World.ActiveQuests.Contains(id), T(timeout, QuestActionTimeout), WAIT_SLEEP / 2);
+        ForTrue(() => NotPlaying || !World.ActiveQuests.Contains(id), T(timeout, QuestActionTimeout), WAIT_SLEEP / 2);
     // ScriptWait.cs:343-346 (no override).
     public bool ForQuestLoad(int id, int timeout) => ForTrue(() => World.GetOrLoadQuest(id) != null, timeout);
     public bool ForQuestLoad(int startId, int endId, int timeout) => true;
@@ -449,6 +591,6 @@ public sealed class WaitApi : ApiBase
     public ValueTask<bool> ForTrueAsync(Func<bool> predicate, Action loopFunction, int timeout, int sleepOverride, CancellationToken token) =>
         new(ForTrue(() => token.IsCancellationRequested || predicate(), loopFunction, timeout, sleepOverride) && !token.IsCancellationRequested);
 
-    public bool IsActionAvailable(GameActions action) => true;
-    public bool IsActionAvailable(string action) => true;
+    public bool IsActionAvailable(GameActions action) => World.ClientActionFree(LockName(action));
+    public bool IsActionAvailable(string action) => World.ClientActionFree(action);
 }

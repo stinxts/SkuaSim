@@ -58,11 +58,17 @@ public sealed class CombatApi : ApiBase
 
     public void CancelTarget() => World.ClearTarget();
 
+    // ScriptCombat.Exit: nothing when idle; else two jumps into the own cell with 300 ms between them, and Wait.ForCombatExit.
     public void Exit()
     {
-        World.ExitCombat();
-        if (!SimWorld.Eq(World.Cell, "Wait"))
-            Sleep(500);
+        if (World.State == 1)
+            return;
+        World.ClearTarget();
+        JumpAndWait(World.Cell, World.Pad);
+        SkuaSleep(300);
+        JumpAndWait(World.Cell, World.Pad);
+        if (MayWait)
+            Waits.ForCombatExit(10);
     }
 
     public void UntargetSelf() { }
@@ -89,13 +95,27 @@ internal sealed class RequiredItems
         }
     }
 
+    /// <summary>Asks for the drops of the kill just made (ScriptKill.ItemDropped picks them up in the same moment).</summary>
+    public void RequestPickups()
+    {
+        foreach (var (name, _, temp) in _items)
+            if (!temp)
+                _world.RequestPickup(name, null);
+    }
+
+    public bool PickupsPending()
+    {
+        lock (_world.Sync)
+            return _world.DropStack.Any(d => _items.Any(i => !i.Temp && SimWorld.Eq(i.Name, d.Name)) && _world.PickupPending(d.ID));
+    }
+
     public bool AllHeld()
     {
         foreach (var (name, quantity, temp) in _items)
         {
             _world.NoteItemQuery(name, null, quantity, temp);
             if (!temp)
-                _world.Pickup(name, null);
+                _world.RequestPickup(name, null);
             if (_world.Quantity(temp ? _world.TempInventory : _world.Inventory, name) < quantity)
                 return false;
         }
@@ -176,27 +196,34 @@ public sealed class KillApi : ApiBase
                     }
                     return;
                 }
-                Sleep(500);
+                Waits.ForMonsterSpawn(nameList.FirstOrDefault() ?? "*", 10);
+                Sleep(ActionDelayMs);
                 continue;
             }
             KillOne(target, null);
+            required.RequestPickups();
+            Sleep(ActionDelayMs);
         }
     }
 
-    private void KillLoop(Func<SimMonster?> selector, CancellationToken? token)
+    /// <summary>ScriptKill._Kill: up to 10 polls for a living monster, then the kill.</summary>
+    internal void KillLoop(Func<SimMonster?> selector, CancellationToken? token)
     {
-        var target = selector();
-        if (target == null)
-        {
-            Sleep(250);
-            return;
-        }
-        KillOne(target, token);
+        SimMonster? target = null;
+        Waits.ForTrue(() => token?.IsCancellationRequested == true || (target = selector()) != null, Waits.Timeout(10, Waits.MonsterActionTimeout));
+        if (target != null)
+            KillOne(target, token);
     }
 
+    /// <summary>
+    /// The attack, ActionDelay and Wait.ForMonsterDeath (polls of 20 ms). A fight that something interrupts (the player's death, a jump, a lost
+    /// target) is taken up again; in Skua the script does that by calling Kill again.
+    /// </summary>
     internal void KillOne(SimMonster target, CancellationToken? token)
     {
-        while (!Ctx.StopRequested && token?.IsCancellationRequested != true && target.Alive)
+        var deaths = target.Deaths;
+        bool Over() => Ctx.StopRequested || token?.IsCancellationRequested == true || target.Deaths != deaths || !target.Alive;
+        while (!Over())
         {
             Ctx.ThrowIfStopping();
             if (!World.Alive)
@@ -208,7 +235,9 @@ public sealed class KillApi : ApiBase
                 World.Jump(target.Cell, "Left", autoCorrect: true);
 
             World.Attack(target);
-            Sleep(500);
+            Sleep(Math.Max(1, ActionDelayMs));
+            while (!Over() && World.Alive && World.Target == target && World.AutoAttacking && SimWorld.Eq(World.Cell, target.Cell))
+                Sleep(Math.Max(1, Waits.WAIT_SLEEP / 5));
         }
     }
 }
@@ -227,7 +256,7 @@ public sealed class HuntApi : ApiBase
         World.EnsureRequestedMonster(name);
         var mon = FindAndJump(m => SimWorld.NameMatches(m.Name, name));
         if (mon != null)
-            _kill.KillOne(mon, token);
+            HuntDown(mon, () => World.FindMonster(name, currentCellOnly: true, aliveOnly: true), token);
         else
             Sleep(250);
     }
@@ -238,7 +267,7 @@ public sealed class HuntApi : ApiBase
     {
         var mon = FindAndJump(m => m.MonID == id || m.MapID == id);
         if (mon != null)
-            _kill.KillOne(mon, token);
+            HuntDown(mon, () => World.MonstersInCell().FirstOrDefault(m => m.Alive && (m.MonID == id || m.MapID == id)), token);
         else
             Sleep(250);
     }
@@ -292,7 +321,9 @@ public sealed class HuntApi : ApiBase
                 Sleep(500);
                 continue;
             }
-            _kill.KillOne(mon, null);
+            HuntDown(mon, () => World.MonstersInCell().FirstOrDefault(m => m.Alive && SimWorld.Eq(m.Name, mon.Name)), null);
+            required.RequestPickups();
+            Until(() => NotPlaying || !required.PickupsPending(), 10, Waits.WAIT_SLEEP);
         }
     }
 
@@ -302,6 +333,21 @@ public sealed class HuntApi : ApiBase
     public void WithPriority(Monster monster, HuntPriorities priority, CancellationToken? token) => Monster(monster, token);
     public void WithPriority(int id, HuntPriorities priority) => Monster(id, null);
     public void WithPriority(int id, HuntPriorities priority, CancellationToken? token) => Monster(id, token);
+
+    /// <summary>
+    /// ScriptHunt._Hunt: the attack and ActionDelay, then Kill.Monster with the same name, which attacks and waits once more. When the monster
+    /// died in the first delay, that is another monster of the name.
+    /// </summary>
+    private void HuntDown(SimMonster monster, Func<SimMonster?> next, CancellationToken? token)
+    {
+        var deaths = monster.Deaths;
+        if (World.Attack(monster))
+            Sleep(Math.Max(1, ActionDelayMs));
+        if (monster.Deaths == deaths)
+            _kill.KillOne(monster, token);
+        else
+            _kill.KillLoop(next, token);
+    }
 
     private SimMonster? FindAndJump(Func<SimMonster, bool> predicate)
     {
@@ -314,7 +360,7 @@ public sealed class HuntApi : ApiBase
             var wait = _lastHuntJumpMs is { } last ? Ctx.GetBotOption("HuntDelay", 1000) - (Ctx.Clock.NowMs - last) : 0;
             if (wait > 0)
                 Sleep((int)wait);
-            World.Jump(target.Cell, "Left", autoCorrect: true);
+            JumpAndWait(target.Cell, "Left");
             _lastHuntJumpMs = Ctx.Clock.NowMs;
         }
         return target;
@@ -360,7 +406,10 @@ public sealed class SkillsApi : ApiBase
         {
             var item = World.Inventory.FirstOrDefault(i => SimWorld.Eq(i.Name, className));
             if (item != null)
-                World.Equip(item.ID);
+            {
+                EquipAndWait(item.ID);
+                Waits.ForItemEquip(item.ID, 10);
+            }
         }
         var rotation = string.Equals(className?.Trim(), "generic", StringComparison.OrdinalIgnoreCase)
             ? SkillRotation.Generic("class name \"generic\"")

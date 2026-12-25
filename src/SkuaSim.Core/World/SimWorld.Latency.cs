@@ -16,7 +16,7 @@ namespace SkuaSim.Core.World;
 /// answer (at least 20 ms after the send), and a refused skill gets its old time stamp back. A new target does not touch the timer,
 /// because Skua sets it directly (attackTarget: setTarget + approachTarget).
 /// </para>
-/// Not delayed: everything outside the fight (joins, cell jumps, quests, shops, equipping, the bank; docs/research/2026-12-16_ping.md).
+/// Requests outside the fight: SimWorld.Requests.cs. Cell jumps and quest accepts have no delay, because the client does them itself.
 /// </summary>
 public sealed partial class SimWorld
 {

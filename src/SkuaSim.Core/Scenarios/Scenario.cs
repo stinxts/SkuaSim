@@ -378,9 +378,16 @@ public sealed class WorldSetup
     /// </summary>
     public double? MonsterRespawnSeconds { get; set; }
     public int PlayerRespawnSeconds { get; set; } = 11;
-    public int JoinDelayMs { get; set; } = 1500;
     /// <summary>
-    /// Network round trip in ms for the actions in a fight, with the client's own cooldown rules (World/SimWorld.Latency.cs). Null
+    /// From a join packet until the map is loaded: the server's answer and the map files, in ms. Skua's own waits after it are simulated on top
+    /// (Api/PlayerMapApis.cs). 1,400 is measured: 117 joins with <c>Bot.Map.Join</c> in the logs of the user's client (ButlerV5, 2026-11-17 to
+    /// 2026-12-25) took 2,998 ms at the median (half of them 2,747-3,230), of which 1,600 ms are Skua's two ActionDelays. The PC's ping is in it:
+    /// a simulated <see cref="PingMs"/> replaces 310 ms of it.
+    /// </summary>
+    public int JoinDelayMs { get; set; } = 1400;
+    /// <summary>
+    /// Network round trip in ms: for the actions in a fight, with the client's own cooldown rules (World/SimWorld.Latency.cs), and for the
+    /// answers to requests outside it: joins, turn-ins, shops, equipping, the bank, drops (World/SimWorld.Requests.cs). Null
     /// (default) simulates none: captured classes keep the pace they were captured with, the testers' ping included. A number, also 0, takes the
     /// captured ping out of that pace and puts this one in, so 0 is faster than null.
     /// </summary>

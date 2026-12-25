@@ -224,6 +224,7 @@ public sealed class SimContext
 
         Trace.Info($"Event {eventName}({ArgFormatter.FormatArgs(args)}) -> {del.GetInvocationList().Length} handler(s)");
         EventDispatchDepth++;
+        t_handlerDepth++;
         try
         {
             foreach (var handler in del.GetInvocationList())
@@ -246,6 +247,7 @@ public sealed class SimContext
         finally
         {
             EventDispatchDepth--;
+            t_handlerDepth--;
         }
         return results;
     }
@@ -255,6 +257,14 @@ public sealed class SimContext
     /// handlers often wrap their body in try/catch); the script stops at its next API call or wait.
     /// </summary>
     public int EventDispatchDepth { get; private set; }
+
+    [ThreadStatic] private static int t_handlerDepth;
+
+    /// <summary>This thread runs a script's event handler (a background flow beside it does not).</summary>
+    public bool InEventHandler => t_handlerDepth > 0;
+
+    /// <summary>Bot.Wait's handler, for the waits inside the other fake APIs.</summary>
+    internal Api.WaitApi? WaitHandler { get; set; }
 
     /// <summary>Reads a Bot.Options value (scenario override or simulator default).</summary>
     public T GetBotOption<T>(string name, T fallback)

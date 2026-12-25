@@ -39,6 +39,9 @@ public sealed class SimMonster
     public AuraState Auras { get; } = new();
     public bool Alive => HP > 0;
 
+    /// <summary>How often this instance died: a wait for its death also sees one it respawned from.</summary>
+    public int Deaths { get; internal set; }
+
     /// <summary>The monster's current attack chain; events of an older chain do nothing.</summary>
     internal long AttackChain { get; set; }
 
@@ -99,8 +102,6 @@ public sealed partial class SimWorld
     private readonly Dictionary<string, (long Time, int Quantity, bool FromTemp, bool FromInventory)> _recentQueries = new(StringComparer.OrdinalIgnoreCase);
     private int _nextCharItemId = 10_000;
     private bool _combatTickerActive;
-    private bool _dropTickerActive;
-    private bool _questTickerActive;
 
     public SimWorld(SimContext ctx)
     {
@@ -178,7 +179,8 @@ public sealed partial class SimWorld
     public HashSet<int> PickupIds { get; } = new();
     public bool DropsEnabled { get; private set; }
     public bool RejectElse { get; set; }
-    public int DropInterval { get; set; } = 1000;
+    /// <summary>Skua's <c>Drops.Interval</c>: an extra wait after each tick of its 1 s pickup timer.</summary>
+    public int DropInterval { get; set; }
 
     // ---------------------------------------------------------------- Quests
     public Dictionary<int, Quest> LoadedQuests { get; } = new();
@@ -279,7 +281,7 @@ public sealed partial class SimWorld
         }
 
         if (LoggedIn)
-            Join(s.Location.Map, s.Location.Cell, s.Location.Pad, ignoreCheck: true, raiseEvents: false, delay: false, scriptAction: false);
+            Join(s.Location.Map, s.Location.Cell, s.Location.Pad, raiseEvents: false);
     }
 
     // ================================================================ Server resets
@@ -894,53 +896,27 @@ public sealed partial class SimWorld
         return (name, null);
     }
 
-    public void Join(string mapRequest, string? cell, string? pad, bool ignoreCheck, bool raiseEvents = true, bool delay = true, bool scriptAction = true)
+    /// <summary>Puts the character into a map at once: the start position and the join after a relogin. A script's join is <see cref="RequestJoin"/>.</summary>
+    private void Join(string mapRequest, string? cell, string? pad, bool raiseEvents)
     {
         var (name, room) = ParseMapRequest(mapRequest);
-        if (string.IsNullOrEmpty(name))
-            return;
+        if (!string.IsNullOrEmpty(name))
+            EnterMap(name, room, cell, pad, 0, raiseEvents);
+    }
+
+    /// <summary>The server has moved the character into the map; the map is loaded <paramref name="loadMs"/> later.</summary>
+    private void EnterMap(string name, int? room, string? cell, string? pad, int loadMs, bool raiseEvents)
+    {
         cell = string.IsNullOrWhiteSpace(cell) ? "Enter" : cell;
         pad = string.IsNullOrWhiteSpace(pad) ? "Spawn" : pad;
 
-        lock (Sync)
-        {
-            if (!ignoreCheck && MapLoaded && Eq(MapName, name) && (room == null || room == RoomNumber))
-            {
-                if (!Eq(Cell, cell))
-                    JumpInternal(cell, pad, raiseEvents);
-                return;
-            }
-        }
-
-        // Faults and server refusals apply to the script's joins, not to the start position or the relogin join.
-        if (scriptAction && FaultRefuses("join", name))
-        {
-            if (delay && Rules.JoinDelayMs > 0)
-                _ctx.Clock.Sleep(Rules.JoinDelayMs);
-            return;
-        }
-
-        if (scriptAction && JoinRefusal(name) is { } refusal)
-        {
-            // The server refuses the join: the character stays where it is and the client gets the warning.
-            if (delay && Rules.JoinDelayMs > 0)
-                _ctx.Clock.Sleep(Rules.JoinDelayMs);
-            SendServerString("warning", refusal);
-            return;
-        }
-
-        lock (Sync)
-        {
-            MapLoaded = false;
-            LeaveCombatByMoving();
-        }
-
-        if (delay && Rules.JoinDelayMs > 0)
-            _ctx.Clock.Sleep(Rules.JoinDelayMs);
-
+        int load;
         string finalCell, finalPad;
         lock (Sync)
         {
+            load = ++_mapLoads;
+            LeaveCombatByMoving();
+            BankWindowOpen = false;
             if (!string.IsNullOrEmpty(MapName))
                 LastMap = MapName;
             _recentQueries.Clear();
@@ -963,7 +939,7 @@ public sealed partial class SimWorld
             Pad = finalPad;
             SpawnCell = finalCell;
             SpawnPad = finalPad;
-            MapLoaded = true;
+            MapLoaded = loadMs <= 0;
             ResetPvpMatchLocked();
             MapsVisited.Add(name);
             if (Map.Synthesized)
@@ -971,11 +947,24 @@ public sealed partial class SimWorld
             Trace.World($"Joined {name}-{RoomNumber} at {finalCell}/{finalPad} ({DescribeMapSource(Map)}, {Map.Monsters.Count} monsters, {Map.Cells.Count} cells)");
         }
 
-        if (raiseEvents)
+        void Loaded()
         {
-            _ctx.RaiseEvent("MapChanged", name);
-            _ctx.RaiseEvent("CellChanged", name, finalCell, finalPad);
+            lock (Sync)
+            {
+                if (load != _mapLoads)
+                    return; // another join or a logout came first
+                MapLoaded = true;
+            }
+            if (raiseEvents)
+            {
+                _ctx.RaiseEvent("MapChanged", name);
+                _ctx.RaiseEvent("CellChanged", name, finalCell, finalPad);
+            }
         }
+        if (loadMs <= 0)
+            Loaded();
+        else
+            _ctx.Clock.Scheduler.Schedule(Now + loadMs, "map-loaded", Loaded);
     }
 
     private static string DescribeMapSource(SimMap map) =>
@@ -1225,6 +1214,8 @@ public sealed partial class SimWorld
             EnsureSynthesizedMonsterInCell(Map, known);
 
         LeaveCombatByMoving(); // the client does it for every moveToCell, also into the own cell
+        if (!MapName.StartsWith("battleon", StringComparison.OrdinalIgnoreCase) || Eq(MapName, "battleontown"))
+            BankWindowOpen = false; // moveToCell closes the menus, not in battleon (World.as 2881-2945)
         Cell = known;
         Pad = string.IsNullOrWhiteSpace(pad) ? "Spawn" : pad;
         if (raiseEvents)
@@ -1324,7 +1315,7 @@ public sealed partial class SimWorld
     {
         lock (Sync)
         {
-            if (!Alive || !LoggedIn || monster == null || !monster.Alive || !Eq(monster.Cell, Cell))
+            if (!Alive || !LoggedIn || !MapLoaded || monster == null || !monster.Alive || !Eq(monster.Cell, Cell))
                 return false;
             if (Target != monster)
                 Trace.Info($"Attacking {monster.Name} (MapID {monster.MapID}, HP {monster.HP}/{monster.MaxHP})");
@@ -1369,6 +1360,7 @@ public sealed partial class SimWorld
     private void OnMonsterDeath(SimMonster monster)
     {
         monster.HP = 0;
+        monster.Deaths++;
         DropAggro(monster); // the last one ends the combat in the same instant
         ClearEffects(monster);
         Kills++;
@@ -1755,7 +1747,7 @@ public sealed partial class SimWorld
         _ctx.RaiseEvent("ItemDropped", NewItemBase(info, quantity), false, quantity);
 
         if (_ctx.GetBotOption("AcceptAllDrops", false))
-            Pickup(info.Name, info.ID);
+            RequestPickup(info.Name, info.ID);
     }
 
     public bool Pickup(string? name, int? id)
@@ -1797,51 +1789,6 @@ public sealed partial class SimWorld
                 DropStack.Remove(drop);
                 Trace.World($"Rejected drop {drop.Name}.");
             }
-        }
-    }
-
-    public void StartDrops()
-    {
-        lock (Sync)
-        {
-            DropsEnabled = true;
-            if (_dropTickerActive)
-                return;
-            _dropTickerActive = true;
-            _ctx.Clock.Scheduler.ScheduleRecurring(Now + DropInterval, Math.Max(100, DropInterval), "drops", DropTick);
-        }
-    }
-
-    public void StopDrops()
-    {
-        lock (Sync)
-            DropsEnabled = false;
-    }
-
-    private bool DropTick()
-    {
-        lock (Sync)
-        {
-            if (!DropsEnabled)
-            {
-                _dropTickerActive = false;
-                return false;
-            }
-            // Skua.Core ScriptDrop.HandleDrops, in its order: accept all; else AC drops, then reject all, else the pickup
-            // lists and RejectElse. With AcceptACDrops on (Skua's default) an AC drop is never rejected.
-            var acceptAll = _ctx.GetBotOption("AcceptAllDrops", false);
-            var acceptAc = _ctx.GetBotOption("AcceptACDrops", true);
-            var rejectAll = _ctx.GetBotOption("RejectAllDrops", false);
-            foreach (var drop in DropStack.ToList())
-            {
-                if (acceptAll || (acceptAc && drop.Coins))
-                    Pickup(drop.Name, drop.ID);
-                else if (!rejectAll && (PickupNames.Contains(drop.Name) || PickupIds.Contains(drop.ID)))
-                    Pickup(drop.Name, drop.ID);
-                else if (rejectAll || RejectElse)
-                    Reject(drop.Name, drop.ID);
-            }
-            return true;
         }
     }
 
@@ -2051,19 +1998,10 @@ public sealed partial class SimWorld
             _questAcceptOrder[id] = ++_questAcceptCounter;
             QuestsAcceptedCount++;
             Trace.World($"Accepted quest {id} ({q.Name}).");
-            EnsureQuestTicker();
         }
         SendAcceptQuestResult(id);
         _ctx.RaiseEvent("QuestAccepted", id);
         return true;
-    }
-
-    private void EnsureQuestTicker()
-    {
-        if (_questTickerActive)
-            return;
-        _questTickerActive = true;
-        _ctx.Clock.Scheduler.ScheduleRecurring(Now + 700, 700, "quest-watcher", RegisteredQuestTick);
     }
 
     public bool CanComplete(int id)
@@ -2087,7 +2025,8 @@ public sealed partial class SimWorld
             .Where(r => r != null && !r.Temp && Quantity(Inventory, r.Name, r.ID) + (IsHouseItem(r) ? Quantity(House, r.Name, r.ID) : 0) < Math.Max(1, r.Quantity))
             .ToList();
 
-    public bool CompleteQuest(int id, int rewardItemId, bool log = true)
+    /// <param name="turnIns">Turn-ins in this one request; it stops when the items run out.</param>
+    public bool CompleteQuest(int id, int rewardItemId, bool log = true, int turnIns = 1)
     {
         Quest q;
         lock (Sync)
@@ -2114,35 +2053,42 @@ public sealed partial class SimWorld
             if (FaultRefuses("turnIn", id.ToString(), () => SendQuestDesync(id)))
                 return false;
 
-            foreach (var req in q.Requirements)
-                RemoveItem(req.Name, req.ID, Math.Max(1, req.Quantity), req.Temp, $"quest {id} turn-in");
-
-            foreach (var reward in q.Rewards ?? new List<ItemBase>())
+            var once = q.Once || !string.IsNullOrWhiteSpace(q.Field);
+            for (var n = 0; n == 0 || (n < turnIns && !once && CanComplete(id)); n++)
             {
-                if (rewardItemId > 0 && reward.ID != rewardItemId && q.Rewards!.Any(r => r.ID == rewardItemId))
-                    continue;
-                var rate = q.SimpleRewards?.FirstOrDefault(s => s.ID == reward.ID)?.Rate ?? 100.0;
-                if (rewardItemId <= 0 && _ctx.QuestRng.NextDouble() * 100.0 >= rate)
-                    continue;
-                AddToInventory(_ctx.Catalog.FindItem(reward.ID) ?? InfoOf(reward), Math.Max(1, reward.Quantity), $"quest {id} reward");
-            }
+                foreach (var req in q.Requirements)
+                    RemoveItem(req.Name, req.ID, Math.Max(1, req.Quantity), req.Temp, $"quest {id} turn-in");
 
-            var questGold = (int)Math.Round(q.Gold * EffectiveGoldMultiplier);
-            var questXp = (int)Math.Round(q.XP * EffectiveXpMultiplier);
-            AddGold(questGold);
-            GainExperience(questXp);
+                foreach (var reward in q.Rewards ?? new List<ItemBase>())
+                {
+                    if (rewardItemId > 0 && reward.ID != rewardItemId && q.Rewards!.Any(r => r.ID == rewardItemId))
+                        continue;
+                    var rate = q.SimpleRewards?.FirstOrDefault(s => s.ID == reward.ID)?.Rate ?? 100.0;
+                    if (rewardItemId <= 0 && _ctx.QuestRng.NextDouble() * 100.0 >= rate)
+                        continue;
+                    AddToInventory(_ctx.Catalog.FindItem(reward.ID) ?? InfoOf(reward), Math.Max(1, reward.Quantity), $"quest {id} reward");
+                }
 
-            // Reputation and class points are not in QuestData.json: they come from the turn-in rewards the collector
-            // observed ("ccqr" rewardObj, base values). Quests never turned in while collecting give none (flagged once).
-            if (_ctx.Catalog.FindCapturedQuest(id)?.ObservedReward is { } observed)
-            {
-                if (observed.Rep > 0)
-                    GainReputation(observed.FactionID, observed.Rep, $"quest {id}");
-                if (observed.ClassPoints > 0)
-                    GainClassPoints(observed.ClassPoints);
+                var questGold = (int)Math.Round(q.Gold * EffectiveGoldMultiplier);
+                var questXp = (int)Math.Round(q.XP * EffectiveXpMultiplier);
+                AddGold(questGold);
+                GainExperience(questXp);
+
+                // Reputation and class points are not in QuestData.json: they come from the turn-in rewards the collector
+                // observed ("ccqr" rewardObj, base values). Quests never turned in while collecting give none (flagged once).
+                if (_ctx.Catalog.FindCapturedQuest(id)?.ObservedReward is { } observed)
+                {
+                    if (observed.Rep > 0)
+                        GainReputation(observed.FactionID, observed.Rep, $"quest {id}");
+                    if (observed.ClassPoints > 0)
+                        GainClassPoints(observed.ClassPoints);
+                }
+                else if (_ctx.Catalog.FindQuest(id) != null)
+                    Trace.Synthesize($"questrep:{id}", $"Quest {id} ({q.Name}) works normally (requirements, XP, gold and items from QuestData), but it was never turned in while collecting, so a possible faction reputation reward is unknown and none is given. Only matters for reputation farms: turn it in once with the collector running.");
+                QuestsCompletedCount++;
+                QuestTurnIns[id] = QuestTurnIns.GetValueOrDefault(id) + 1;
+                Trace.World($"Completed quest {id} ({q.Name}) (+{questGold} gold, +{questXp} xp).");
             }
-            else if (_ctx.Catalog.FindQuest(id) != null)
-                Trace.Synthesize($"questrep:{id}", $"Quest {id} ({q.Name}) works normally (requirements, XP, gold and items from QuestData), but it was never turned in while collecting, so a possible faction reputation reward is unknown and none is given. Only matters for reputation farms: turn it in once with the collector running.");
             if (q.Slot >= 0)
                 SlotProgress[q.Slot] = Math.Max(SlotProgress.GetValueOrDefault(q.Slot), q.Value);
             if (q.Once || q.Slot >= 0)
@@ -2150,54 +2096,12 @@ public sealed partial class SimWorld
             if (!string.IsNullOrWhiteSpace(q.Field))
                 DailiesCompleted.Add(id);
             ActiveQuests.Remove(id);
-            QuestsCompletedCount++;
-            QuestTurnIns[id] = QuestTurnIns.GetValueOrDefault(id) + 1;
-            Trace.World($"Completed quest {id} ({q.Name}) (+{questGold} gold, +{questXp} xp).");
         }
         // Bot.Lite.ReacceptQuest is the client's "Reaccept Quest After Turn-In" (Game.as, ccqr): accept it again unless it
         // is a one-time quest; AcceptQuest refuses it when its requirements are not met.
         if (_ctx.GetLiteFlag("ReacceptQuest") && !q.Once)
             AcceptQuest(id, log: false);
         _ctx.RaiseEvent("QuestTurnedIn", id);
-        return true;
-    }
-
-    public void RegisterQuests(IEnumerable<(int Id, int Reward)> quests)
-    {
-        lock (Sync)
-        {
-            foreach (var (id, reward) in quests)
-                RegisteredQuests[id] = reward;
-            if (RegisteredQuests.Count > 0)
-                EnsureQuestTicker();
-        }
-    }
-
-    private bool RegisteredQuestTick()
-    {
-        // Like Skua's quest registration: only quests registered with Bot.Quests.RegisterQuests are completed (and
-        // re-accepted) automatically. Quests that are merely active wait for the script's own EnsureComplete; completing
-        // them here consumed the items the script was about to check (map items, single quest drops) and caused loops.
-        List<(int Id, int Reward)> candidates;
-        lock (Sync)
-        {
-            if (RegisteredQuests.Count == 0)
-            {
-                _questTickerActive = false;
-                return false;
-            }
-            candidates = RegisteredQuests.Select(kv => (kv.Key, kv.Value)).ToList();
-        }
-        foreach (var (id, reward) in candidates)
-        {
-            if (!ActiveQuests.Contains(id))
-                AcceptQuest(id, log: false);
-            if (CanComplete(id))
-            {
-                CompleteQuest(id, reward);
-                AcceptQuest(id, log: false);
-            }
-        }
         return true;
     }
 
@@ -2274,6 +2178,7 @@ public sealed partial class SimWorld
                 ShopCache.Add(cached);
             }
             CurrentShop = cached;
+            BankWindowOpen = false;
             Trace.World($"Loaded shop {shopId} ({cached.Name}, {cached.Items.Count} items).");
             return cached;
         }
@@ -2336,28 +2241,8 @@ public sealed partial class SimWorld
             {
                 if (_synthesizedShopIds.Contains(shop!.ID))
                     NoteUnknownPrice(_ctx.Catalog.FindItem(item.ID) ?? InfoOf(item), shop.ID);
-                string? reason = null;
                 var totalCost = (long)item.Cost * qty;
-                var needsNewSlot = !item.Temp && !Inventory.Any(i => i.ID == item.ID);
-                if (item.Upgrade && !IsMember)
-                    reason = "member-only item";
-                else if (item.Coins ? Coins < totalCost : Gold < totalCost)
-                {
-                    reason = $"not enough {(item.Coins ? "AC" : "gold")} ({totalCost} needed)";
-                    serverRefusal = item.Coins ? ServerMessageTexts.BuyNotEnoughCoins : ServerMessageTexts.BuyNotEnoughGold;
-                }
-                else if (needsNewSlot && Inventory.Count >= _ctx.Scenario.Player.InventorySlots)
-                {
-                    reason = $"inventory full ({Inventory.Count}/{_ctx.Scenario.Player.InventorySlots})";
-                    serverRefusal = ServerMessageTexts.BuyInventoryFull;
-                }
-                else
-                {
-                    var missing = item.Requirements?.FirstOrDefault(r => Quantity(r.Temp ? TempInventory : Inventory, r.Name, r.ID) < Math.Max(1, r.Quantity) * qty);
-                    if (missing != null)
-                        reason = $"missing merge requirement '{missing.Name}' x{missing.Quantity * qty}";
-                }
-
+                (var reason, serverRefusal) = BuyRefusal(item, qty);
                 if (reason != null)
                 {
                     Trace.World($"Buy '{item.Name}' failed: {reason}.");
@@ -2382,8 +2267,34 @@ public sealed partial class SimWorld
             }
         }
         SendBuyResult(boughtId, boughtQty, charItemId, failure: null);
+        Signal(ClientSignal.ItemBought);
         _ctx.RaiseEvent("ItemBought", charItemId);
         return true;
+    }
+
+    private (string? Reason, string? ServerText) BuyRefusal(ShopItem item, int qty)
+    {
+        var totalCost = (long)item.Cost * qty;
+        if (item.Upgrade && !IsMember)
+            return ("member-only item", null);
+        if (item.Coins ? Coins < totalCost : Gold < totalCost)
+            return ($"not enough {(item.Coins ? "AC" : "gold")} ({totalCost} needed)", item.Coins ? ServerMessageTexts.BuyNotEnoughCoins : ServerMessageTexts.BuyNotEnoughGold);
+        if (!item.Temp && !Inventory.Any(i => i.ID == item.ID) && Inventory.Count >= _ctx.Scenario.Player.InventorySlots)
+            return ($"inventory full ({Inventory.Count}/{_ctx.Scenario.Player.InventorySlots})", ServerMessageTexts.BuyInventoryFull);
+        var missing = item.Requirements?.FirstOrDefault(r => Quantity(r.Temp ? TempInventory : Inventory, r.Name, r.ID) < Math.Max(1, r.Quantity) * qty);
+        return (missing == null ? null : $"missing merge requirement '{missing.Name}' x{missing.Quantity * qty}", null);
+    }
+
+    /// <summary>Whether Skua sends the purchase at all: ScriptShop.CanBuy looks at the item's requirements and the free slots first.</summary>
+    public bool CanBuy(string? name, int? itemId, int shopItemId, int quantity)
+    {
+        lock (Sync)
+        {
+            if (CurrentShop is not { } shop)
+                return false;
+            var item = shop.Items.FirstOrDefault(i => shopItemId > 0 ? i.ShopItemID == shopItemId : Matches(i, name, itemId));
+            return item == null ? Rules.LenientShops : BuyRefusal(item, quantity > 0 ? quantity : 1).Reason == null;
+        }
     }
 
     // Sell-back rule until the server's sellItem response is verified from collector samples.
@@ -2472,6 +2383,7 @@ public sealed partial class SimWorld
             RemoveItem(item.Name, item.ID, sold, false, "sold");
             SellReturn(item, sold);
         }
+        Signal(ClientSignal.ItemSold);
         _ctx.RaiseEvent("ItemSold", item.CharItemID, sold, Math.Max(0, item.Quantity), 0, item.Coins);
         return true;
     }
@@ -2484,6 +2396,10 @@ public sealed partial class SimWorld
         {
             LoggedIn = false;
             MapLoaded = false;
+            BankWindowOpen = false;
+            _session++;
+            _mapLoads++;
+            _pickupsSent.Clear();
             LeaveCombatByMoving();
             Trace.World("Logged out.");
         }
@@ -2502,7 +2418,7 @@ public sealed partial class SimWorld
             Relogins++;
             Trace.World("Logged back in.");
         }
-        Join("battleon", "Enter", "Spawn", ignoreCheck: true, raiseEvents: true, delay: false, scriptAction: false);
+        Join("battleon", "Enter", "Spawn", raiseEvents: true);
         return true;
     }
 

@@ -72,21 +72,21 @@ public sealed class InventoryApi : ApiBase
     public bool IsEquipped(string name) => TryGetItem(name, out var it) && it?.Equipped == true;
     public bool IsEquipped(int id) => TryGetItem(id, out var it) && it?.Equipped == true;
 
-    public void EquipItem(int id) => World.Equip(id);
+    public void EquipItem(int id) => EquipAndWait(id);
     public void EquipItem(string name)
     {
         if (TryGetItem(name, out var it) && it != null)
-            World.Equip(it.ID);
+            EquipAndWait(it.ID);
     }
     public void EquipUsableItem(InventoryItem item)
     {
         if (item != null)
-            World.Equip(item.ID);
+            EquipAndWait(item.ID, usable: true);
     }
 
-    public bool ToBank(InventoryItem item) => item != null && World.ToBank(item.ID);
-    public bool ToBank(string name) => TryGetItem(name, out var it) && it != null && World.ToBank(it.ID);
-    public bool ToBank(int id) => World.ToBank(id);
+    public bool ToBank(InventoryItem item) => item != null && InventoryToBank(item.ID);
+    public bool ToBank(string name) => TryGetItem(name, out var it) && it != null && InventoryToBank(it.ID);
+    public bool ToBank(int id) => InventoryToBank(id);
     // Skua.Core ScriptInventory.EnsureToBank: retried up to MaximumTries, ActionDelay apart, when the move fails.
     public bool EnsureToBank(string name) => TryGetItem(name, out var it) && it != null && EnsureToBank(it.ID);
     public bool EnsureToBank(int id) => TryGetItem(id, out var it) && it != null && (CanBank(it) ? Retry(() => ToBank(id)) : ToBank(id));
@@ -168,8 +168,8 @@ public sealed class BankApi : ApiBase
     public int UsedSlots => World.BankUsedSlots;
     public int FreeSlots => Math.Max(0, Slots - UsedSlots);
 
-    public void Open() => Loaded = true;
-    public void Load(bool waitForLoad) => Loaded = true;
+    public void Open() => LoadBank(wait: false);
+    public void Load(bool waitForLoad) => LoadBank(waitForLoad);
 
     public bool Contains(string name, int quantity) { World.NoteItemProbe(name, null); return World.Quantity(World.Bank, name, null) >= quantity; }
     public bool Contains(int id, int quantity) { World.NoteItemProbe(null, id); return World.Quantity(World.Bank, null, id) >= quantity; }
@@ -195,26 +195,50 @@ public sealed class BankApi : ApiBase
     public bool IsMaxStack(string name) => TryGetItem(name, out var it) && it != null && it.Quantity >= it.MaxStack;
     public bool IsMaxStack(int id) => TryGetItem(id, out var it) && it != null && it.Quantity >= it.MaxStack;
 
-    public bool Swap(string invItem, string bankItem)
+    // ScriptBank.Swap: one request, then the wait for the item to leave the inventory.
+    public bool Swap(int invItem, int bankItem)
     {
-        var ok1 = World.Inventory.FirstOrDefault(i => SimWorld.Eq(i.Name, invItem));
-        var ok2 = World.Bank.FirstOrDefault(i => SimWorld.Eq(i.Name, bankItem));
-        if (ok1 == null || ok2 == null)
+        if (!TryGetItem(bankItem, out _) || World.Inventory.FirstOrDefault(i => i.ID == invItem) is not { Equipped: false })
             return false;
-        return World.ToBank(ok1.ID) && World.ToInventory(ok2.ID);
+        World.AnswerLater("bankSwapInv", () => { if (World.ToBank(invItem)) World.ToInventory(bankItem); });
+        Until(() => NotPlaying || World.Quantity(World.Inventory, null, invItem) <= 0, Waits.Timeout(14, Waits.ItemActionTimeout), Waits.WAIT_SLEEP / 2);
+        return World.Quantity(World.Inventory, null, bankItem) > 0;
     }
 
-    public bool Swap(int invItem, int bankItem) => World.ToBank(invItem) && World.ToInventory(bankItem);
+    public bool Swap(string invItem, string bankItem) =>
+        World.Inventory.FirstOrDefault(i => SimWorld.Eq(i.Name, invItem)) is { } inv && TryGetItem(bankItem, out var bank) && Swap(inv.ID, bank!.ID);
     public bool Swap(InventoryItem invItem, InventoryItem bankItem) => invItem != null && bankItem != null && Swap(invItem.ID, bankItem.ID);
-    public bool EnsureSwap(string invItem, string bankItem, bool loadBank) => Swap(invItem, bankItem);
-    public bool EnsureSwap(int invItem, int bankItem, bool loadBank) => Swap(invItem, bankItem);
 
-    public bool ToInventory(InventoryItem item) => item != null && World.ToInventory(item.ID);
-    public bool ToInventory(string name) => TryGetItem(name, out var it) && it != null && World.ToInventory(it.ID);
-    public bool ToInventory(int id) => World.ToInventory(id);
-    // Skua.Core ScriptBank.EnsureToInventory: retried up to MaximumTries, ActionDelay apart, when the move fails.
-    public bool EnsureToInventory(string name, bool loadBank) => TryGetItem(name, out var it) && it != null && Retry(() => ToInventory(it.ID));
-    public bool EnsureToInventory(int id, bool loadBank) => TryGetItem(id, out _) && Retry(() => ToInventory(id));
+    // ScriptBank.EnsureSwap / EnsureToInventory: the bank is loaded first; retried up to MaximumTries, ActionDelay apart, when the move fails.
+    public bool EnsureSwap(string invItem, string bankItem, bool loadBank) =>
+        World.Inventory.FirstOrDefault(i => SimWorld.Eq(i.Name, invItem)) is { Equipped: false } inv &&
+        World.Bank.FirstOrDefault(i => SimWorld.Eq(i.Name, bankItem)) is { } bank && EnsureSwap(inv.ID, bank.ID, loadBank);
+    public bool EnsureSwap(int invItem, int bankItem, bool loadBank)
+    {
+        if (World.Inventory.FirstOrDefault(i => i.ID == invItem) is not { Equipped: false })
+            return false;
+        if (loadBank)
+            LoadBank();
+        return TryGetItem(bankItem, out _) && Retry(() => Swap(invItem, bankItem));
+    }
+
+    public bool ToInventory(InventoryItem item) => item != null && BankToInventory(item.ID);
+    public bool ToInventory(string name) => TryGetItem(name, out var it) && it != null && BankToInventory(it.ID);
+    public bool ToInventory(int id) => BankToInventory(id);
+    public bool EnsureToInventory(string name, bool loadBank)
+    {
+        if (loadBank)
+            LoadBank();
+        return TryGetItem(name, out var it) && it != null && EnsureMoved(it.ID);
+    }
+    public bool EnsureToInventory(int id, bool loadBank)
+    {
+        if (loadBank)
+            LoadBank();
+        return TryGetItem(id, out _) && EnsureMoved(id);
+    }
+
+    private bool EnsureMoved(int id) => HasSpaceFor(id) ? Retry(() => BankToInventory(id)) : BankToInventory(id);
 }
 
 public sealed class HouseInvApi : ApiBase
@@ -275,7 +299,7 @@ public sealed class InvHelperApi : ApiBase
         if (inBank != null && inBank.Quantity >= quantity)
         {
             if (moveToInventory)
-                World.ToInventory(inBank.ID);
+                BankToInventory(inBank.ID);
             return true;
         }
         return false;
@@ -294,23 +318,30 @@ public sealed class InvHelperApi : ApiBase
         if (inBank != null && inBank.Quantity >= quantity)
         {
             if (moveToInventory)
-                World.ToInventory(inBank.ID);
+                BankToInventory(inBank.ID);
             return true;
         }
         return false;
     }
 
+    // ScriptInventoryHelper: the lists load the bank first, a single Check does not.
+    private bool WithBank(Func<bool> check)
+    {
+        LoadBank();
+        return check();
+    }
+
     public bool HasAll(IEnumerable<string> itemNames, int quantity, bool moveToInventory) =>
-        itemNames.All(n => Check(n, quantity, moveToInventory));
+        WithBank(() => itemNames.All(n => Check(n, quantity, moveToInventory)));
 
     public bool HasAny(IEnumerable<string> itemNames, int quantity, bool moveToInventory) =>
-        itemNames.Any(n => Check(n, quantity, moveToInventory));
+        WithBank(() => itemNames.Any(n => Check(n, quantity, moveToInventory)));
 
     public bool HasAll(IEnumerable<int> itemIds, int quantity, bool moveToInventory) =>
-        itemIds.All(id => Check(id, quantity, moveToInventory));
+        WithBank(() => itemIds.All(id => Check(id, quantity, moveToInventory)));
 
     public bool HasAny(IEnumerable<int> itemIds, int quantity, bool moveToInventory) =>
-        itemIds.Any(id => Check(id, quantity, moveToInventory));
+        WithBank(() => itemIds.Any(id => Check(id, quantity, moveToInventory)));
 }
 
 public sealed class DropsApi : ApiBase
@@ -389,26 +420,29 @@ public sealed class DropsApi : ApiBase
     public bool Exists(string name) => World.DropStack.Any(d => SimWorld.Eq(d.Name, name));
     public bool Exists(int id) => World.DropStack.Any(d => d.ID == id);
 
-    public void Pickup(string name) => World.Pickup(name, null);
-    public void Pickup(int id) => World.Pickup(null, id);
+    // ScriptDrop: a single pickup only sends; a list goes one by one and waits up to 10 polls for each answer; PickupAll sends all, then waits.
+    public void Pickup(string name) => World.RequestPickup(name, null);
+    public void Pickup(int id) => World.RequestPickup(null, id);
     public void Pickup(string[] names)
     {
-        if (names == null) return;
-        foreach (var n in names)
-            World.Pickup(n, null);
+        foreach (var n in names ?? [])
+            AwaitAnswers(World.RequestPickup(n, null));
     }
     public void Pickup(int[] ids)
     {
-        if (ids == null) return;
-        foreach (var id in ids)
-            World.Pickup(null, id);
+        foreach (var id in ids ?? [])
+            AwaitAnswers(World.RequestPickup(null, id));
     }
 
     public void PickupAll(bool skipWait)
     {
-        foreach (var d in CurrentDropInfos.ToList())
-            World.Pickup(d.Name, d.ID);
+        var sent = CurrentDropInfos.ToList().Select(d => World.RequestPickup(null, d.ID)).ToArray();
+        if (!skipWait)
+            AwaitAnswers(sent);
     }
+
+    private void AwaitAnswers(params int[] ids) =>
+        Until(() => NotPlaying || !ids.Any(World.PickupPending), Waits.Timeout(10, Waits.DropActionTimeout), Waits.WAIT_SLEEP);
 
     // Skua.Core ScriptDrop.RejectAll / RejectExcept: with AcceptACDrops on, AC drops are picked up first and never rejected.
     private bool KeepAc => Ctx.GetBotOption("AcceptACDrops", true);
@@ -418,7 +452,7 @@ public sealed class DropsApi : ApiBase
         if (!KeepAc)
             return;
         foreach (var d in CurrentDropInfos.Where(d => d.Coins).ToList())
-            World.Pickup(d.Name, d.ID);
+            AwaitAnswers(World.RequestPickup(null, d.ID));
     }
 
     public void RejectAll(bool skipWait)

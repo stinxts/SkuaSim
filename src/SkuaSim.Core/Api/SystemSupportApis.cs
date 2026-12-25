@@ -61,7 +61,7 @@ public sealed class OptionsApi : ApiBase, IPropertyDefaults, IProxyAware
         ["SkipCutscenes"] = true,
         ["WalkSpeed"] = 8,
         ["JoinMapTries"] = 3,
-        ["QuestAcceptAndCompleteTries"] = 20,
+        ["QuestAcceptAndCompleteTries"] = 30, // Skua.Core ScriptOption: "_questAcceptAndCompleteTries = 30"
         ["ReloginTries"] = 3,
         ["HuntPriority"] = HuntPriorities.None,
         ["EnableScriptWatchdog"] = false,
@@ -358,7 +358,7 @@ public sealed class SendApi : ApiBase
         {
             case "getMapItem":
                 if (parts.Length >= 5 && int.TryParse(parts[4], out var mapItemId))
-                    World.GetMapItem(mapItemId, 1);
+                    World.AnswerLater("getMapItem", () => World.GetMapItem(mapItemId, 1));
                 break;
 
             case "moveToCell":
@@ -369,7 +369,7 @@ public sealed class SendApi : ApiBase
             case "sellItem":
                 // %xt%zm%sellItem%<room>%<ItemID>%<qty>%<CharItemID>% — CoreBots.SellItem.
                 if (parts.Length >= 6 && int.TryParse(parts[4], out var sellItemId) && int.TryParse(parts[5], out var sellQty))
-                    World.Sell(null, sellItemId, Math.Max(1, sellQty));
+                    World.AnswerLater("sellItem", () => World.Sell(null, sellItemId, Math.Max(1, sellQty)));
                 break;
 
             case "restRequest":
@@ -380,7 +380,8 @@ public sealed class SendApi : ApiBase
             case "house":
                 // %xt%zm%house%1%<player name>% — go to a house (CoreBots sends the character to its own after a relogin).
                 // One player per run: every house request joins the "house" map.
-                World.Join("house", null, null, ignoreCheck: false);
+                if (!SimWorld.Eq(World.MapName, "house"))
+                    World.RequestJoin("house", null, null);
                 break;
 
             case "mtcid":
@@ -405,11 +406,7 @@ public sealed class SendApi : ApiBase
                 {
                     var rewardId = parts.Length >= 6 && int.TryParse(parts[5], out var rId) ? rId : -1;
                     var turnIns = parts.Length >= 8 && int.TryParse(parts[7], out var qty) ? Math.Max(1, qty) : 1;
-                    for (var i = 0; i < turnIns; i++)
-                    {
-                        if (!World.CompleteQuest(questId, rewardId, log: i == 0))
-                            break;
-                    }
+                    World.AnswerLater("tryQuestComplete", () => World.CompleteQuest(questId, rewardId, turnIns: turnIns));
                 }
                 break;
 
@@ -419,7 +416,7 @@ public sealed class SendApi : ApiBase
                     int.TryParse(parts[5], out var enhShopItemId) &&
                     int.TryParse(parts[6], out var enhShopId))
                 {
-                    World.EnhanceItem(targetItemId, enhShopItemId, enhShopId);
+                    World.AnswerLater("enhanceItemShop", () => World.EnhanceItem(targetItemId, enhShopItemId, enhShopId));
                 }
                 break;
         }
@@ -623,7 +620,10 @@ public sealed class FlashApi : ApiBase
                 var shopItemId = jObj.Value<int?>("ShopItemID") ?? -1;
                 var qty = jObj.Value<int?>("iQty") ?? 1;
                 if (itemId > 0)
-                    World.Buy(null, itemId, shopItemId, qty);
+                {
+                    World.TakeClientLock("buyItem");
+                    World.AnswerLater("buyItem", () => World.Buy(null, itemId, shopItemId, qty));
+                }
             }
             catch { }
             return "true";
