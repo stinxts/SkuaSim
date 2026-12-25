@@ -1940,13 +1940,13 @@ public sealed partial class SimWorld
                     RequiredFactionRep = data.RequiredFactionRep,
                     Gold = data.Gold,
                     XP = data.XP,
-                    AcceptRequirements = data.AcceptRequirements?.ToList() ?? new List<ItemBase>(),
-                    Rewards = data.Rewards?.ToList() ?? new List<ItemBase>(),
-                    SimpleRewards = data.SimpleRewards?.ToList() ?? new List<SimpleReward>(),
+                    AcceptRequirements = GameDataCatalog.CopyItems(data.AcceptRequirements),
+                    Rewards = GameDataCatalog.CopyItems(data.Rewards),
+                    SimpleRewards = GameDataCatalog.CopyItems(data.SimpleRewards),
                     Description = "",
                     EndText = ""
                 };
-                SetRequirements(quest, data.Requirements?.ToList() ?? new List<ItemBase>());
+                SetRequirements(quest, GameDataCatalog.CopyItems(data.Requirements));
             }
             else if (_ctx.Catalog.FindCapturedQuest(id) is { } cap && (cap.Requirements.Count > 0 || cap.Rewards.Count > 0 || cap.ObservedReward != null))
             {

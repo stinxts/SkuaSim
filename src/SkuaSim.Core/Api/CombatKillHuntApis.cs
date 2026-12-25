@@ -211,6 +211,7 @@ public sealed class KillApi : ApiBase
             if (!noted && World.MapLoaded && !World.AllMonsters().Any(Wanted))
             {
                 noted = true;
+                Ctx.NeverEnds = $"no monster [{string.Join(", ", nameList)}] on map '{World.MapName}'";
                 Ctx.Trace.Warn($"Kill.ForItem: no monster [{string.Join(", ", nameList)}] on map '{World.MapName}'. Skua goes on trying to kill one, so the script waits here.");
             }
             foreach (var n in nameList)
@@ -450,6 +451,7 @@ public sealed class HuntApi : ApiBase
             if (!noted)
             {
                 noted = true;
+                Ctx.NeverEnds = $"{call} found no living monster {what} on map '{World.MapName}': {why}";
                 Ctx.Trace.Warn($"{call}: no living monster {what} to hunt for '{item}' on map '{World.MapName}': {why}. Skua looks for them only once, at the start of the call, so the script hangs here.");
             }
             Sleep(PollMs);
@@ -569,6 +571,7 @@ public sealed class HuntApi : ApiBase
         if (!noted && World.MapLoaded && !World.AllMonsters().Any(wanted))
         {
             noted = true;
+            Ctx.NeverEnds = $"no monster {what} on map '{World.MapName}'";
             Ctx.Trace.Warn($"Hunt.Monster: no monster {what} on map '{World.MapName}'. Skua goes on searching until one lives, so the script waits here.");
         }
         Sleep(PollMs);

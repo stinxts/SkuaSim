@@ -24,7 +24,8 @@ public sealed class ItemInfo
 }
 
 /// <summary>
-/// Read-only game knowledge: the collector database (gamedata.json) plus Skua's QuestData.json.
+/// Read-only game knowledge: the collector database (gamedata.json) plus Skua's QuestData.json. Nothing changes it once it is loaded, so runs in
+/// parallel share one (<see cref="Runtime.SharedRunData"/>); what a script gets and could change is a copy (<see cref="CopyItems{T}"/>).
 /// </summary>
 public sealed partial class GameDataCatalog
 {
@@ -63,15 +64,15 @@ public sealed partial class GameDataCatalog
     /// Reads a file a running Collector may be replacing: opened shared, so neither side blocks the other, and tried again
     /// for up to about 2 s of real time while the replacement holds it.
     /// </summary>
-    private static string ReadLiveFile(string path)
+    private static GameDatabase? ReadLiveFile(string path)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(stream);
-                return reader.ReadToEnd();
+                using var reader = new JsonTextReader(new StreamReader(stream)); // from the stream: as one string the file takes twice its size
+                return new JsonSerializer { CheckAdditionalContent = true }.Deserialize<GameDatabase>(reader);
             }
             catch (IOException) when (attempt < 20)
             {
@@ -87,7 +88,7 @@ public sealed partial class GameDataCatalog
         var contributions = new List<GameDataContribution>();
         if (!string.IsNullOrEmpty(gameDataPath) && File.Exists(gameDataPath))
         {
-            captured = JsonConvert.DeserializeObject<GameDatabase>(ReadLiveFile(gameDataPath)) ?? new GameDatabase();
+            captured = ReadLiveFile(gameDataPath) ?? new GameDatabase();
             usedCaptured = Path.GetFullPath(gameDataPath);
 
             // Other testers' shared data (data\contrib\*.json), merged in memory; gamedata.json is never changed.
@@ -285,7 +286,7 @@ public sealed partial class GameDataCatalog
     public (double Fraction, int BasedOn) GoldSellBackFraction()
     {
         if (_sellFraction is { } cached)
-            return cached;
+            return (cached.Fraction, cached.BasedOn);
         var costs = new Dictionary<int, int>();
         foreach (var si in Captured.Shops.Values.SelectMany(s => s.Items))
             if (!si.Coins && si.Cost > 0 && !costs.ContainsKey(si.ID))
@@ -295,13 +296,16 @@ public sealed partial class GameDataCatalog
             .OrderBy(p => p.ItemID)
             .Select(p => (double)p.Amount / costs[p.ItemID])
             .ToList();
-        _sellFraction = ratios.Count == 0 ? (0, 0) : (Median(ratios), ratios.Count);
-        return _sellFraction.Value;
+        var found = ratios.Count == 0 ? new SellFraction(0, 0) : new SellFraction(Median(ratios), ratios.Count);
+        _sellFraction = found;
+        return (found.Fraction, found.BasedOn);
     }
 
-    private (double, int)? _sellFraction;
+    // Values worked out on first use are published with one reference write: runs in parallel share the catalog.
+    private sealed record SellFraction(double Fraction, int BasedOn);
+    private volatile SellFraction? _sellFraction;
 
-    private Dictionary<int, HashSet<int>>? _questsRequiringTempItem;
+    private volatile Dictionary<int, HashSet<int>>? _questsRequiringTempItem;
 
     /// <summary>
     /// Quests (QuestData.json) that require <paramref name="itemId"/> as a temporary item. AQW only drops such items while
@@ -323,7 +327,7 @@ public sealed partial class GameDataCatalog
 
     private static readonly HashSet<int> EmptyQuestSet = new();
 
-    private QuestUnlockCatalog? _unlocks;
+    private volatile QuestUnlockCatalog? _unlocks;
 
     /// <summary>Items whose ownership opens quests (quest pets, weapons, classes…), built on first use.</summary>
     public QuestUnlockCatalog Unlocks => _unlocks ??= QuestUnlockCatalog.Build(this);
@@ -375,6 +379,23 @@ public sealed partial class GameDataCatalog
         }
         _itemsById[info.ID] = info;
         _itemsByName.TryAdd(info.Name.Trim(), info);
+    }
+
+    private static readonly Func<object, object> ShallowCopy =
+        typeof(object).GetMethod("MemberwiseClone", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.CreateDelegate<Func<object, object>>();
+
+    /// <summary>The list with a copy of each entry.</summary>
+    public static List<T> CopyItems<T>(IEnumerable<T>? items) where T : class => items?.Select(i => i == null ? i! : (T)ShallowCopy(i)).ToList() ?? new List<T>();
+
+    /// <summary>A quest for a script, with items of its own.</summary>
+    public static QuestData CopyQuest(QuestData quest)
+    {
+        var copy = (QuestData)ShallowCopy(quest);
+        copy.AcceptRequirements = CopyItems(quest.AcceptRequirements);
+        copy.Requirements = CopyItems(quest.Requirements);
+        copy.Rewards = CopyItems(quest.Rewards);
+        copy.SimpleRewards = CopyItems(quest.SimpleRewards);
+        return copy;
     }
 
     public ItemInfo? FindItem(int id) => _itemsById.GetValueOrDefault(id);

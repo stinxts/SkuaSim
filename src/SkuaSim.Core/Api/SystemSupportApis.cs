@@ -996,24 +996,22 @@ public sealed class SimServiceProvider : IServiceProvider
     private static readonly object Gate = new();
     private static SimLogService? _logService;
 
-    public static SimLogService Attach(SimulationTrace trace)
+    /// <summary>Puts the simulator's services into Skua's process-wide container, once; the log service finds the run of its caller.</summary>
+    public static void Install()
     {
         lock (Gate)
         {
-            if (_logService == null)
+            if (_logService != null)
+                return;
+            _logService = new SimLogService();
+            try
             {
-                _logService = new SimLogService();
-                try
-                {
-                    Ioc.Default.ConfigureServices(new SimServiceProvider());
-                }
-                catch
-                {
-                    // Ioc.Default may already be configured by an earlier run in the same process.
-                }
+                Ioc.Default.ConfigureServices(new SimServiceProvider());
             }
-            _logService.Bind(trace);
-            return _logService;
+            catch
+            {
+                // Ioc.Default may already be configured by something else in the same process.
+            }
         }
     }
 
@@ -1043,9 +1041,7 @@ public sealed class SimPluginManager : IPluginManager
 
 public sealed class SimLogService : ILogService
 {
-    private SimulationTrace? _trace;
-
-    public void Bind(SimulationTrace trace) => _trace = trace;
+    private static SimulationTrace? _trace => SkuaSim.Runtime.SimHooks.Current?.Trace;
 
     public void DebugLog(string message) => _trace?.Log(message);
     public void ScriptLog(string message) => _trace?.Log(message);

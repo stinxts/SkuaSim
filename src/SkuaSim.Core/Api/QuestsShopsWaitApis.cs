@@ -46,7 +46,7 @@ public sealed class QuestsApi : ApiBase
 
     public Dictionary<int, QuestData> CachedDictionary
     {
-        get => _cachedDict ??= Ctx.Catalog.Quests.ToDictionary(k => k.Key, k => k.Value);
+        get => _cachedDict ??= Ctx.Catalog.Quests.ToDictionary(k => k.Key, k => Data.GameDataCatalog.CopyQuest(k.Value));
         set => _cachedDict = value;
     }
 

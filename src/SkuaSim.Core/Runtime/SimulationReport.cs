@@ -31,6 +31,17 @@ public sealed partial class SimulationReport
     public TimeSpan CompileDuration { get; init; }
     public TimeSpan RealDuration { get; init; }
     public TimeSpan VirtualDuration { get; init; }
+
+    /// <summary>
+    /// Set when something in real time had a part in the result (a background task that blocked, a real-time limit), so that the same run can
+    /// end differently on a busy PC: what it was. Null for every other run. Not part of the report JSON.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? CutByRealTime { get; init; }
+
+    /// <summary>For a stalled run: why the Skua call it was in could never end, when that is known. Not part of the report JSON (the warnings say it).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? NeverEnds { get; init; }
     public long TotalApiCalls { get; init; }
     public int Kills { get; init; }
     public int Deaths { get; init; }

@@ -119,6 +119,9 @@ public sealed class SimContext
     public volatile bool CleanupPhase;
     public string? StopReason { get; private set; }
 
+    /// <summary>Why the Skua call that runs now can never end; null while it can.</summary>
+    public string? NeverEnds { get; set; }
+
     public DateTime LastApiActivityUtc => new(Interlocked.Read(ref _lastApiActivityTicks), DateTimeKind.Utc);
 
     public void NoteApiActivity() => Interlocked.Exchange(ref _lastApiActivityTicks, DateTime.UtcNow.Ticks);

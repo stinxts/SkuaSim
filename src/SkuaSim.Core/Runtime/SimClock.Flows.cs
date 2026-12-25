@@ -99,6 +99,37 @@ public sealed partial class SimClock
     }
 
     private bool _flowsEnded;
+    /// <summary>Tasks the script's cleanup started that are at work, not waiting (under <see cref="_gate"/>).</summary>
+    private int _cleanupTasks;
+    private readonly AsyncLocal<bool> _inCleanupTask = new();
+
+    /// <summary>
+    /// A sleep after the script ended: nobody moves the clock any more, so there is nothing to wait for but the tasks the cleanup itself started.
+    /// One of those tasks waits its 2 s of real time, so a loop in it does not spin.
+    /// </summary>
+    private void WaitInCleanupLocked()
+    {
+        var own = _inCleanupTask.Value;
+        var start = DateTime.UtcNow;
+        if (own)
+        {
+            _cleanupTasks--;
+            Monitor.PulseAll(_gate);
+        }
+        while ((own || _cleanupTasks > 0) && (DateTime.UtcNow - start).TotalSeconds < FlowDetachRealSeconds * (own ? 1 : RealTimePatience))
+            Monitor.Wait(_gate, 20);
+        if (own)
+            _cleanupTasks++;
+    }
+
+    private void CountCleanupTask(int change)
+    {
+        lock (_gate)
+        {
+            _cleanupTasks += change;
+            Monitor.PulseAll(_gate);
+        }
+    }
 
     private void StartFlowCore(Func<Task?> body, CancellationToken ct, Action<Exception> fail, Action cancel, Action<Task?> done)
     {
@@ -109,12 +140,21 @@ public sealed partial class SimClock
         }
         if (_flowsEnded)
         {
+            CountCleanupTask(1);
             Task.Run(async () =>
             {
-                var inner = body();
-                if (inner != null)
-                    await inner.ConfigureAwait(false);
-                return inner;
+                try
+                {
+                    _inCleanupTask.Value = true;
+                    var inner = body();
+                    if (inner != null)
+                        await inner.ConfigureAwait(false);
+                    return inner;
+                }
+                finally
+                {
+                    CountCleanupTask(-1);
+                }
             }).ContinueWith(outer => Complete(outer.IsCompletedSuccessfully ? outer.Result : outer, fail, cancel, done), TaskScheduler.Default);
             return;
         }
@@ -210,7 +250,7 @@ public sealed partial class SimClock
             {
                 Monitor.Wait(_gate, 20);
                 if (ReferenceEquals(_turn, flow) && !_paused &&
-                    (DateTime.UtcNow - flow.LastActivityUtc).TotalSeconds > FlowDetachRealSeconds)
+                    (DateTime.UtcNow - flow.LastActivityUtc).TotalSeconds > FlowDetachRealSeconds * RealTimePatience)
                 {
                     DetachLocked(flow, "it blocked for 2 s of real time on something outside the simulator while running");
                     _turn = null;
@@ -239,8 +279,8 @@ public sealed partial class SimClock
                 // The main thread has the turn but is not advancing the clock (e.g. blocked on task.Wait()): run free.
                 var now = DateTime.UtcNow;
                 if (_turn == null && !_paused &&
-                    (now - waitStart).TotalSeconds > FlowDetachRealSeconds &&
-                    (now - LastAdvanceRealUtc).TotalSeconds > FlowDetachRealSeconds &&
+                    (now - waitStart).TotalSeconds > FlowDetachRealSeconds * RealTimePatience &&
+                    (now - LastAdvanceRealUtc).TotalSeconds > FlowDetachRealSeconds * RealTimePatience &&
                     _pendingFlows.Contains(flow))
                 {
                     _pendingFlows.Remove(flow);
@@ -356,6 +396,7 @@ public sealed partial class SimClock
             return;
         flow.Detached = true;
         FlowsDetached++;
+        CutByRealTime ??= "a background task left the turn order";
         Monitor.PulseAll(_gate);
         Context?.Trace.Warn($"Background task '{flow.Name}' now runs outside the simulator's turn order ({why}); results that depend on it may differ between runs with the same seed.");
     }

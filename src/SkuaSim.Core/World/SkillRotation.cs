@@ -143,6 +143,12 @@ public sealed class AdvancedSkillSets
         if (string.IsNullOrWhiteSpace(className))
             return null;
         mode = string.IsNullOrWhiteSpace(mode) ? "Base" : mode.Trim();
+        lock (_files) // runs in parallel share it, and a JObject builds its index when it is first read
+            return FindLocked(className, mode);
+    }
+
+    private SkillRotation? FindLocked(string className, string mode)
+    {
         foreach (var (fileName, classes) in _files)
         {
             if (!classes.TryGetValue(className.Trim(), out var modes))
@@ -170,8 +176,11 @@ public sealed class AdvancedSkillSets
     }
 
     /// <summary>The class is listed with this mode (<c>Farm</c>, <c>Base</c>…).</summary>
-    public bool HasMode(string className, string mode) =>
-        _files.Any(f => f.Classes.TryGetValue(className.Trim(), out var modes) && FindMode(modes, mode) != null);
+    public bool HasMode(string className, string mode)
+    {
+        lock (_files)
+            return _files.Any(f => f.Classes.TryGetValue(className.Trim(), out var modes) && FindMode(modes, mode) != null);
+    }
 
     private static JObject? FindMode(JObject modes, string mode) =>
         modes.Properties().FirstOrDefault(p => string.Equals(p.Name, mode, StringComparison.OrdinalIgnoreCase))?.Value as JObject;
