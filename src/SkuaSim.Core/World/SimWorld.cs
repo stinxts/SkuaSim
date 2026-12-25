@@ -1423,6 +1423,7 @@ public sealed partial class SimWorld
         ResetRotation(); // AdvancedSkillProvider.OnPlayerDeath
         ResetStackRamp();
         SelfAuras.ClearTemporary();
+        ResetAreaRemoval();
         DeadUntilMs = Now + Math.Max(1, Rules.PlayerRespawnSeconds) * 1000L;
         Trace.World($"Player died (killed by {killer.Name} in {Cell}). Respawning in {Rules.PlayerRespawnSeconds}s.");
         _ctx.RaiseEvent("PlayerDeath");
@@ -2595,6 +2596,7 @@ public sealed partial class SimWorld
                 ActionsTooLate = ActionsTooLate,
                 PlayerCrits = PlayerCrits,
                 SkillUses = SkillUses.ToArray(),
+                SkillTargets = SkillTargets.ToArray(),
                 SkillsRefusedForMana = SkillsRefusedForMana,
                 RestRequests = RestRequests,
                 RestCallsIgnored = RestCallsIgnored,
@@ -2695,6 +2697,8 @@ public sealed class WorldSnapshot
     public long PlayerCrits { get; init; }
     /// <summary>Uses that fired per skill slot 0-5 (B2: real cooldowns, global cooldown, mana).</summary>
     public long[] SkillUses { get; init; } = new long[6];
+    /// <summary>Monsters those uses reached per slot, avoided hits too; captured classes only.</summary>
+    public long[] SkillTargets { get; init; } = new long[6];
     public long SkillsRefusedForMana { get; init; }
     /// <summary>Rest requests sent and Rest calls the client ignored (in combat, or within 2 s of the last request).</summary>
     public long RestRequests { get; init; }

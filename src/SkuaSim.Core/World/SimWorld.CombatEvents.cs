@@ -204,6 +204,7 @@ public sealed partial class SimWorld
             return true; // captured, and it never deals damage itself
 
         var targets = sentTo ?? TargetsOf(slot, target);
+        SkillTargets[slot] += targets.Count;
         if (measured.MoreTargets is { } aura && aura.Slot == slot)
         {
             _moreTargetsUntilMs = Now + aura.DurationMs;

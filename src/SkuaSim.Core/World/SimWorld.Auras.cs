@@ -153,6 +153,7 @@ public sealed partial class SimWorld
     /// <summary>Runs the spec effects of a skill that has just fired (after its hit).</summary>
     private void OnSkillFired(int slot, SimMonster target)
     {
+        FollowAreaRemoval(slot); // after the hits: the skill that starts or ends it still hits as before
         if (SpecForSlot(slot) is not { } skill || skill.Effects.Count == 0)
             return;
         RunEffects(skill.Effects, new EffectContext(CurrentClassSpec!.Name, skill.Name, target));

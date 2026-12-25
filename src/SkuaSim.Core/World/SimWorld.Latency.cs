@@ -72,6 +72,8 @@ public sealed partial class SimWorld
         var max = slot < Skills.Length ? Skills[slot].MaxTargets : 1;
         if (slot > 0 && Now < _moreTargetsUntilMs && MeasuredDamage?.MoreTargets is { } aura)
             max = Math.Max(max, aura.Targets);
+        if (AreaRemoved)
+            max = 1;
         return max > 1 && Map != null
             ? [target, .. Map.Monsters.Where(m => m != target && m.Alive && Eq(m.Cell, Cell)).OrderBy(m => m.MapID).Take(max - 1)]
             : [target];
