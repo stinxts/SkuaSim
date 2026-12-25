@@ -22,6 +22,7 @@ internal static class HuntTests
         TestForItemLooksOnce(runner, dir);
         TestCells(runner, dir);
         TestNames(runner, dir);
+        TestTargets(runner, dir);
     }
 
     /// <summary>hunta: Slime in r1, r2 and Enter (in this order of the map's list) and one Boss in r3, respawn 5 s.</summary>
@@ -67,6 +68,16 @@ internal static class HuntTests
                         new() { Name = "Hunt Slime", Id = 993001, Cell = "r2", MaxHP = 1, Level = 1, Drops = new() { ["Hunt Shard"] = 1.0 } },
                         new() { Name = "Hunt Slime", Id = 993001, Cell = "Enter", MaxHP = 1, Level = 1, Drops = new() { ["Hunt Shard"] = 1.0 } },
                         new() { Name = "Hunt Boss", Id = 993002, Cell = "r3", MaxHP = 1, Level = 1, Drops = new() { ["Boss Shard"] = 1.0, ["Boss Gem"] = 1.0 } }
+                    ]
+                },
+                ["huntb"] = new MapSetup
+                {
+                    Cells = ["Enter", "Empty"],
+                    Monsters =
+                    [
+                        new() { Name = "Pack Rat", Id = 993003, Cell = "Enter", MaxHP = 4000, Level = 1 },
+                        new() { Name = "Pack Rat", Id = 993003, Cell = "Enter", MaxHP = 2000, Level = 1 },
+                        new() { Name = "Pack Rat", Id = 993003, Cell = "Enter", MaxHP = 3000, Level = 1 }
                     ]
                 }
             },
@@ -166,5 +177,33 @@ internal static class HuntTests
             """, map: "zzinvented");
         Assert(invented.Outcome == SimulationOutcome.Completed && !invented.Warnings.Any(w => w.Text.Contains("upper and lower case")), "Invented monsters have no real case:\n" + Log(invented));
         Console.WriteLine("   OK: exact names for Exists, cells and Hunt; any case and any part for the attack; one warning per name");
+    }
+
+    /// <summary>Which of several monsters an attack takes, and which one Kill.Monster(Monster) means.</summary>
+    private static void TestTargets(SimulationRunner runner, string dir)
+    {
+        var run = Go(runner, dir, "HuntTargets", """
+            var cells = bot.Monsters.GetCellMonsters();
+            Log("cells", string.Join(",", cells.Select(c => c.Key + ":" + c.Value.Count)));
+            bot.Combat.Attack("Pack Rat");
+            Log("attack", bot.Player.Target?.MapID + "/" + bot.Player.Target?.MaxHP);
+            bot.Combat.CancelTarget();
+            bot.Combat.SelectMonster("Pack");
+            Log("select", bot.Player.Target?.MapID);
+            var third = bot.Monsters.MapMonsters.First(m => m.MapID == 3);
+            bot.Kill.Monster(third);
+            Log("dead", string.Join(",", bot.Monsters.MapMonsters.Where(m => m.HP <= 0).Select(m => m.MapID)));
+            third.MapID = 77;
+            var start = DateTime.Now;
+            bot.Kill.Monster(third);
+            Log("nobody", (DateTime.Now - start).TotalSeconds >= 1);
+            Log("still", string.Join(",", bot.Monsters.MapMonsters.Where(m => m.HP <= 0).Select(m => m.MapID)));
+            """, map: "huntb");
+        var log = Log(run);
+        Assert(log.Contains("cells=Enter:3,Empty:0;"), "A cell without monsters is listed too:\n" + log);
+        Assert(log.Contains("attack=2/2000;") && log.Contains("select=2;"), "The living one with the lowest HP:\n" + log);
+        Assert(run.Outcome == SimulationOutcome.Completed && log.Contains("dead=3;") && log.Contains("nobody=True;") && log.Contains("still=3;"),
+            "Kill.Monster(Monster) means its place in the map, not its name:\n" + log);
+        Console.WriteLine("   OK: an attack by name takes the lowest HP; Kill.Monster(Monster) goes by MapID; empty cells are listed");
     }
 }

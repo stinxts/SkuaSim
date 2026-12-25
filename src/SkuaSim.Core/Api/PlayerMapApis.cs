@@ -208,9 +208,13 @@ public sealed class MonstersApi : ApiBase
 
     public bool Exists(int id) => World.MonstersInCell().Any(m => m.MonID == id || m.MapID == id);
 
-    public Dictionary<string, List<Monster>> GetCellMonsters() =>
-        World.AllMonsters().GroupBy(m => m.Cell, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.Select(m => m.ToModel()).ToList(), StringComparer.OrdinalIgnoreCase);
+    /// <summary>Every cell of the map, as in Skua: one without monsters has an empty list.</summary>
+    public Dictionary<string, List<Monster>> GetCellMonsters()
+    {
+        var monsters = World.AllMonsters();
+        var cells = (World.Map?.Cells ?? []).Concat(monsters.Select(m => m.Cell)).Distinct(StringComparer.OrdinalIgnoreCase);
+        return cells.ToDictionary(c => c, c => monsters.Where(m => SimWorld.Eq(m.Cell, c)).Select(m => m.ToModel()).ToList(), StringComparer.OrdinalIgnoreCase);
+    }
 
     // IScriptMonster's defaults: names are compared exactly, IDs are the monster's own (MonID), and Find takes the first of the map's list,
     // living or not. An invented monster has no real ID, so its place in the map counts too.

@@ -24,6 +24,9 @@ public sealed class CombatApi : ApiBase
         return AttackOrCorpse(mon, m => m.MapID == id || m.MonID == id);
     }
 
+    /// <summary>The choice of skua.swf's <c>getBestMonsterTarget</c> among the monsters of a name: the living one with the lowest HP.</summary>
+    internal static SimMonster? BestTarget(IEnumerable<SimMonster> named) => named.Where(m => m.Alive).MinBy(m => m.HP);
+
     /// <summary>
     /// skua.swf's <c>attackTarget</c>: true for any matching monster in the cell, a living one first (<c>getBestMonsterTarget</c>). A corpse
     /// becomes the target too, and the client drops it at the next look at it (<c>getTargetMonster</c>): the character fights nobody.
@@ -49,7 +52,7 @@ public sealed class CombatApi : ApiBase
         if (StopAttacking)
             return false;
         World.EnsureRequestedMonster(name);
-        return AttackOrCorpse(World.MonstersInCell().FirstOrDefault(m => m.Alive && SimWorld.ClientFinds(m, name)), m => SimWorld.ClientFinds(m, name));
+        return AttackOrCorpse(BestTarget(World.MonstersInCell().Where(m => SimWorld.ClientFinds(m, name))), m => SimWorld.ClientFinds(m, name));
     }
 
     public bool SelectMonster(int id)
@@ -64,7 +67,7 @@ public sealed class CombatApi : ApiBase
     public bool SelectMonster(string name)
     {
         var named = World.MonstersInCell().Where(m => SimWorld.ClientFinds(m, name)).ToList();
-        var mon = named.FirstOrDefault(m => m.Alive) ?? named.FirstOrDefault();
+        var mon = BestTarget(named) ?? named.FirstOrDefault();
         World.SelectTarget(mon);
         return mon != null;
     }
@@ -156,7 +159,7 @@ public sealed class KillApi : ApiBase
     {
         if (monster == null)
             return;
-        KillLoop(m => m.MapID == monster.MapID || SimWorld.Eq(m.Name, monster.Name), monster.Name, token);
+        KillLoop(m => m.MapID == monster.MapID, monster.Name, token); // Skua: Monster(monster.MapID, token)
     }
 
     public void Monster(string name) => Monster(name, null);
@@ -235,7 +238,7 @@ public sealed class KillApi : ApiBase
         using var search = World.Searching(matches, wholeMap: false, asked);
         Waits.ForTrue(() => token?.IsCancellationRequested == true || NotPlaying || World.MonstersInCell().Any(matches), Waits.Timeout(10, Waits.MonsterActionTimeout));
         var inCell = World.MonstersInCell().Where(attack ?? matches).ToList();
-        if (inCell.FirstOrDefault(m => m.Alive) is { } target)
+        if ((attack != null ? CombatApi.BestTarget(inCell) : inCell.FirstOrDefault(m => m.Alive)) is { } target)
             KillOne(target, token);
         else if (inCell.Count > 0)
             Sleep(Math.Max(1, ActionDelayMs));
@@ -320,7 +323,7 @@ public sealed class HuntApi : ApiBase
                         break;
                     if (!_monsters.Exists(n) || !_combat.Attack(n))
                         continue;
-                    Fight(() => _kill.Monster(n, token), token);
+                    Fight(() => _kill.Monster(n, token));
                     return;
                 }
                 Sleep(200);
@@ -441,7 +444,7 @@ public sealed class HuntApi : ApiBase
                         cells.RemoveAt(i); // once for each name, as in Skua, whatever cell is at that place by then
                         continue;
                     }
-                    Fight(() => _kill.Monster(n, null), null);
+                    Fight(() => _kill.Monster(n, null));
                     Until(() => NotPlaying || !required.PickupsPending(), 10, Waits.WAIT_SLEEP);
                     break;
                 }
@@ -552,8 +555,15 @@ public sealed class HuntApi : ApiBase
 
     /// <summary>
     /// After the attack: ActionDelay, then Kill.Monster with the same name or ID, which attacks and waits once more. When the monster died in
-    /// the first delay, that is another monster of the name, or its own corpse.
+    /// the first delay, that is another monster of the name, or its own corpse; by name it can also be one with less HP by then.
     /// </summary>
+    private void Fight(Action kill)
+    {
+        Sleep(Math.Max(1, ActionDelayMs));
+        kill();
+    }
+
+    /// <summary>The same by ID, where the fight goes on with the monster it began with.</summary>
     private void Fight(Action kill, CancellationToken? token)
     {
         var target = World.Target;
