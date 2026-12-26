@@ -106,7 +106,7 @@ Out of the plan: perfecting each class's DPS (only if stage 7 shows that it chan
 | Before 1: consumables, run isolation | Done 2026-12-25 (Core tests 115, 116) |
 | Before 1: Skua's waits, wiki item data | Done 2026-12-25 (Core tests 117, 118) |
 | 1 | Done 2026-12-25 (Core test 119) |
-| 5, Collector part | Built 2026-12-25 (Collector 1.18.0, Collector test 47): fight recordings; installed 2026-12-25, not tried on a live client. 1.18.1, not installed, (test 48) follows a slot whose monster changes kind (`spcs`) and keeps the quests of a drop that Skua's event told first (test 49) |
+| 5, Collector part | Built 2026-12-25 (Collector 1.18.0, Collector test 47): fight recordings; 581 fights recorded live on 2026-12-25, all readable, no names. 1.18.1 (installed 2026-12-25, test 48) follows a slot whose monster changes kind (`spcs`) and keeps the quests of a drop that Skua's event told first (test 49) |
 | 2 | Done 2026-12-25 (Core tests 120, 121) |
 | 3 | Done 2026-12-25 (Core tests 122, 123); results below |
 | 4, 5, 6, 7, 8 | Planned |
