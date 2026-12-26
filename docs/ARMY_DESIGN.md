@@ -61,14 +61,17 @@ used to check the result, not to calibrate it, and solo data stays free of it.
 ### A2 against the Relic test (2026-12-26, not calibrated)
 
 Kills in 10 minutes. The first comparison was wrong: its script attacked every 200 ms, the staff first, while the real test looks every 500 ms and chooses
-as `CoreBots.KillEscherion` does. "Same loop" uses the real choice.
+as `CoreBots.KillEscherion` does. "Same loop" uses the real choice, the same `EquipClass` with skills in Base mode, and `AggroMonsters` only at Escherion.
 
 | Room | Real | First script | Same loop |
 |---|---|---|---|
-| Hydra, 6 accounts | 118-124 | 94-97 | not run yet |
-| Escherion, 4 accounts | 190-191 (rounds 1 and 2) | 273-275 | 207 (one seed) |
+| Hydra, 6 accounts | 118-124 | 94-97 | 97-99 (three seeds) |
+| Escherion, 4 accounts | 190-191 (rounds 1 and 2) | 273-275 | 207-211 (two seeds) |
 | Escherion, 1 account (Dragon of Time) | 88-107 | 203-205 | 135-136 |
 
+- Hydra stays about 19 % slow with the real loop, so the script is not the cause. Its players deal too little together: effects on allies and debuffs of one
+  player that help the others are not simulated. Measured on allies so far: `Shielded` (damage taken -50 points) and `Magnitude Mana` (mana cost -20 points).
+  Strongest candidate, not tested: ArchPaladin's `Commandment` (wiki: enemy defense -10 % per stack, up to 6, 10 s) raises everybody's damage in the game; here only his own.
 - Missing mechanic: Escherion casts `Inverted` on the player (4 s, about every 22 s, seen 1,027 times): crit chance +0.25, crit multiplier -3.0, so for most classes a crit
   heals him. Wiki and captured `StatChanges` agree. The simulator ignores it, like every other effect of monsters on players (85 monsters, stage 5).
 - It hardly explains the rest of the solo difference: Dragon of Time's own skills cannot crit. That rest is open.
