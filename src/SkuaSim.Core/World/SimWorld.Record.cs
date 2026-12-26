@@ -257,9 +257,9 @@ public sealed partial class SimWorld
     private void RecordHit(int slot, SimMonster monster, int damage, bool crit, string? effect = null)
     {
         RestsOn.Add(ConfidencePart.DamageDealt, _classBasis, damage);
-        if (!monster.Fought)
+        if ((monster.HitBy & 1 << Account) == 0)
         {
-            monster.Fought = true;
+            monster.HitBy |= 1 << Account;
             Fought.Add(new(Record.Clean(MapName) ?? "", monster.Name));
         }
         Record.Add(new RunEvent(RunEventKind.Hit)
@@ -290,8 +290,8 @@ public sealed partial class SimWorld
     private (AuraInstance Aura, bool IsNew) PutAura(AuraState on, string name, long? durationMs, int? maxStacks, int stacks,
         IReadOnlyList<Data.StatMod> statMods, string source, bool permanent = false, string? consumable = null, bool persist = false)
     {
-        var before = on.Stacks(name, Now);
-        var put = on.Apply(name, Now, durationMs, maxStacks, stacks, statMods, source, permanent, consumable, persist);
+        var before = on.Stacks(name, Now, Account);
+        var put = on.Apply(name, Now, durationMs, maxStacks, stacks, statMods, source, permanent, consumable, persist, Account);
         var monster = ReferenceEquals(on, SelfAuras) ? null : Map?.Monsters.FirstOrDefault(m => ReferenceEquals(m.Auras, on));
         Record.AuraOn(on, put.Aura, put.IsNew, before, monster?.Name ?? RunEvent.Player, monster?.MapID ?? 0);
         return put;

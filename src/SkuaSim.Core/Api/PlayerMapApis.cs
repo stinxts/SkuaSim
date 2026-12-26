@@ -108,11 +108,11 @@ public sealed class MapApi : ApiBase
     public bool Loaded => World.MapLoaded;
     public int RoomID => World.RoomNumber;
     public int RoomNumber => World.RoomNumber;
-    public int PlayerCount => World.LoggedIn ? 1 : 0;
+    public int PlayerCount => Players.Count;
     public List<string> Cells => World.Map?.Cells.ToList() ?? new List<string>();
-    public List<string> PlayerNames => World.LoggedIn ? new List<string> { World.Username } : new List<string>();
-    public List<PlayerInfo> Players => World.LoggedIn ? new List<PlayerInfo> { World.SelfInfo() } : new List<PlayerInfo>();
-    public List<PlayerInfo> CellPlayers => Players;
+    public List<string> PlayerNames => Players.Select(p => p.Name).ToList();
+    public List<PlayerInfo> Players => World.PlayersHere();
+    public List<PlayerInfo> CellPlayers => Players.Where(p => SimWorld.Eq(p.Cell, World.Cell)).ToList();
 
     public void Reload() => World.ReloadMap();
 
@@ -173,15 +173,15 @@ public sealed class MapApi : ApiBase
             GetMapItem(id);
     }
 
-    public bool PlayerExists(string name) => World.LoggedIn && SimWorld.Eq(name, World.Username);
+    public bool PlayerExists(string name) => GetPlayer(name) != null;
 
     public bool TryGetPlayer(string username, out PlayerInfo? player)
     {
-        player = PlayerExists(username) ? World.SelfInfo() : null;
+        player = GetPlayer(username);
         return player != null;
     }
 
-    public PlayerInfo? GetPlayer(string username) => PlayerExists(username) ? World.SelfInfo() : null;
+    public PlayerInfo? GetPlayer(string username) => Players.Find(p => SimWorld.Eq(p.Name, username));
 
     public List<MapItem> FindMapItems(bool forceRefresh) =>
         World.Map?.Data?.MapItems.Keys.Select(id => new MapItem(id, 0, FilePath, World.MapName)).ToList() ?? new List<MapItem>();

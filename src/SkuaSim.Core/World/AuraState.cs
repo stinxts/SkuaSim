@@ -22,6 +22,8 @@ public sealed class AuraInstance
     public bool Permanent { get; init; }
     /// <summary>The kind of the consumable that applied it (tonic, elixir, potion, scroll); null for a class aura.</summary>
     public string? Consumable { get; init; }
+    /// <summary>The number of the account that put it there; 0 = unknown, everybody's.</summary>
+    public int Caster { get; init; }
     /// <summary>Kept when the auras are cleared (death): the server's <c>persist</c> flag, seen on every tonic and elixir.</summary>
     public bool Persist { get; init; }
     /// <summary>Id of the aura's running tick chain (a re-application keeps the chain, a new instance gets a new one).</summary>
@@ -33,6 +35,8 @@ public sealed class AuraInstance
 /// <summary>
 /// The auras on one entity, in application order (deterministic: a list, never a hash-ordered set). Names compare
 /// case-insensitively like Skua's <c>GetAuraSnapshot</c>/<c>GetAura</c>. Expired auras are dropped lazily on read.
+/// Two accounts can have the same aura on one monster: each has his own, with its own stacks (how the game stacks them is not known). The
+/// <c>caster</c> of a question limits it to one account's; without one the first aura of that name answers.
 /// </summary>
 public sealed class AuraState
 {
@@ -44,28 +48,30 @@ public sealed class AuraState
         return _auras.ToList();
     }
 
-    public AuraInstance? Find(string? name, long nowMs)
+    public AuraInstance? Find(string? name, long nowMs, int caster = 0)
     {
         if (string.IsNullOrWhiteSpace(name))
             return null;
         Purge(nowMs);
-        return _auras.FirstOrDefault(a => string.Equals(a.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+        return _auras.FirstOrDefault(a => Of(a, caster) && string.Equals(a.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
     }
+
+    private static bool Of(AuraInstance aura, int caster) => caster == 0 || aura.Caster == 0 || aura.Caster == caster;
 
     /// <summary>This very instance is on, or was until its time ended and nobody has looked since.</summary>
     internal bool Holds(AuraInstance aura) => _auras.Contains(aura);
 
     /// <summary>Skua's <c>GetAuraStacks</c>: the stack count, 0 when absent.</summary>
-    public int Stacks(string? name, long nowMs) => Find(name, nowMs)?.Stacks ?? 0;
+    public int Stacks(string? name, long nowMs, int caster = 0) => Find(name, nowMs, caster)?.Stacks ?? 0;
 
     /// <summary>
     /// Applies <paramref name="stacks"/> stacks: a new aura, or more stacks on the same one (capped at its max stacks,
     /// 1 when unknown) with its duration started again. Returns the instance and whether it is new.
     /// </summary>
     public (AuraInstance Aura, bool IsNew) Apply(string name, long nowMs, long? durationMs, int? maxStacks, int stacks,
-        IReadOnlyList<StatMod> statMods, string source, bool permanent = false, string? consumable = null, bool persist = false)
+        IReadOnlyList<StatMod> statMods, string source, bool permanent = false, string? consumable = null, bool persist = false, int caster = 0)
     {
-        var existing = Find(name, nowMs);
+        var existing = Find(name, nowMs, caster);
         var cap = Math.Max(1, maxStacks ?? 1);
         if (existing != null)
         {
@@ -85,16 +91,17 @@ public sealed class AuraState
             StatMods = statMods,
             Permanent = permanent,
             Consumable = consumable,
-            Persist = persist
+            Persist = persist,
+            Caster = caster
         };
         _auras.Add(aura);
         return (aura, true);
     }
 
     /// <summary>Removes <paramref name="count"/> stacks (null = all); returns how many were removed.</summary>
-    public int Consume(string name, int? count, long nowMs)
+    public int Consume(string name, int? count, long nowMs, int caster = 0)
     {
-        var aura = Find(name, nowMs);
+        var aura = Find(name, nowMs, caster);
         if (aura == null)
             return 0;
         var removed = count is { } c ? Math.Min(Math.Max(0, c), aura.Stacks) : aura.Stacks;
@@ -104,9 +111,9 @@ public sealed class AuraState
         return removed;
     }
 
-    public bool Remove(string name, long nowMs)
+    public bool Remove(string name, long nowMs, int caster = 0)
     {
-        var aura = Find(name, nowMs);
+        var aura = Find(name, nowMs, caster);
         return aura != null && _auras.Remove(aura);
     }
 
@@ -115,15 +122,18 @@ public sealed class AuraState
 
     public void ClearAll() => _auras.Clear();
 
+    /// <summary>Drops the auras one account put there.</summary>
+    internal void RemoveBy(int caster) => _auras.RemoveAll(a => a.Caster == caster);
+
     /// <summary>Removes the permanent auras that came from <paramref name="sourcePrefix"/> (a class change drops its passives).</summary>
     public void RemovePermanent(Func<AuraInstance, bool> match) => _auras.RemoveAll(a => a.Permanent && match(a));
 
     /// <summary>Sum of a stat's known amounts in percent points (per stack where the spec says so); unknown amounts are skipped. Permanent auras only with <paramref name="passives"/>, consumables alone with <paramref name="consumables"/>.</summary>
-    public double StatPercent(string stat, long nowMs, Action<AuraInstance, StatMod>? unknown = null, bool passives = true, bool consumables = false)
+    public double StatPercent(string stat, long nowMs, Action<AuraInstance, StatMod>? unknown = null, bool passives = true, bool consumables = false, int caster = 0)
     {
         Purge(nowMs);
         var total = 0.0;
-        foreach (var aura in _auras.Where(a => (passives || !a.Permanent) && (!consumables || a.Consumable != null)))
+        foreach (var aura in _auras.Where(a => Of(a, caster) && (passives || !a.Permanent) && (!consumables || a.Consumable != null)))
             foreach (var mod in aura.StatMods)
             {
                 if (!string.Equals(mod.Stat, stat, StringComparison.Ordinal))

@@ -44,18 +44,74 @@ public sealed class SimMonster
 
     /// <summary>What this monster's data rests on, once somebody asked (SimWorld.Confidence.cs).</summary>
     internal SimWorld.MonsterBasis? Basis { get; set; }
-    /// <summary>The player hit it at least once.</summary>
-    internal bool Fought { get; set; }
 
-    /// <summary>The monster's current attack chain; events of an older chain do nothing.</summary>
+    /// <summary>The accounts that hit it at least once, one bit each.</summary>
+    internal int HitBy { get; set; }
+
+    /// <summary>The characters it has aggro on, by account number (SimWorld.Aggro.cs). Who fought it to the end gets the kill.</summary>
+    internal List<SimWorld> Fighters { get; } = [];
+
+    /// <summary>The monster's current attack chain; events of an older chain do nothing. One chain for all fighters.</summary>
     internal long AttackChain { get; set; }
+    internal bool Attacking { get; set; }
 
-    /// <summary>The captured DoT on this monster, until when, and its tick chain (SimWorld.MeasuredExtras.cs); gone when it dies.</summary>
-    internal MeasuredClassDamage.MeasuredDot? MeasuredDot { get; set; }
-    internal long MeasuredDotUntilMs { get; set; } = -1;
-    internal long MeasuredDotChain { get; set; }
+    /// <summary>A captured class's DoT on this monster, until when, and its tick chain (SimWorld.MeasuredExtras.cs); gone when it dies.</summary>
+    internal sealed class DotState
+    {
+        public MeasuredClassDamage.MeasuredDot? Dot { get; set; }
+        public long UntilMs { get; set; } = -1;
+        public long Chain { get; set; }
 
-    /// <summary>Has aggro on the player (set by SimWorld.Aggro.cs): reported as AQW monster state 2 (scripts such as CoreBots.KillEscherion check it).</summary>
+        public void Clear()
+        {
+            UntilMs = -1;
+            Chain++;
+        }
+    }
+
+    private readonly Dictionary<int, DotState> _dots = [];
+
+    /// <summary>The DoT of one account: each has its own.</summary>
+    internal DotState DotOf(int account)
+    {
+        if (!_dots.TryGetValue(account, out var dot))
+            _dots[account] = dot = new();
+        return dot;
+    }
+
+    /// <summary>Takes a character out of the fight. True when he was the last: the monster no longer attacks.</summary>
+    internal bool DropFighter(SimWorld who)
+    {
+        Fighters.Remove(who);
+        if (Fighters.Count > 0)
+            return false;
+        Engaged = Attacking = false;
+        AttackChain++; // its scheduled attack stops by itself
+        return true;
+    }
+
+    /// <summary>Nobody fights it any more: full HP, no aura, no DoT.</summary>
+    internal void StartOver()
+    {
+        HP = MaxHP;
+        ClearEffects();
+    }
+
+    /// <summary>Removes every aura and DoT; their ticks stop by themselves.</summary>
+    internal void ClearEffects()
+    {
+        Auras.ClearAll();
+        foreach (var dot in _dots.Values)
+            dot.Clear();
+    }
+
+    internal void ClearEffectsOf(int account)
+    {
+        Auras.RemoveBy(account);
+        DotOf(account).Clear();
+    }
+
+    /// <summary>Has aggro on somebody (set by SimWorld.Aggro.cs): reported as AQW monster state 2 (scripts such as CoreBots.KillEscherion check it).</summary>
     public bool Engaged { get; set; }
 
     /// <summary>AQW monster state: 0 dead, 1 idle, 2 in combat.</summary>
@@ -79,14 +135,19 @@ public sealed class SimMap
 {
     public string Name { get; init; } = "";
     public string FileName { get; set; } = "";
-    public List<string> Cells { get; } = new();
+
+    /// <summary>Like <see cref="Monsters"/> replaced, never changed, once the map is in use: several accounts and the UI may look at it.</summary>
+    public List<string> Cells { get; private set; } = new();
     public Dictionary<string, List<string>> Pads { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public List<SimMonster> Monsters { get; } = new();
+    public List<SimMonster> Monsters { get; private set; } = new();
     public bool Captured { get; set; }
     public bool FromScenario { get; set; }
     public CapturedMap? Data { get; set; }
     public MapSetup? Setup { get; set; }
     public bool Synthesized => !Captured && !FromScenario;
+
+    internal void AddCell(string cell) => Cells = [.. Cells, cell];
+    internal void AddMonsters(IEnumerable<SimMonster> monsters) => Monsters = [.. Monsters, .. monsters];
 }
 
 public sealed record WantedItem(ItemInfo Info, int Quantity);
@@ -932,8 +993,14 @@ public sealed partial class SimWorld
     private void Join(string mapRequest, string? cell, string? pad, bool raiseEvents)
     {
         var (name, room) = ParseMapRequest(mapRequest);
-        if (!string.IsNullOrEmpty(name))
-            EnterMap(name, room, cell, pad, 0, raiseEvents);
+        if (string.IsNullOrEmpty(name))
+            return;
+        if (_ctx.Rooms.Full(this, name, room))
+        {
+            Trace.Warn($"Room {name}-{room} is full: the character starts in an open room of the map.");
+            room = null;
+        }
+        EnterMap(name, room, cell, pad, 0, raiseEvents);
     }
 
     /// <summary>The server has moved the character into the map; the map is loaded <paramref name="loadMs"/> later.</summary>
@@ -952,14 +1019,13 @@ public sealed partial class SimWorld
             if (!string.IsNullOrEmpty(MapName))
                 LastMap = MapName;
             _recentQueries.Clear();
-            Map = BuildMap(name);
+            MoveToRoom(name, room);
             MapName = name;
-            RoomNumber = room ?? _ctx.RoomRng.Next(1, 30_000);
-            finalCell = Map.Cells.FirstOrDefault(c => Eq(c, cell)) ?? cell;
+            finalCell = Map!.Cells.FirstOrDefault(c => Eq(c, cell)) ?? cell;
             if (Map.Synthesized)
             {
                 if (!Map.Cells.Contains(finalCell, StringComparer.OrdinalIgnoreCase))
-                    Map.Cells.Add(finalCell);
+                    Map.AddCell(finalCell);
                 EnsureSynthesizedMonsterInCell(Map, finalCell);
             }
             else if (!Map.Cells.Contains(finalCell, StringComparer.OrdinalIgnoreCase))
@@ -976,6 +1042,7 @@ public sealed partial class SimWorld
             MapsVisited.Add(name);
             if (Map.Synthesized)
                 SynthesizedMapsVisited.Add(name);
+            AnnounceEntering();
             Trace.World($"Joined {name}-{RoomNumber} at {finalCell}/{finalPad} ({DescribeMapSource(Map)}, {Map.Monsters.Count} monsters, {Map.Cells.Count} cells)");
             Record.Add(new RunEvent(RunEventKind.Map) { Map = name, Cell = finalCell });
             if (MapLoaded)
@@ -1094,7 +1161,7 @@ public sealed partial class SimWorld
 
         if (map.Synthesized)
         {
-            Trace.Synthesize($"map:{name}", $"Map '{name}' has no captured data: cells and monsters are synthesized. Run the collector on this map or describe it in the scenario 'maps' section.");
+            NoteSynthesizedMap(name);
             if (_ctx.ScriptMonsterHints.TryGetValue(name, out var hints))
             {
                 var nextMapId = 1;
@@ -1133,6 +1200,9 @@ public sealed partial class SimWorld
         return map;
     }
 
+    private void NoteSynthesizedMap(string name) =>
+        Trace.Synthesize($"map:{name}", $"Map '{name}' has no captured data: cells and monsters are synthesized. Run the collector on this map or describe it in the scenario 'maps' section.");
+
     private void EnsureSynthesizedMonsterInCell(SimMap map, string cell)
     {
         if (!map.Synthesized || string.IsNullOrWhiteSpace(cell))
@@ -1143,9 +1213,10 @@ public sealed partial class SimWorld
         var nextMapId = map.Monsters.Count == 0 ? 1 : map.Monsters.Max(m => m.MapID) + 1;
         var level = SynthesizedMonsterLevel();
         var hp = GenericHp(level);
+        var added = new List<SimMonster>();
         for (var copy = 0; copy < 2; copy++)
         {
-            map.Monsters.Add(new SimMonster
+            added.Add(new SimMonster
             {
                 MapID = nextMapId,
                 MonID = 99_000 + nextMapId,
@@ -1159,6 +1230,7 @@ public sealed partial class SimWorld
             });
             nextMapId++;
         }
+        map.AddMonsters(added);
     }
 
     /// <summary>
@@ -1183,9 +1255,10 @@ public sealed partial class SimWorld
             var level = captured?.Level > 0 ? captured.Level : SynthesizedMonsterLevel();
             var hp = captured?.MaxHP > 0 ? captured.MaxHP : GenericHp(level);
             var nextMapId = Map.Monsters.Count == 0 ? 1 : Map.Monsters.Max(m => m.MapID) + 1;
+            var added = new List<SimMonster>();
             for (var copy = 0; copy < 2; copy++)
             {
-                Map.Monsters.Add(new SimMonster
+                added.Add(new SimMonster
                 {
                     MapID = nextMapId,
                     MonID = captured?.ID > 0 ? captured.ID : 95_000 + nextMapId,
@@ -1201,7 +1274,11 @@ public sealed partial class SimWorld
                 });
                 nextMapId++;
             }
+            Map.AddMonsters(added);
             LifeChanged();
+            if (Room is { Shared: true } room)
+                foreach (var other in room.Others(this))
+                    other.Post("room:monster", other.LifeChanged);
 
             // Remember it so re-joining this map spawns it again.
             if (!_ctx.ScriptMonsterHints.TryGetValue(Map.Name, out var hints))
@@ -1240,7 +1317,7 @@ public sealed partial class SimWorld
         {
             if (Map.Synthesized || Map.FromScenario)
             {
-                Map.Cells.Add(cell);
+                Map.AddCell(cell);
                 known = cell;
             }
             else
@@ -1431,10 +1508,17 @@ public sealed partial class SimWorld
         }
     }
 
+    /// <summary>The character killed the monster: what the room sees, then his share of it; the others who fought get theirs (SimWorld.Rooms.cs).</summary>
     private void OnMonsterDeath(SimMonster monster)
     {
         monster.HP = 0;
         monster.Deaths++;
+        CreditKill(monster, ShareKill(monster), killer: true);
+    }
+
+    /// <summary>The character's own part of a kill: counters, XP, gold, class points, reputation, the event for the script and the drops.</summary>
+    private void CreditKill(SimMonster monster, KillLuck luck, bool killer = false)
+    {
         LifeChanged();
         WantedItemUnasked();
         Record.Add(new RunEvent(RunEventKind.MonsterDeath) { Target = monster.Name, TargetId = monster.MapID, Cell = monster.Cell });
@@ -1463,18 +1547,8 @@ public sealed partial class SimWorld
         {
             var respawnMs = ResolveRespawnMs(monster);
             respawnForKpm = respawnMs / 1000.0;
-            var map = Map;
-            _ctx.Clock.Scheduler.Schedule(Now + respawnMs, "respawn:" + monster.Name, () =>
-            {
-                lock (Sync)
-                {
-                    if (Map != map)
-                        return;
-                    monster.HP = monster.MaxHP;
-                    LifeChanged();
-                    Record.Add(new RunEvent(RunEventKind.Respawn) { Target = monster.Name, TargetId = monster.MapID, Cell = monster.Cell });
-                }
-            });
+            if (killer)
+                ScheduleRespawn(monster, respawnMs);
         }
 
         RecordKill(monster, respawnForKpm);
@@ -1485,7 +1559,7 @@ public sealed partial class SimWorld
         if (InDropDrought())
             Trace.World($"Drop drought: {monster.Name} dropped nothing ({_dropDroughtKillsLeft} kill(s) left).");
         else
-            RollDrops(monster);
+            RollDrops(monster, luck);
     }
 
     private void OnPlayerDeath(SimMonster killer)
@@ -1698,18 +1772,23 @@ public sealed partial class SimWorld
 
     // ================================================================ Drops
 
-    private void RollDrops(SimMonster monster)
+    private void RollDrops(SimMonster monster, KillLuck luck)
     {
         var dropped = new HashSet<int>();
+        void Drop(ItemInfo info, int quantity, string source, Basis basis)
+        {
+            luck.Given(info.Name, quantity);
+            GiveDrop(info, quantity, source, basis);
+        }
 
         if (monster.Setup?.Drops is { Count: > 0 } scenarioDrops)
         {
             foreach (var (itemName, chance) in scenarioDrops)
             {
                 var info = ResolveItem(itemName);
-                if (_ctx.DropRng.NextDouble() < chance)
+                if (luck.Roll("scenario", itemName) < chance)
                 {
-                    GiveDrop(info, 1, "scenario drop", Basis.Measured);
+                    Drop(info, 1, "scenario drop", Basis.Measured);
                     dropped.Add(info.ID);
                 }
             }
@@ -1776,13 +1855,13 @@ public sealed partial class SimWorld
                     Trace.Synthesize($"droprate:{monster.Name.ToLowerInvariant()}:{drop.ItemID}",
                         $"'{drop.ItemName}' is a known drop of '{monster.Name}' ({why}): using an invented {chance:P0} chance.");
                 }
-                if (_ctx.DropRng.NextDouble() >= chance)
+                if (luck.Roll("captured", drop.ItemID.ToString(System.Globalization.CultureInfo.InvariantCulture)) >= chance)
                     continue;
                 var info = _ctx.Catalog.FindItem(drop.ItemID) ?? new ItemInfo { ID = drop.ItemID, Name = drop.ItemName, Temp = drop.Temp, MaxStack = 1000, Source = DataSource.Captured };
                 // Measured drop size ("dQty") when known, else 1. The legacy TotalQuantity summed the owned stack for
                 // stackable items (e.g. ~1,400 Undead Energy "per drop") and is never used.
                 var qty = drop.AverageQuantity is { } avg ? Math.Max(1, (int)Math.Round(avg)) : 1;
-                GiveDrop(info, qty, "captured drop", basis);
+                Drop(info, qty, "captured drop", basis);
                 dropped.Add(drop.ItemID);
             }
         }
@@ -1811,9 +1890,9 @@ public sealed partial class SimWorld
             Trace.Synthesize($"drop:{monster.Name.ToLowerInvariant()}:{id}",
                 $"'{wanted.Info.Name}' drops from '{monster.Name}' with an invented {chance:P0} chance (no captured drop data).");
             var invented = NoteDropRate(monster, wanted.Info.Name, new("drop rate", Knowledge.Missing, Data.DataEvidence.Invented, 0, "nobody saw it drop"));
-            if (_ctx.DropRng.NextDouble() < chance)
+            if (luck.Roll("invented", wanted.Info.Name) < chance)
             {
-                GiveDrop(wanted.Info, 1, "synthesized drop", invented);
+                Drop(wanted.Info, 1, "synthesized drop", invented);
                 dropped.Add(id);
             }
         }
@@ -2556,6 +2635,7 @@ public sealed partial class SimWorld
             _mapLoads++;
             _pickupsSent.Clear();
             LeaveCombatByMoving();
+            LeaveRoomOffline();
             Trace.World("Logged out.");
             Record.Add(new RunEvent(RunEventKind.Logout));
         }
@@ -2579,9 +2659,15 @@ public sealed partial class SimWorld
         return true;
     }
 
-    public PlayerInfo SelfInfo()
+    /// <summary>The character as Skua shows him; <paramref name="own"/> false: to another account, which has the turn and never takes this world's lock.</summary>
+    public PlayerInfo SelfInfo(bool own = true)
     {
+        if (!own)
+            return Info();
         lock (Sync)
+            return Info();
+
+        PlayerInfo Info()
         {
             return new PlayerInfo
             {
@@ -2592,8 +2678,8 @@ public sealed partial class SimWorld
                 Level = Level,
                 Cell = Cell,
                 Pad = Pad,
-                State = State,
-                EntID = 1,
+                State = Ended && Alive ? 1 : State,
+                EntID = Account,
                 X = PositionX,
                 Y = PositionY,
                 Stats = new PlayerStats()

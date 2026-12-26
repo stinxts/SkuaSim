@@ -425,6 +425,9 @@ public sealed class WorldSetup
     public List<string> MemberOnlyMaps { get; set; } = new();
     /// <summary>Seasonal maps closed at the scenario's date: a join gets the server's "is not available." warning.</summary>
     public List<string> UnavailableMaps { get; set; } = new();
+
+    /// <summary>Monsters whose attacks hit everybody who fights them (runs with several accounts). The collected data does not tell yet.</summary>
+    public List<string> AreaAttackMonsters { get; set; } = new();
     /// <summary>Maps locked until their event begins unless the house item (value) is owned, e.g. "lowe".</summary>
     public Dictionary<string, string> EventLockedMaps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }

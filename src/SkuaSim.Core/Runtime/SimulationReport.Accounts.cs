@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Serialization;
+using SkuaSim.Core.World;
 
 namespace SkuaSim.Core.Runtime;
 
@@ -46,12 +47,20 @@ public sealed partial class SimulationReport
     [JsonIgnore]
     public long XpGained { get; init; }
 
+    /// <summary>The rooms where a monster died or accounts met; null in a run with one account.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<RoomReport>? Rooms { get; internal set; }
+
+    /// <summary>What the simulator had to assume about shared rooms, once each; null in a run with one account.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? RoomAssumptions { get; internal set; }
+
     private string AccountTable()
     {
         var sb = new StringBuilder();
         sb.AppendLine($"# SkuaSim Accounts: {Accounts!.Count + 1} accounts, `{Path.GetFileName(ScriptPath)}`");
         sb.AppendLine();
-        sb.AppendLine("> Every account runs its own copy of the script in its own rooms, on one clock: the accounts do not meet, and monsters, drops, party and goto are not shared yet.");
+        sb.AppendLine("> Every account runs its own copy of the script, on one clock. Accounts in the same room share its monsters and kills. Goto, party, and buffs or heals for other players are not simulated yet.");
         sb.AppendLine();
         sb.AppendLine("| # | Account | Class | Outcome | Time | Kills | KPM | Gold | XP | Deaths | Confidence |");
         sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|");
@@ -59,6 +68,7 @@ public sealed partial class SimulationReport
         foreach (var other in Accounts)
             Row(other.Number, other.Name, other.StartSeconds, other.Report);
         sb.AppendLine();
+        RoomTable(sb);
         if (FailedAccounts.Count > 0)
             sb.AppendLine($"**Failed:** {string.Join(", ", FailedAccounts.Select(a => $"account {a.Account} ({a.Outcome})"))}.").AppendLine();
         if (AccountsCutByRealTime.Count > 0)
@@ -68,6 +78,26 @@ public sealed partial class SimulationReport
         void Row(int number, string name, double start, SimulationReport r) =>
             sb.AppendLine($"| {number} | {Cell(name)} | {Cell(r.FinalState.EquippedClass ?? "-")} | {r.Outcome} | {FormatVirtual(r.VirtualDuration)}{(start > 0 ? $" (from {FormatVirtual(TimeSpan.FromSeconds(start))})" : "")} | " +
                           $"{r.Kills:N0} | {KpmText(r.TotalKpm)} | {Signed(r.FinalState.Gold - r.InitialState.Gold)} | {Signed(r.XpGained)} | {r.Deaths:N0} | {(r.RestsOn.Rows.Count > 0 ? r.RestsOn.Word : "-")} |");
+    }
+
+    private void RoomTable(StringBuilder sb)
+    {
+        if (Rooms is { Count: > 0 } rooms)
+        {
+            sb.AppendLine("| Room | Accounts | Most at once | Time | Kills | KPM | Drops of the room (one roll per kill) |");
+            sb.AppendLine("|---|---|---|---|---|---|---|");
+            foreach (var room in rooms)
+                sb.AppendLine($"| {Cell(room.Room)} | {string.Join(", ", room.Accounts)} | {room.MostPlayers} | {FormatVirtual(TimeSpan.FromMinutes(room.Minutes))} | {room.Kills:N0} | {KpmText(room.Kpm)} | " +
+                              $"{(room.Items.Count == 0 ? "-" : Top(room.Items))} |");
+            sb.AppendLine();
+        }
+        if (RoomAssumptions is { Count: > 0 } assumed)
+        {
+            sb.AppendLine("**Assumed about shared rooms** (docs/ROOM_RULES.md):");
+            foreach (var text in assumed)
+                sb.AppendLine($"- {text}");
+            sb.AppendLine();
+        }
     }
 
     private static string Signed(long value) => value.ToString("+#,0;-#,0;0", CultureInfo.CurrentCulture);
@@ -120,6 +150,6 @@ public sealed partial class SimulationReport
         return sb.ToString();
     }
 
-    private static string Top(Dictionary<string, int> counts) =>
+    private static string Top(IReadOnlyDictionary<string, int> counts) =>
         string.Join(", ", counts.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Take(TopRows).Select(kv => $"`{kv.Key}` x{kv.Value:N0}")) + (counts.Count > TopRows ? ", …" : "");
 }

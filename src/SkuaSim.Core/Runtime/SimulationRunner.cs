@@ -9,6 +9,7 @@ using SkuaSim.Core.Data;
 using SkuaSim.Core.Hosting;
 using SkuaSim.Core.Proxies;
 using SkuaSim.Core.Scenarios;
+using SkuaSim.Core.World;
 
 namespace SkuaSim.Core.Runtime;
 
@@ -238,6 +239,7 @@ public sealed class SimulationRunner
         public IReadOnlyList<string>? Names { get; init; }
         public ScriptFolders? Folders { get; init; }
         public TimelineWriter? Timeline { get; init; }
+        public SimRooms? Rooms { get; init; }
         public bool IsMain => Number == RunEvent.FirstActor;
     }
 
@@ -378,13 +380,14 @@ public sealed class SimulationRunner
         var setup = options.Scenario;
         var names = scenarios.Select(s => s.Player.Username).ToList();
         var timeline = new SimTimeline();
+        var rooms = new SimRooms(run.Seed, several: true);
         using var folders = new ScriptFolders(_installation.UserDataDirectory, _installation.ScriptsDirectory);
         using var file = options.TimelineOutputPath is { Length: > 0 } path
             ? new TimelineWriter(path, Header(run, setup, startUtc) with { Accounts = scenarios.Count }, options.TimelineMaxEvents)
             : null;
         var accounts = scenarios.Select((s, i) => new AccountInputs(s, NewClock(startUtc, setup, options, timeline, i == 0 ? 0 : (long)Math.Round(setup.Accounts![i - 1].StartDelaySeconds * 1000)))
         {
-            Number = i + 1, Names = names, Folders = folders, Timeline = file, TracePath = TracePathOf(options.TraceOutputPath, i + 1)
+            Number = i + 1, Names = names, Folders = folders, Timeline = file, Rooms = rooms, TracePath = TracePathOf(options.TraceOutputPath, i + 1)
         }).ToList();
 
         var reports = new SimulationReport[accounts.Count];
@@ -417,6 +420,7 @@ public sealed class SimulationRunner
             }
             finally
             {
+                account.Clock.Context?.World.EndInRoom();
                 account.Clock.Leave();
                 SkuaSim.Runtime.SimHooks.EndRun(slot);
             }
@@ -429,6 +433,8 @@ public sealed class SimulationRunner
 
         var main = reports[0];
         main.Accounts = [.. accounts.Skip(1).Select((a, i) => new AccountReport(a.Number, names[i + 1], a.Clock.StartMs / 1000.0, reports[i + 1]))];
+        main.Rooms = rooms.Report();
+        main.RoomAssumptions = rooms.Assumptions;
         main.AccountsCutByRealTime = [.. reports.Select((r, i) => (i + 1, r.CutByRealTime!)).Where(c => c.Item2 != null)];
         if (main.CutByRealTime == null && main.AccountsCutByRealTime.Count > 0)
             main.CutByRealTime = $"account {main.AccountsCutByRealTime[0].Account}: {main.AccountsCutByRealTime[0].Why}";
@@ -473,7 +479,7 @@ public sealed class SimulationRunner
         foreach (var c in catalog.Contributions)
             trace.Info($"Shared data {c.FileName}: {c.Status}" + (c.Status == "merged" ? $" ({c.Kills:N0} kills, {c.Maps:N0} maps, exported {c.ExportedUtc:yyyy-MM-dd})." : "."));
 
-        var ctx = new SimContext(scenario, catalog, clock, trace, seed, _installation.Flavor, account.Number, account.Names)
+        var ctx = new SimContext(scenario, catalog, clock, trace, seed, _installation.Flavor, account.Number, account.Names, account.Rooms)
         {
             LoadedScriptPath = scriptFullPath
         };

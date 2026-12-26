@@ -305,50 +305,60 @@ public sealed partial class SimWorld
 
     /// <summary>
     /// Starts the attack chain of a monster that just got aggro: one combat round after the first action on it, or when its
-    /// attack is ready again.
+    /// attack is ready again. A chain that runs for another fighter goes on as it is.
     /// </summary>
     private void StartMonsterAttacks(SimMonster monster)
     {
-        if (!_ctx.Scenario.Player.Invulnerable)
-            ScheduleMonsterAttack(monster, ++monster.AttackChain, Math.Max(Now + CombatRoundMs, monster.NextAttackMs));
+        if (_ctx.Scenario.Player.Invulnerable || monster.Attacking)
+            return;
+        monster.Attacking = true;
+        ScheduleMonsterAttack(monster, ++monster.AttackChain, Math.Max(Now + CombatRoundMs, monster.NextAttackMs));
     }
 
     private void ScheduleMonsterAttack(SimMonster monster, long chain, long dueMs) =>
-        _ctx.Clock.Scheduler.Schedule(dueMs, "combat:monster:" + monster.Name, () => MonsterAttackEvent(monster, chain),
-            CombatEventOrder.MonsterAttack + Math.Max(0, monster.MapID));
+        Room?.Schedule(dueMs, "combat:monster:" + monster.Name, host => host.MonsterAttackEvent(monster, chain), MonsterAttackKey(monster));
+
+    private static long MonsterAttackKey(SimMonster monster) => CombatEventOrder.MonsterAttack + Math.Max(0, monster.MapID);
 
     /// <summary>
-    /// A monster with aggro hits the player, then schedules its next hit one attack interval later. The chain ends when the
-    /// aggro does (its death, the player's death or move: SimWorld.Aggro.cs).
+    /// A monster with aggro attacks, then schedules its next attack one attack interval later. The chain ends when the
+    /// aggro does (its death, the last fighter's death or move: SimWorld.Aggro.cs). Runs on the room's host, who need not be among the targets.
     /// </summary>
     private void MonsterAttackEvent(SimMonster monster, long chain)
     {
         lock (Sync)
         {
-            if (chain != monster.AttackChain || !Alive || !monster.Alive)
+            if (chain != monster.AttackChain || !monster.Alive || monster.Fighters.Count == 0)
                 return;
 
-            var (avgDamage, interval) = MonsterAttackProfile(monster);
-            ApplyMonsterRetaliationDamage(monster, avgDamage, MonsterMissChance(monster));
+            var targets = ChooseTargets(monster);
+            var hitsMe = targets.Contains(this);
+            var (avgDamage, interval) = MonsterAttackProfile(monster, note: hitsMe);
             monster.NextAttackMs = Now + interval;
-            if (Health <= 0)
-            {
-                OnPlayerDeath(monster);
-                return;
-            }
-            ScheduleMonsterAttack(monster, chain, monster.NextAttackMs);
+            foreach (var other in targets.Where(t => t != this))
+                other.Post("combat:monster:" + monster.Name, () => other.TakePostedAttack(monster), MonsterAttackKey(monster));
+            // The own death ends the chain only when nobody else fights; its events may sleep, so the others' next attack is set before.
+            var othersFight = monster.Fighters.Count > (monster.Fighters.Contains(this) ? 1 : 0);
+            if (othersFight)
+                ScheduleMonsterAttack(monster, chain, monster.NextAttackMs);
+            if (hitsMe)
+                TakeMonsterAttack(monster, avgDamage);
+            if (!othersFight && chain == monster.AttackChain)
+                ScheduleMonsterAttack(monster, chain, monster.NextAttackMs);
         }
     }
 
     /// <summary>
     /// Average hit and attack interval of a monster, each by itself: captured (<see cref="Data.GameDataCatalog.AttacksOf"/>, solo data first),
-    /// else estimated from similar monsters, else assumed.
+    /// else estimated from similar monsters, else assumed. <paramref name="note"/> false: the attack is not on this character, so his report does not name it.
     /// </summary>
-    private (int AvgDamage, int IntervalMs) MonsterAttackProfile(SimMonster monster)
+    private (int AvgDamage, int IntervalMs) MonsterAttackProfile(SimMonster monster, bool note = true)
     {
         var captured = monster.Data is { } data ? _ctx.Catalog.AttacksOf(data) : null;
-        NoteMonsterData("average hit", captured?.AverageHit != null ? captured.HitSource : "estimated", monster.Name);
-        NoteMonsterData("attack interval", captured?.IntervalMs != null ? captured.IntervalSource : "estimated", monster.Name);
+        if (note)
+            NoteMonsterData("average hit", captured?.AverageHit != null ? captured.HitSource : "estimated", monster.Name);
+        if (note)
+            NoteMonsterData("attack interval", captured?.IntervalMs != null ? captured.IntervalSource : "estimated", monster.Name);
 
         var estimate = captured?.AverageHit == null ? _ctx.Catalog.EstimateMonsterDamage(monster.Level, monster.WeaponDps) : null;
         var interval = (int)Math.Round(captured?.IntervalMs ?? estimate?.IntervalMs ?? 0);
@@ -359,7 +369,7 @@ public sealed partial class SimWorld
         var key = $"combat:{monster.Name.ToLowerInvariant()}";
         if (captured?.AverageHit is { } hit)
         {
-            if (captured.IntervalMs == null)
+            if (captured.IntervalMs == null && note)
                 Trace.Synthesize(key, $"Monster '{monster.Name}' has captured hits but no attack interval: assuming one attack every {interval} ms, like measured monsters of similar level.");
             return ((int)Math.Max(1, hit), interval);
         }
@@ -368,12 +378,14 @@ public sealed partial class SimWorld
         if (estimate is { } similar)
         {
             avgDamage = (int)Math.Max(1, Math.Round(similar.AverageHit));
-            Trace.Synthesize(key, $"Monster '{monster.Name}' has no captured hits: estimated {avgDamage} damage every {interval} ms from its wDPS {monster.WeaponDps} and {similar.BasedOn} measured monster(s) of similar level.");
+            if (note)
+                Trace.Synthesize(key, $"Monster '{monster.Name}' has no captured hits: estimated {avgDamage} damage every {interval} ms from its wDPS {monster.WeaponDps} and {similar.BasedOn} measured monster(s) of similar level.");
         }
         else
         {
             avgDamage = Math.Max(15, Math.Max(1, monster.Level) * 5);
-            Trace.Synthesize(key, $"Monster '{monster.Name}' has no captured hits: assuming {avgDamage} damage every {interval} ms.");
+            if (note)
+                Trace.Synthesize(key, $"Monster '{monster.Name}' has no captured hits: assuming {avgDamage} damage every {interval} ms.");
         }
         return (avgDamage, interval);
     }

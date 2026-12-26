@@ -16,8 +16,9 @@ public sealed class SimContext
     private int _postStopMainThreadCalls;
 
     public SimContext(Scenario scenario, GameDataCatalog catalog, SimClock clock, SimulationTrace trace, int seed, string skuaFlavor,
-        int account = RunEvent.FirstActor, IReadOnlyList<string>? accountNames = null)
+        int account = RunEvent.FirstActor, IReadOnlyList<string>? accountNames = null, SimRooms? rooms = null)
     {
+        Rooms = rooms ?? new SimRooms(seed);
         Account = account;
         AccountNames = accountNames ?? [scenario.Player.Username];
         Scenario = scenario;
@@ -46,6 +47,9 @@ public sealed class SimContext
 
     /// <summary>The characters' names of all accounts of the run, in account order.</summary>
     internal IReadOnlyList<string> AccountNames { get; }
+
+    /// <summary>The rooms of the run, shared by its accounts.</summary>
+    public SimRooms Rooms { get; }
 
     public Scenario Scenario { get; }
     public GameDataCatalog Catalog { get; }
