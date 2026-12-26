@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|coverage|livefile|army runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|coverage|livefile|army|rooms|meeting|monstereffects runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -82,6 +82,8 @@ dotnet run --project src\SkuaSim.UI
     becomes `CBO_Storage(<user>).txt`. Never let a run read or write the user's options folder. Which Skua options have an effect: `Api/OptionEffects.cs`.
     Scripts are also cut off from the network, from starting programs and from writing into the Skua folders (`Compilation/SandboxRewriter.cs`, `Runtime/RunSandbox.cs`: private overlay per run, refused calls listed in the report).
   - Consumables: `Data/UsableItems.cs` (what an item does, by rules, never a list of names) and `World/SimWorld.Consumables.cs` (slot 5). An unknown effect is reported, never guessed.
+  - Effects of monsters on players: `Data/GameDataCatalog.MonsterEffects.cs` (one rule over captured auras and stat changes, never a name) and `World/SimWorld.MonsterEffects.cs` (own event chain, first cast one interval
+    after the fight starts; unknown effects are shown and reported). Core test 127. No monster of the sampler rooms has one, so `class-accuracy` must stay identical.
   - `Scenarios/` — scenario JSON model + real AQW boost-gear and enhancement-unlock catalogs.
 - `src/SkuaSim.Cli`, `src/SkuaSim.UI` (Avalonia 12 + CommunityToolkit.Mvvm) — thin front-ends over Core.
 - `tools/skua/` — Skua scripts the user runs in Skua/VibeSkua (`SkuaSim_Diagnostic.cs`, `SkuaSim_SkillRange.cs` measures each skill's real range); `docs/` — bug report template, tester guide.
@@ -105,7 +107,9 @@ dotnet run --project src\SkuaSim.UI
   flow run outside that turn order except through the reported 2 s detach fallback. Every `SimWorld` mutation
   happens under `World.Sync`. A run can have 1-20 accounts (`accounts[]`, `Scenarios/AccountSetup.cs`,
   Core test 124): each has its own `SimClock`, thread, script copy, `SimContext`/`SimWorld` and luck over one `SimTimeline`, which lets only the account with the earliest next step
-  run. Never touch another account's world directly: its script handler may sleep while holding `World.Sync`, so queue an event for it (`SimWorld.Post`). One account must stay byte-identical.
+  run. Never touch another account's world directly: its script handler may sleep while holding `World.Sync`, so queue an event for it (`SimWorld.Post`).
+  Accounts meet through `World/SimWorld.Players.cs` (goto, group, `aggroMon`; Core test 126). Named mutexes, events and semaphores belong to the run and wait in virtual time (`Runtime/SimSync.cs`); file times are
+  virtual (`Runtime/RunSandbox.Times.cs`): a file dated after the run's start counts as one day old. One account must stay byte-identical.
   Accounts in one map and room number share a `SimRoom` (`World/SimRoom.cs`, `World/SimWorld.Rooms.cs`, Core test 125): monsters, fighters, attack chain, respawn, one drop roll per kill.
   Schedule what belongs to the room with `Room.Schedule`, never in an account's own queue.
 - **Many runs share one process:** what a script changes process-wide (default culture, environment variables, options folder) must stay in its own run (`Runtime/SimHooks.ProcessState.cs`,

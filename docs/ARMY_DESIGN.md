@@ -72,9 +72,10 @@ as `CoreBots.KillEscherion` does. "Same loop" uses the real choice, the same `Eq
 - Hydra stays about 19 % slow with the real loop, so the script is not the cause. Its players deal too little together: effects on allies and debuffs of one
   player that help the others are not simulated. Measured on allies so far: `Shielded` (damage taken -50 points) and `Magnitude Mana` (mana cost -20 points).
   Strongest candidate, not tested: ArchPaladin's `Commandment` (wiki: enemy defense -10 % per stack, up to 6, 10 s) raises everybody's damage in the game; here only his own.
-- Missing mechanic: Escherion casts `Inverted` on the player (4 s, about every 22 s, seen 1,027 times): crit chance +0.25, crit multiplier -3.0, so for most classes a crit
-  heals him. Wiki and captured `StatChanges` agree. The simulator ignores it, like every other effect of monsters on players (85 monsters, stage 5).
-- It hardly explains the rest of the solo difference: Dragon of Time's own skills cannot crit. That rest is open.
+- Escherion casts `Inverted` on the player (4 s, about every 22 s, seen 1,027 times): crit chance +0.25, crit multiplier -3.0, so for most classes a crit
+  heals him. Wiki and captured `StatChanges` agree. Simulated since 2026-12-26 (Core test 127).
+- It does not explain the difference: fights of 4-9 s end before the first cast, in the game too (18,741 deaths, 26 casts on the collectors' characters). Kills are the same with
+  it (solo 136 / 135, four accounts 207 / 211). The cause is open.
 - Credit in the room of 4 is still uneven (207 / 187 / 167 / 115; in the game practically all get every kill).
 
 ### A3 with real scripts (2026-12-26)
