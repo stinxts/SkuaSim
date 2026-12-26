@@ -58,7 +58,7 @@ public sealed class AccountSetup
     /// The scenario of each account of a run, the main one first; null when <paramref name="scenario"/> has one account. The options
     /// <c>player1</c>..<c>playerN</c> hold the accounts' names, unless the scenario sets them.
     /// </summary>
-    internal static List<Scenario>? Expand(Scenario scenario)
+    public static List<Scenario>? Expand(Scenario scenario)
     {
         if (scenario.Accounts is not { Count: > 0 } others)
             return null;
