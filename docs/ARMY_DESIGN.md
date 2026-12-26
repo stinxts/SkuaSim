@@ -69,9 +69,10 @@ Kills in 10 minutes; the simulated script only copies the test's fighting, and t
 | Escherion, 1 account | 88-107 | 203-205 |
 
 - Hydra is about 20 % slow. Buffs between players are missing (stage 5); that this is the whole cause is not confirmed.
-- Escherion is too fast, with one account too, so shared rooms are not the main cause. The cause is open.
-- In the game all 4 accounts got practically every Escherion kill; here the first gets about 225 and the last about 80, because the boss dies before
-  all have hit it. Suspected: the test ran with `AggroMonsters`, which puts a player among the fighters without a hit. To check in A3.
+- Escherion is too fast, with one account too, so shared rooms are not the main cause. In the simulator he often dies within 40 ms of his respawn; in the
+  game a kill took about 3 s with 4 accounts and 6 s with one, at a respawn of about 2.5 s. Why he lives longer there is open.
+- In the game all 4 accounts got practically every Escherion kill; here the first gets about 225 and the last about 80, because he dies before all have
+  hit him or drawn his aggro. `AggroMonsters` is simulated (every 250 ms), so it is not the missing part: both differences point to his short life.
 
 ## Risks
 - The room split (A2) touches combat. `class-accuracy` single and farm must stay byte-identical after every stage.
