@@ -106,6 +106,8 @@ dotnet run --project src\SkuaSim.UI
   happens under `World.Sync`. A run can have 1-20 accounts (`accounts[]`, `Scenarios/AccountSetup.cs`,
   Core test 124): each has its own `SimClock`, thread, script copy, `SimContext`/`SimWorld` and luck over one `SimTimeline`, which lets only the account with the earliest next step
   run. Never touch another account's world directly: its script handler may sleep while holding `World.Sync`, so queue an event for it. One account must stay byte-identical.
+- **Many runs share one process:** what a script changes process-wide (default culture, environment variables, options folder) must stay in its own run (`Runtime/SimHooks.ProcessState.cs`,
+  Core test 116). Runs and reports use the invariant culture on every PC.
 - **Time & calendar:** the virtual start is `scenario.startDate` (default 2026-01-01 12:00 UTC), or the PC clock when `startAtCurrentTime` (CLI `--start-date now`) is set — the only wall-clock read allowed to shape a run, done once in `Scenario.ResolveStartUtc` and printed in the report so the run can be reproduced. AQW server time is US
   Eastern (`AeCalendar.ToEastern`): dailies reset at 00:00, weeklies Friday 00:00, monthlies on the 1st. The AE calendar
   (`data\ae_calendar.json`) is only downloaded by `skuasim calendar-update`, and the AQW server list (`data\servers.json`,
