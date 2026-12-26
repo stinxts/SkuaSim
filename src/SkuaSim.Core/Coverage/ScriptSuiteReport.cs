@@ -30,7 +30,7 @@ public static partial class ScriptSuiteReport
     };
 
     public static List<SuiteCause> Causes(IEnumerable<SuiteEntry> entries) =>
-        [.. entries.Where(e => e.Cause != null).GroupBy(e => (e.Class, Key: Pattern(e.Cause!)))
+        [.. entries.Where(e => e.Cause != null).GroupBy(e => (e.Class, Key: e.Class == ScriptClass.MissingData ? e.Cause! : Pattern(e.Cause!)))
             .Select(g => new SuiteCause(g.Key.Class, g.Count() == 1 ? g.First().Cause! : g.Key.Key, [.. g.Select(e => e.Script).Order(StringComparer.Ordinal)]))
             .OrderByDescending(c => c.Scripts.Count).ThenBy(c => c.Class).ThenBy(c => c.Cause, StringComparer.Ordinal)];
 
@@ -66,7 +66,7 @@ public static partial class ScriptSuiteReport
                           (isRun && kind != ScriptClass.CompileError ? $" {With(ConfidenceReport.High):N0} | {With(ConfidenceReport.Medium):N0} | {With(ConfidenceReport.Low):N0} |" : " - | - | - |"));
         }
         sb.AppendLine();
-        AppendCauses(sb, "What stops scripts", "Names and numbers differ from script to script; the count is of scripts.",
+        AppendCauses(sb, "What stops scripts", "Names and numbers differ from script to script (missing data keeps its name: that is what to capture first); the count is of scripts.",
             Causes(ran.Where(e => e.Class is not (ScriptClass.Finished or ScriptClass.StillWorking))));
         AppendCauses(sb, "Finished, but stopped by the script itself", "Bot.Stop, most often because something the script asks for is not there.", Causes(ran.Where(e => e.Class == ScriptClass.Finished)));
         var needs = ran.Select(e => (e.Script, e.Needs)).ToList();
