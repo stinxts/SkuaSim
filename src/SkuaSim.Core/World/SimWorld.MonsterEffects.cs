@@ -14,7 +14,7 @@ public sealed record MonsterEffectUse(string Monster, string Effect, long Casts,
 /// <item><b>When:</b> each effect is its own chain of events beside the monster's attacks. It starts with the fight and the first cast comes one measured
 /// interval later: in the data monsters that die sooner than that are almost never seen to cast (Escherion: 18,741 deaths after about 1 s, 27,869 attacks on the
 /// collectors' characters, 26 casts). So the clock does not run on over a respawn. A cast outside its HP range waits until the HP is in it.</item>
-/// <item><b>On whom:</b> like the monster's attacks (<see cref="ChooseTargets"/>), or on every fighter when one cast was seen on several.</item>
+/// <item><b>On whom:</b> like the monster's attacks (<see cref="ChooseTargets"/>); the data shows no cast that reached several players.</item>
 /// <item><b>What:</b> an aura of the monster on the player: its stat changes add to the class's own numbers like a consumable's do (a captured class was measured without
 /// them: no monster of the class sampler casts anything on players). It lives on after the monster's death, until its time or the player's own death.</item>
 /// <item>An effect whose meaning no packet shows is there for the script (the aura, the server's packet and its text) and changes nothing. It is reported, never guessed.</item>
@@ -72,7 +72,7 @@ public sealed partial class SimWorld
                 return;
             }
             ScheduleMonsterEffect(monster, chain, effect, Now + effect.IntervalMs);
-            var targets = effect.OnEverybody ? monster.Fighters.ToList() : ChooseTargets(monster);
+            var targets = ChooseTargets(monster);
             foreach (var other in targets.Where(t => t != this))
                 other.Post("combat:effect:" + effect.Name, () => other.TakePostedEffect(monster, effect), MonsterEffectKey(monster));
             if (targets.Contains(this))
@@ -137,6 +137,14 @@ public sealed partial class SimWorld
 
     /// <summary>A stat's total from the monsters' effects alone, in percent points; 0 without any.</summary>
     private double MonsterEffectPercent(string stat) => SelfAuras.AnyFromMonster(Now) ? SelfAuras.StatPercent(stat, Now, monsters: true) : 0;
+
+    /// <summary>
+    /// What outside auras add to a captured haste. The measured one ends at the cap of 50 %, but the server takes the effect off the whole haste: what the gear
+    /// gives above the cap goes first.
+    /// </summary>
+    private double HasteOnMeasured => MonsterEffectPercent(SpecStat.Haste) / 100.0 is < 0 and var lost
+        ? OutsideHaste + Math.Min(-lost, Math.Max(0, (CombatProfile?.Stats.Haste ?? 0) - CoreStatRatings.HasteCap))
+        : OutsideHaste;
 
     /// <summary>The client refuses skills and the auto attack ("Cannot act while ..."). Moving stays possible: no source tells.</summary>
     private bool CannotAct => Now < _cannotActUntilMs;

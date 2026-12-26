@@ -61,11 +61,11 @@ public sealed partial class SimWorld
     /// (<c>$tha</c> is the summed stat the server sends; the client recomputes the GCD on every change).
     /// </summary>
     internal double HasteMultiplier => Math.Min(AutoHasteMultiplier,
-        MeasuredDamage?.SkillHaste is { } proven ? CoreStatRatings.HasteCooldownCoefficient(proven + OutsideHaste) : double.MaxValue);
+        MeasuredDamage?.SkillHaste is { } proven ? CoreStatRatings.HasteCooldownCoefficient(proven + HasteOnMeasured) : double.MaxValue);
 
     /// <summary>The auto attack's own multiplier: its measured pace holds even when the skills prove more haste.</summary>
     private double AutoHasteMultiplier => MeasuredDamage?.Haste is { } measured
-        ? CoreStatRatings.HasteCooldownCoefficient(measured + CapturedPingHaste + OutsideHaste) // the class's own haste auras are already in it
+        ? CoreStatRatings.HasteCooldownCoefficient(measured + CapturedPingHaste + HasteOnMeasured) // the class's own haste auras are already in it
         : CoreStatRatings.HasteCooldownCoefficient((CombatProfile?.Stats.Haste ?? 0) + AuraStatPercent(Data.SpecStat.Haste) / 100.0);
 
     /// <summary>The measured haste comes from the auto attack's intervals, so the testers' ping made it look lower by this much.</summary>

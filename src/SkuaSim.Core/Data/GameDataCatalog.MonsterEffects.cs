@@ -40,9 +40,6 @@ public sealed record MonsterEffect
     /// <summary>The server's <c>msgOn</c>, with its "@"; "" when it had none, or changing ones.</summary>
     public string Text { get; init; } = "";
 
-    /// <summary>One cast was seen on several players: it lands on everybody who fights the monster.</summary>
-    public bool OnEverybody { get; init; }
-
     /// <summary>What the data shows but does not explain. An effect without anything known has it as its only description.</summary>
     public IReadOnlyList<string> Unknown { get; init; } = [];
 
@@ -128,7 +125,6 @@ public sealed partial class GameDataCatalog
             StatsByStacks = stats,
             Category = category,
             Text = detail?.Texts is { Counts.Count: 1, Overflow: 0 } text ? text.Counts.Keys.First() : "",
-            OnEverybody = monster.SkillEvents.Values.Any(e => e.MaxTargetsHit > 1 && e.AurasInSameTick.Contains(aura.Name)),
             Unknown = unknown
         };
         if (!result.Known && unknown.Count == 0)
