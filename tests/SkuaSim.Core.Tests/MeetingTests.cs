@@ -316,8 +316,29 @@ internal static class MeetingTests
         Task.WaitAll(runs);
         Assert(alone.Contains("created=True") && alone.Contains("end=") && !alone.Contains("got=False"), alone);
         Assert(runs.All(t => t.Result == alone), "Runs side by side never meet in a mutex:\n" + alone + "\n=====\n" + runs.FirstOrDefault(t => t.Result != alone)?.Result);
+
+        // A run told to share the PC's names waits for the outside world in real time, without spending its own; the short wait gives up.
+        var shared = Setup(dir, "MeetShared", """
+            using var mutex = new Mutex(false, "Global\\SkuaSim_MeetingShared", out var created);
+            var early = mutex.WaitOne(50);
+            var got = mutex.WaitOne(TimeSpan.FromSeconds(120));
+            bot.Log($"shared={created} {early} {got} {(DateTime.Now - Start).TotalMilliseconds:0}");
+            mutex.ReleaseMutex();
+            var own = new AutoResetEvent(false);
+            Task.Run(() => { Thread.Sleep(5000); own.Set(); });
+            bot.Log($"own={own.WaitOne(60_000)} {(DateTime.Now - Start).TotalSeconds:0}");
+            """, null, Maps, null, Members);
+        var compiled = runner.Compile(shared.ScriptPath);
+        var release = new ManualResetEventSlim();
+        var holder = new Thread(() => { using var held = new Mutex(true, "Global\\SkuaSim_MeetingShared"); release.Set(); Thread.Sleep(4000); held.ReleaseMutex(); });
+        holder.Start();
+        release.Wait();
+        var met = runner.Run(new SimulationRunOptions { ScriptPath = shared.ScriptPath, Scenario = shared.Scenario, SeedOverride = 7, GameDataPath = shared.GameDataPath, QuestDataPath = shared.QuestDataPath, Compiled = compiled, SharesNamedObjectsWithPc = true });
+        holder.Join();
+        Assert(Said(met, "shared") == "False False True 0" && Said(met, "own") == "True 5", "The PC's names on request:\n" + Log(met));
+
         outside.ReleaseMutex();
-        Console.WriteLine("   OK: three runs side by side with the same mutex name: the same result as alone");
+        Console.WriteLine("   OK: three runs side by side with the same mutex name: the same result as alone; the PC's names and real waits on request");
     }
 
     // ---------------------------------------------------------------- the user's own army libraries

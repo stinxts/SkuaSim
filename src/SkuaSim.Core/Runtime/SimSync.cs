@@ -8,8 +8,11 @@ public sealed partial class RunSandbox : IDisposable
     private readonly string _names = "SkuaSim-" + Guid.NewGuid().ToString("N") + "-"; // only a name for the PC's list: nothing in the run shows it
     private readonly List<WaitHandle> _named = [];
 
+    /// <summary>The names stay the PC's: the run meets others in them (<see cref="SkuaSim.Core.Runtime.SimulationRunOptions.SharesNamedObjectsWithPc"/>).</summary>
+    public bool PcNames { get; set; }
+
     /// <summary>The PC's name for a named mutex, event or semaphore of this run.</summary>
-    internal string NameOf(string name) => @"Local\" + _names + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)));
+    internal string NameOf(string name) => PcNames ? name : @"Local\" + _names + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)));
 
     /// <summary>
     /// Holds on to a named object until the run ends or the script closes it: one that the script only forgot would vanish when the garbage
@@ -23,6 +26,15 @@ public sealed partial class RunSandbox : IDisposable
                 _named.RemoveAll(h => h.SafeWaitHandle.IsClosed);
             _named.Add(handle);
         }
+    }
+
+    /// <summary>Somebody outside the run may hold it, and he works in real time.</summary>
+    internal bool HeldOutside(WaitHandle handle)
+    {
+        if (!PcNames)
+            return false;
+        lock (_gate)
+            return _named.Contains(handle);
     }
 
     public void Dispose()
@@ -63,7 +75,7 @@ public static class SimSync
     public static int WaitAny(WaitHandle[] waitHandles, int millisecondsTimeout)
     {
         var got = WaitHandle.WaitTimeout;
-        Wait(ms => (got = WaitHandle.WaitAny(waitHandles, ms)) != WaitHandle.WaitTimeout, millisecondsTimeout);
+        Wait(waitHandles, ms => (got = WaitHandle.WaitAny(waitHandles, ms)) != WaitHandle.WaitTimeout, millisecondsTimeout);
         return got;
     }
 
@@ -71,14 +83,14 @@ public static class SimSync
     public static bool WaitAll(WaitHandle[] waitHandles, TimeSpan timeout) => WaitAll(waitHandles, Ms(timeout));
     public static bool WaitAll(WaitHandle[] waitHandles, int millisecondsTimeout, bool exitContext) => WaitAll(waitHandles, millisecondsTimeout);
     public static bool WaitAll(WaitHandle[] waitHandles, TimeSpan timeout, bool exitContext) => WaitAll(waitHandles, Ms(timeout));
-    public static bool WaitAll(WaitHandle[] waitHandles, int millisecondsTimeout) => Wait(ms => WaitHandle.WaitAll(waitHandles, ms), millisecondsTimeout);
+    public static bool WaitAll(WaitHandle[] waitHandles, int millisecondsTimeout) => Wait(waitHandles, ms => WaitHandle.WaitAll(waitHandles, ms), millisecondsTimeout);
 
     internal static int Ms(TimeSpan timeout) => timeout == Timeout.InfiniteTimeSpan ? Timeout.Infinite : (int)Math.Clamp(timeout.TotalMilliseconds, 0, int.MaxValue);
 
-    /// <summary><paramref name="take"/> gets how long it may block for real: not at all in a run.</summary>
-    internal static bool Wait(Func<int, bool> take, int timeoutMs)
+    /// <summary><paramref name="take"/> gets how long it may block for real: not at all in a run, unless another run may hold one of the handles.</summary>
+    internal static bool Wait(IEnumerable<WaitHandle> handles, Func<int, bool> take, int timeoutMs)
     {
-        if (SimHooks.Source is not { } clock)
+        if (SimHooks.Source is not { } clock || SimHooks.Sandbox is { } sandbox && handles.Any(sandbox.HeldOutside))
             return take(timeoutMs);
         return take(0) || timeoutMs != 0 && clock.WaitForHandle(() => take(0), timeoutMs < 0 ? long.MaxValue : timeoutMs);
     }
@@ -88,7 +100,7 @@ public static class SimSync
 public sealed class SimWait(WaitHandle handle)
 {
     public bool WaitOne() => WaitOne(Timeout.Infinite);
-    public bool WaitOne(int millisecondsTimeout) => SimSync.Wait(handle.WaitOne, millisecondsTimeout);
+    public bool WaitOne(int millisecondsTimeout) => SimSync.Wait([handle], handle.WaitOne, millisecondsTimeout);
     public bool WaitOne(TimeSpan timeout) => WaitOne(SimSync.Ms(timeout));
     public bool WaitOne(int millisecondsTimeout, bool exitContext) => WaitOne(millisecondsTimeout);
     public bool WaitOne(TimeSpan timeout, bool exitContext) => WaitOne(timeout);

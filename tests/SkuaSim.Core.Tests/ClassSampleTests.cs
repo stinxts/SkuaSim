@@ -77,6 +77,11 @@ internal static class ClassSampleTests
                 }
             }
         }));
+        if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "samplerclients")
+        {
+            TestSeveralClients();
+            return;
+        }
         TestFullRun();
         TestWeaponChoice();
         TestStartInHouse();
@@ -636,7 +641,11 @@ internal static class ClassSampleTests
         _dir = Path.GetDirectoryName(progress)!;
         var scenario = Make(progress, 60);
         scenario.Player.Username = user;
-        var report = new SimulationRunner(installation).Run(new SimulationRunOptions { ScriptPath = script, Scenario = scenario, GameDataPath = Path.Combine(_dir, "gamedata.json") });
+        var report = new SimulationRunner(installation).Run(new SimulationRunOptions
+        {
+            ScriptPath = script, Scenario = scenario, GameDataPath = Path.Combine(_dir, "gamedata.json"),
+            SharesNamedObjectsWithPc = true // the writers are real processes on one real file
+        });
         Console.WriteLine($"{report.Outcome} {report.StopReason} {report.ExceptionText}\n{LogText(report)}");
         return report.Outcome == SimulationOutcome.Completed ? 0 : 1;
     }

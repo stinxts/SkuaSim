@@ -61,6 +61,12 @@ public sealed class SimulationRunOptions
     /// loaded PC must not look like a blocked script.
     /// </summary>
     public double RealTimePatience { get; init; } = 1;
+    /// <summary>
+    /// For runs that share real files on purpose: named mutexes, events and semaphores keep the PC's names, so the runs meet in them, and a wait for
+    /// one blocks in real time, up to the script's own timeout (virtual time would be over while the other run still writes). Such a run depends
+    /// on the others and may not repeat. Only for runs of one account: accounts that waited for each other this way would stand still.
+    /// </summary>
+    public bool SharesNamedObjectsWithPc { get; init; }
 }
 
 /// <summary>
@@ -581,6 +587,7 @@ public sealed class SimulationRunner
         folders.Sandbox.StartUtc ??= clock.Epoch;
         trace.PrivateFolder = folders.AppData;
         folders.Sandbox.Protect(options.ProtectedDirectories.ToArray());
+        folders.Sandbox.PcNames = options.SharesNamedObjectsWithPc;
         if (account.IsMain)
             folders.Sandbox.OnBlocked = call => (SkuaSim.Runtime.SimHooks.Current?.Trace ?? trace).World($"Blocked network call: {call}");
         var previousAppData = SkuaSim.Runtime.SimHooks.PrivateAppData;
