@@ -12,7 +12,7 @@ public sealed record MonsterEffectUse(string Monster, string Effect, long Casts,
 /// The effects monsters put on players (<see cref="GameDataCatalog.EffectsOf"/>): one rule for every monster, all numbers from the collected data.
 /// <list type="bullet">
 /// <item><b>When:</b> each effect is its own chain of events beside the monster's attacks. It starts with the fight and the first cast comes one measured
-/// interval later: in the data monsters that die sooner than that are almost never seen to cast (Escherion: 18,741 deaths after about 1 s, 27,869 attacks on the
+/// interval later (a short fight gets fewer casts than the measured average, most of all from a monster that takes turns with several effects): in the data monsters that die sooner than that are almost never seen to cast (Escherion: 18,741 deaths after about 1 s, 27,869 attacks on the
 /// collectors' characters, 26 casts). So the clock does not run on over a respawn. A cast outside its HP range waits until the HP is in it.</item>
 /// <item><b>On whom:</b> like the monster's attacks (<see cref="ChooseTargets"/>); the data shows no cast that reached several players.</item>
 /// <item><b>What:</b> an aura of the monster on the player: its stat changes add to the class's own numbers like a consumable's do (a captured class was measured without
