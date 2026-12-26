@@ -23,12 +23,12 @@ public interface ISimTimeSource
 /// and Stopwatch to these members, so scripts run on the simulator's virtual clock (fast and deterministic).
 /// When no simulation is active, every member falls back to the real system behavior.
 /// </summary>
-public static class SimHooks
+public static partial class SimHooks
 {
     // ---------------------------------------------------------------- the run this code belongs to
 
-    /// <summary>What a run's script reaches through statics: its clock, its bot and its log.</summary>
-    internal sealed class RunSlot
+    /// <summary>What a run's script reaches through statics: its clock, its bot, its log and its process-wide settings (SimHooks.ProcessState.cs).</summary>
+    internal sealed partial class RunSlot
     {
         public volatile ISimTimeSource? Clock;
         public volatile object? Bot;
@@ -73,6 +73,7 @@ public static class SimHooks
             _anyActive = Active.Count > 0;
         }
         _slot.Value = null;
+        slot.Start.Dispose();
     }
 
     public static ISimTimeSource? Source => _source;

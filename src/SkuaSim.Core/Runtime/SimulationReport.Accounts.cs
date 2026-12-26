@@ -21,6 +21,27 @@ public sealed partial class SimulationReport
     [JsonIgnore]
     public IReadOnlyList<(int Account, string Why)> AccountsCutByRealTime { get; internal set; } = [];
 
+    /// <summary>The accounts that ended with a script exception or stalled, by number; the main one too. Empty in a run with one account.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<(int Account, SimulationOutcome Outcome)> FailedAccounts => Accounts == null ? [] :
+        [.. Accounts.Select(a => (a.Number, a.Report.Outcome)).Prepend((RunEvent.FirstActor, Outcome))
+            .Where(a => a.Item2 is SimulationOutcome.ScriptException or SimulationOutcome.Stalled)];
+
+    /// <summary>
+    /// Exit code of a run. Without scenario asserts: 0 completed/stopped, 2 compile error or script exception, 3 stalled; with several accounts
+    /// the first one that failed decides. With asserts, they decide (the expected outcome is one of them): 0 all passed, 4 one failed; a compile error stays 2.
+    /// </summary>
+    [JsonIgnore]
+    public int ExitCode =>
+        Outcome == SimulationOutcome.CompileError ? 2
+        : Assertions.Count > 0 ? AssertionsFailed == 0 ? 0 : 4
+        : (FailedAccounts.Count > 0 ? FailedAccounts[0].Outcome : Outcome) switch
+        {
+            SimulationOutcome.ScriptException => 2,
+            SimulationOutcome.Stalled => 3,
+            _ => 0
+        };
+
     /// <summary>XP gained over the run, level-ups included. Not part of the report JSON.</summary>
     [JsonIgnore]
     public long XpGained { get; init; }
@@ -38,6 +59,8 @@ public sealed partial class SimulationReport
         foreach (var other in Accounts)
             Row(other.Number, other.Name, other.StartSeconds, other.Report);
         sb.AppendLine();
+        if (FailedAccounts.Count > 0)
+            sb.AppendLine($"**Failed:** {string.Join(", ", FailedAccounts.Select(a => $"account {a.Account} ({a.Outcome})"))}.").AppendLine();
         if (AccountsCutByRealTime.Count > 0)
             sb.AppendLine($"**This run may not repeat**, real time had a part in it: {string.Join("; ", AccountsCutByRealTime.Select(c => $"account {c.Account}: {c.Why}"))}.").AppendLine();
         return sb.ToString();

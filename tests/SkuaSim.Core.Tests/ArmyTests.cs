@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -308,7 +309,8 @@ internal static class ArmyTests
         Assert(all[4].VirtualDuration >= TimeSpan.FromMinutes(12) && all[4].Kills > 50, $"The others go on to the end of the run ({all[4].VirtualDuration}, {all[4].Kills} kills)");
         var text = r.ToMarkdown();
         Assert(text.Contains("| 2 | Bbtwo |") && text.Contains("- **Exception:** `System.InvalidOperationException: two fails`"), text);
-        Console.WriteLine($"   OK: exception, stall, stop, limit side by side; main account {r.Outcome}");
+        Assert(text.Contains("**Failed:** account 2 (ScriptException), account 3 (Stalled).") && r.ExitCode == 2 && all[2].ExitCode == 3 && all[4].ExitCode == 0, $"The first failed account decides the exit code ({r.ExitCode})");
+        Console.WriteLine($"   OK: exception, stall, stop, limit side by side; main account {r.Outcome}, exit code {r.ExitCode}");
 
         var bad = runner.Run(Setup(dir, "ArmyBad", "bot.Log(\"x\");", Named("Aaone")));
         Assert(bad.Outcome == SimulationOutcome.ScriptException && bad.ExceptionText!.Contains("Aaone") && bad.ScriptLogs.Count == 0, Log(bad));
@@ -367,11 +369,15 @@ internal static class ArmyTests
 
     // ---------------------------------------------------------------- the same in every process
 
+    private const string SameText = "same.txt";
+
     private static string Fingerprint(SimulationRunner runner, string dir)
     {
         var file = Path.Combine(dir, "same.jsonl");
         var r = runner.Run(Setup(dir, "ArmySame", FarmBody, FarmAccounts(), Farm, file));
         var text = Regex.Replace(r.ToMarkdown().Replace(Path.GetFullPath(dir), "<dir>"), @"- \*\*(Compile|Real) Time:\*\*.*", "") + string.Concat(All(r).Select(Result)).Replace(JsonEncodedText.Encode(Path.GetFullPath(dir)).ToString(), "<dir>");
+        // Kept next to the timeline, so that a run that differs can be compared line by line.
+        File.WriteAllText(Path.Combine(dir, SameText), text.ReplaceLineEndings("\n") + "\n" + File.ReadAllText(file));
         return $"FINGERPRINT {Convert.ToHexString(SHA256.HashData([.. Encoding.UTF8.GetBytes(text), .. File.ReadAllBytes(file)]))[..16]}";
     }
 
@@ -384,10 +390,20 @@ internal static class ArmyTests
 
     private static void TestProcesses(SimulationRunner runner, string dir)
     {
+        string Text(string folder) => File.ReadAllText(Path.Combine(folder, SameText));
+        // On a PC with another language too: the report once took the culture an earlier script had left in the process (Core test 116).
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = new CultureInfo("pt-BR");
         var own = Fingerprint(runner, dir);
-        Assert(own == Fingerprint(runner, dir), "The same run twice in one process");
-        var children = new[] { RunChildProcess(Path.Combine(dir, "p1")), RunChildProcess(Path.Combine(dir, "p2")) };
-        Assert(children.All(c => c == own), $"The report and the timeline of an army must be the same in every process: {own}, {string.Join(", ", children)}");
+        var first = Text(dir);
+        CultureInfo.CurrentCulture = new CultureInfo("en-US");
+        Assert(own == Fingerprint(runner, dir), "The same run twice in one process: " + FirstDifference(first, Text(dir)));
+        CultureInfo.CurrentCulture = culture;
+        foreach (var child in new[] { Path.Combine(dir, "p1"), Path.Combine(dir, "p2") })
+        {
+            var print = RunChildProcess(child);
+            Assert(print == own, $"The report and the timeline of an army must be the same in every process: {own}, {print}: {FirstDifference(first, Text(child))}");
+        }
         Console.WriteLine($"   OK: 5 accounts, same report and timeline in 3 processes ({own})");
     }
 

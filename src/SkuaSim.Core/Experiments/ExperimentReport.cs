@@ -18,6 +18,7 @@ public static class ExperimentReport
     /// <param name="command">The start of the command that runs this experiment, for the lines that repeat a run.</param>
     public static string ToMarkdown(ExperimentResult result, string command)
     {
+        using var english = SkuaSim.Runtime.SimHooks.CultureScope.English();
         var file = result.File;
         var rows = result.Rows;
         var sb = new StringBuilder();

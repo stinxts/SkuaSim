@@ -9,7 +9,7 @@ namespace SkuaSim.Core.Runtime;
 internal sealed class SimTimeline
 {
     private readonly object _gate = new();
-    private readonly List<SimClock> _clocks = new(); // accounts that have not ended, by number
+    private volatile SimClock[] _clocks = []; // accounts that have not ended, by number; replaced, never changed, so that MoveTo needs no lock
     private volatile SimClock? _turn;
     private long _nowMs;
 
@@ -21,8 +21,8 @@ internal sealed class SimTimeline
     /// <summary>Adds an account, in account order and before <see cref="Begin"/>.</summary>
     public void Join(SimClock clock)
     {
-        _clocks.Add(clock);
-        Shared = _clocks.Count > 1;
+        _clocks = [.. _clocks, clock];
+        Shared = _clocks.Length > 1;
     }
 
     public bool HasTurn(SimClock clock) => !Shared || ReferenceEquals(_turn, clock);
@@ -58,11 +58,11 @@ internal sealed class SimTimeline
     {
         lock (_gate)
         {
-            _clocks.Remove(clock);
+            _clocks = [.. _clocks.Where(c => !ReferenceEquals(c, clock))];
             if (!ReferenceEquals(_turn, clock))
                 return;
             _turn = null;
-            if (_clocks.Count > 0)
+            if (_clocks.Length > 0)
                 Grant(First());
         }
     }
@@ -83,11 +83,12 @@ internal sealed class SimTimeline
     // Asked anew each time: what one account does may give another an earlier step than the one it went to sleep with.
     private SimClock First()
     {
-        var first = _clocks[0];
+        var clocks = _clocks;
+        var first = clocks[0];
         var firstMs = first.NextStepMs();
-        for (var i = 1; i < _clocks.Count; i++)
-            if (_clocks[i].NextStepMs() is var ms && ms < firstMs)
-                (first, firstMs) = (_clocks[i], ms);
+        for (var i = 1; i < clocks.Length; i++)
+            if (clocks[i].NextStepMs() is var ms && ms < firstMs)
+                (first, firstMs) = (clocks[i], ms);
         return first;
     }
 

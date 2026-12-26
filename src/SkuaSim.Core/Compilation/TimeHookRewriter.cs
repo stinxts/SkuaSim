@@ -5,8 +5,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace SkuaSim.Core.Compilation;
 
 /// <summary>
-/// Rewrites real-time APIs to the simulator's virtual clock hooks (SkuaSim.Runtime.SimHooks / SimStopwatch), and the
-/// user folders scripts use to the run's private ones.
+/// Rewrites real-time APIs to the simulator's virtual clock hooks (SkuaSim.Runtime.SimHooks / SimStopwatch), the
+/// user folders scripts use to the run's private ones, and process-wide settings (default culture, environment variables) to the run's own.
 /// Purely syntactic and line-preserving, so compiler diagnostics and stack traces keep the original line numbers.
 /// </summary>
 public sealed class TimeHookRewriter : CSharpSyntaxRewriter
@@ -32,6 +32,9 @@ public sealed class TimeHookRewriter : CSharpSyntaxRewriter
     private static readonly HashSet<string> ClientFileNames = new(StringComparer.Ordinal)
         { "ClientFileSources", "Skua.Core.Models.ClientFileSources", "global::Skua.Core.Models.ClientFileSources" };
 
+    private static readonly HashSet<string> CultureNames = new(StringComparer.Ordinal)
+        { "CultureInfo", "System.Globalization.CultureInfo", "global::System.Globalization.CultureInfo" };
+
     private static readonly HashSet<string> GcNames = new(StringComparer.Ordinal)
         { "GC", "System.GC", "global::System.GC" };
 
@@ -52,7 +55,7 @@ public sealed class TimeHookRewriter : CSharpSyntaxRewriter
             var target = member.Expression.ToString();
             var name = member.Name.Identifier.ValueText;
             if ((name == "Sleep" && ThreadNames.Contains(target)) || (name is "Delay" or "Run" or "WaitAll" or "WaitAny" && TaskNames.Contains(target)) ||
-                (name == "GetFolderPath" && EnvironmentNames.Contains(target)) ||
+                (name is "GetFolderPath" or "GetEnvironmentVariable" or "SetEnvironmentVariable" && EnvironmentNames.Contains(target)) ||
                 (name is "Collect" or "WaitForPendingFinalizers" && GcNames.Contains(target)))
             {
                 RewriteCount++;
@@ -107,6 +110,8 @@ public sealed class TimeHookRewriter : CSharpSyntaxRewriter
             hook = name switch { "Now" => "OffsetNow", "UtcNow" => "OffsetUtcNow", _ => null };
         else if (EnvironmentNames.Contains(target))
             hook = name switch { "TickCount" => "TickCount", "TickCount64" => "TickCount64", _ => null };
+        else if (CultureNames.Contains(target) && name is "DefaultThreadCurrentCulture" or "DefaultThreadCurrentUICulture")
+            hook = name;
 
         if (hook != null)
         {

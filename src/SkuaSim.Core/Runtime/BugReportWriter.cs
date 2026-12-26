@@ -16,6 +16,7 @@ public static class BugReportWriter
 
     public static string ToMarkdown(Scenario diagnostic, SimulationReport report, string? diagnosticPath = null)
     {
+        using var english = SkuaSim.Runtime.SimHooks.CultureScope.English();
         var sb = new StringBuilder();
         var script = string.IsNullOrWhiteSpace(diagnostic.Script) ? Path.GetFileName(report.ScriptPath) : diagnostic.Script;
         sb.AppendLine($"# Bug report — `{script}`");

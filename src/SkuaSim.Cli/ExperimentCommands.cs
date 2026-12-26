@@ -55,7 +55,7 @@ internal static partial class CliEntry
                 Console.WriteLine(report.ToMarkdown());
                 if ((GetOption(args, "--report") ?? GetOption(args, "-o")) is { } reportPath)
                     Save(reportPath, reportPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? report.ToJson() : report.ToMarkdown(), "Report");
-                return ExitCode(report);
+                return report.ExitCode;
             }
 
             // The user's PC runs game clients beside it.
