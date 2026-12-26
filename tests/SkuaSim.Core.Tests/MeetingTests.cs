@@ -360,6 +360,7 @@ internal static class MeetingTests
         r = Library("MeetButler", "Army/CoreArmyLite", "if (Me == 3) { bot.Map.Join(\"pit-1\"); At(120); }\n" + party.Replace("\"hall\"", "\"hall\", null, 3"), 3);
         met = All(r).Select(a => Said(a, "met").Split(' ', 2)).ToList();
         Assert(All(r).All(a => a.Outcome == SimulationOutcome.Completed && a.CutByRealTime == null) && All(r).Take(2).All(a => Log(a).Contains("initiating Butler")), Logs(r));
+        Assert(met.All(m => m.Length == 2 && m[1] == met[0][1] && m[1].EndsWith("Aaone,Bbtwo,Cc3")) && met.All(m => int.Parse(m[0]) is > 120 and < 240), "Butler finds the third:\n" + Logs(r));
         Console.WriteLine($"   ... Butler: {string.Join(" | ", met.Select(m => string.Join(' ', m)))}");
 
         r = Library("MeetArmy", "Ultras/CoreEngine.cs\n//cs_include Scripts/Ultras/CoreUltra", """
