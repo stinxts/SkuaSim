@@ -64,7 +64,7 @@ public sealed partial class SimClock
     public int NextScriptRandomSeed()
     {
         var n = Interlocked.Increment(ref _scriptRandoms);
-        return SkuaSim.Core.World.StableHash.Of(Context?.Seed ?? 0, RngDomains.Script + "/" + n.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return SkuaSim.Core.World.StableHash.Of(Context?.Seed ?? 0, RngDomains.Of(Context?.Account ?? 1, RngDomains.Script + "/" + n.ToString(System.Globalization.CultureInfo.InvariantCulture)));
     }
 
     /// <summary>
@@ -288,7 +288,7 @@ public sealed partial class SimClock
                 Monitor.Wait(_gate, 20);
                 // The main thread has the turn but is not advancing the clock (e.g. blocked on task.Wait()): run free.
                 var now = DateTime.UtcNow;
-                if (_turn == null && !_paused &&
+                if (_turn == null && !_paused && HasTurn &&
                     (now - waitStart).TotalSeconds > FlowDetachRealSeconds * RealTimePatience &&
                     (now - LastAdvanceRealUtc).TotalSeconds > FlowDetachRealSeconds * RealTimePatience &&
                     _pendingFlows.Contains(flow))

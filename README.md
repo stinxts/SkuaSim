@@ -288,6 +288,32 @@ wanted item (the item the script keeps asking for) and active quest; quests that
 The first line describes the run, the last one holds the full time tables. The file has no character name, no folder path and no PC time, does not
 change the result, and is byte-identical for the same script, scenario, seed and data. It stops after 1,000,000 events and then says so, as does the report.
 
+### Several accounts in one run
+
+`"accounts"` in a scenario adds up to 19 accounts to the main player, who is account 1. Each runs its own copy of the script:
+
+```json
+{
+  "player": { "username": "Main", "class": "Void Highlord" },
+  "accounts": [
+    { "name": "Second", "class": "LightCaster", "startDelaySeconds": 5 },
+    { "name": "Third", "level": 60, "gear": [ { "name": "Awescended Omni Cowl", "category": "Helm" } ], "options": { "ArmySize": 3 } }
+  ]
+}
+```
+
+- Fields: `name`, `class`, `classRank`, `classPoints`, `level`, `xp`, `gold`, `coins`, `isMember`, `gear` (worn on top of the inventory), `inventory`, `bank`,
+  `tempInventory`, `house`, `quests`, `factions`, `location`, `boosts`, `enhancements`, `options`, `botOptions`, `cbo`, `cboFile`, `startDelaySeconds`.
+  What an account does not set comes from the main player; `options`, `botOptions` and `cbo` key by key.
+- The script options `player1`..`player20` are filled with the names, unless the scenario sets them.
+- One script works at a time, in order of virtual time, then account number, so a run repeats. The accounts have their own luck, static fields and CBO file, and share
+  one private options folder. The main account gets the same result as without the others, as long as its script does not read what they write there.
+- **The accounts do not meet yet:** each is alone in its rooms. Shared monsters and drops, goto and party come later.
+- The run ends when all accounts have ended. An account that fails, stalls or stops does not end the others.
+- The report starts with a table of the accounts, then the main account's report, then a short section for each other account.
+- Asserts and exit codes are about the main account; an assert with `"account": 2` is about that one. In the timeline, `actor` is the account's number.
+  `--trace t.jsonl` writes `t.account2.jsonl` and so on for the others.
+
 ### Experiments: which setup is best
 
 `skuasim experiment <file.json>` runs one script with many variants of a scenario and says which variant did best, by how much, and why the
@@ -366,7 +392,7 @@ The suite scenarios name `"dataSnapshot": "2026-11-24"`; on another machine crea
 
 ## Known Limitations
 
-- **Single player per run.** Army scripts, `Bot.Player.Goto`, party buffs and shared monsters arrive with Phase 4.
+- **Accounts do not meet.** A run can have [several accounts](#several-accounts-in-one-run), but shared monsters, `Bot.Player.Goto`, party buffs and army sync are not simulated yet.
 - **Fidelity follows the data.** Script logic bugs (loops, conditions, inventory/bank/quest accounting, purchase math) reproduce very well; anything not yet captured is synthesized and flagged. Exact server timing, Ultra boss choreography and Flash client quirks need later phases.
 - **Still estimated:** the XP/gold of monsters never measured (rule by level), quest reputation for quests never turned in while collecting, and the gold returned when selling (25 % of the shop price, flagged; AC items return nothing yet). AE resource boosts (Legion Token, Void Aura, Blood Gems…) are listed in the calendar but not simulated. Consumables (potions/elixirs/tonics/scrolls) are not captured.
 - **House items** are set in the scenario JSON (`"house": [...]`), like inventory and bank; the editor has no item lists yet.

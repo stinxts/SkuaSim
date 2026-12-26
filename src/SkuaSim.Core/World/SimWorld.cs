@@ -1656,6 +1656,9 @@ public sealed partial class SimWorld
         return OfficialRespawnFallbackMs;
     }
 
+    /// <summary>XP the character got while it could still level.</summary>
+    public long XpGained { get; private set; }
+
     private void GainExperience(int amount)
     {
         if (amount <= 0)
@@ -1667,6 +1670,7 @@ public sealed partial class SimWorld
             return;
         }
 
+        XpGained += amount;
         long pool = (long)XP + amount;
         while (Level < MaxLevel)
         {

@@ -103,6 +103,7 @@ public sealed class SimScheduler
 /// world event due in between, so hours of farming run in seconds and the same seed gives the same result.
 /// Background work started by scripts with Task.Run runs as managed flows, one thread at a time, in virtual-time order
 /// (see SimClock.Flows.cs); other background threads wait until the main thread's clock reaches their wake-up time.
+/// In a run with several accounts each has its own clock over one shared time (SimTimeline.cs, SimClock.Accounts.cs).
 /// </summary>
 public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
 {
@@ -111,7 +112,6 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
 
     private readonly object _gate = new();
     private readonly object _pauseGate = new();
-    private long _nowMs;
     private int _spinCounter;
     private bool _spinNoted;
     private volatile bool _paused;
@@ -121,7 +121,7 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
     private double _speedMultiplier;
     private double _realDebtMs;
 
-    public SimClock(DateTime epoch) => Epoch = epoch;
+    public SimClock(DateTime epoch) : this(epoch, new SimTimeline(), 0) { }
 
     public DateTime Epoch { get; }
     public SimScheduler Scheduler { get; } = new();
@@ -136,7 +136,7 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
     public DateTime LastAdvanceRealUtc { get; private set; } = DateTime.UtcNow;
     internal SimContext? Context { get; set; }
 
-    public long NowMs => Interlocked.Read(ref _nowMs);
+    public long NowMs => Timeline.NowMs;
     public DateTime Now => Epoch.AddMilliseconds(NowMs);
     public long ElapsedMilliseconds => NowMs;
     public bool IsMainThread => Environment.CurrentManagedThreadId == MainThreadId;
@@ -296,10 +296,29 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
     public void Advance(long milliseconds)
     {
         WaitIfPaused();
+        var target = NowMs + Math.Max(0, milliseconds);
+        var outerTarget = _targetMs; // of the sleep this one is inside of: a script's event handler can sleep too
+        Volatile.Write(ref _targetMs, target);
+        try
+        {
+            AdvanceTo(target);
+        }
+        finally
+        {
+            Volatile.Write(ref _targetMs, outerTarget);
+        }
+    }
+
+    private void AdvanceTo(long target)
+    {
         var prevNow = NowMs;
-        var target = prevNow + Math.Max(0, milliseconds);
         while (true)
         {
+            if (Timeline.Shared)
+            {
+                Timeline.Take(this);
+                prevNow = Math.Max(prevNow, NowMs);
+            }
             // World events and managed background flows run in virtual-time order; at the same instant world events
             // go first, then flows in creation/yield order. Only one script thread runs at a time.
             var hasEvent = Scheduler.TryPeekDue(target, out var eventDue);
@@ -429,7 +448,7 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
                 Monitor.Wait(_gate, 20);
                 var now = DateTime.UtcNow;
                 var pausedDelta = TotalPausedMs - startPausedMs;
-                if (!_paused &&
+                if (!_paused && HasTurn &&
                     (now - LastAdvanceRealUtc).TotalSeconds > FlowDetachRealSeconds * RealTimePatience &&
                     (now - realStart).TotalMilliseconds - pausedDelta > FlowDetachRealSeconds * RealTimePatience * 1000)
                 {
@@ -480,10 +499,9 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
         }
     }
 
-    /// <summary>The only place where virtual time moves.</summary>
     private void SetNow(long value)
     {
-        Context?.Record.Pass(NowMs, value);
-        Interlocked.Exchange(ref _nowMs, value);
+        if (!Closed)
+            Timeline.MoveTo(value);
     }
 }

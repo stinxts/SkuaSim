@@ -22,10 +22,10 @@ public sealed partial class SimulationReport
     public IReadOnlyList<int> ShopsOpened { get; init; } = [];
 
     public string? TimelineFilePath { get; init; }
-    public long TimelineEvents { get; init; }
+    public long TimelineEvents { get; internal set; }
 
     /// <summary>Why the timeline file does not hold the whole run; null when it does.</summary>
-    public string? TimelineCut { get; init; }
+    public string? TimelineCut { get; internal set; }
 
     private void AppendTime(StringBuilder sb)
     {

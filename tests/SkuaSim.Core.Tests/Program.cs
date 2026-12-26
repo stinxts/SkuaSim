@@ -22,6 +22,9 @@ if (args.Length >= 2 && args[0] == CboTests.ChildArg)
     return CboTests.RunChild(installation, args[1]);
 
 // Child-process mode used by the determinism test of the waits.
+if (args.Length >= 2 && args[0] == ArmyTests.ChildArg)
+    return ArmyTests.RunChild(installation, args[1]);
+
 if (args.Length >= 2 && args[0] == RecordTests.ChildArg)
     return RecordTests.RunChild(installation, args[1]);
 
@@ -239,6 +242,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "army") // several accounts in one run (124)
+            {
+                ArmyTests.Run(installation, tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "experiment") // experiments: patches, jobs, the search, failures, whatif (120)
             {
                 ExperimentTests.Run(installation, tempDir);
@@ -355,6 +364,7 @@ internal static class CoreTests
             HuntTests.Run(runner, tempDir);
             CoverageTests.Run(installation, tempDir);
             LiveFileTests.Run(runner, tempDir);
+            ArmyTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");

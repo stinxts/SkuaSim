@@ -16,19 +16,23 @@ public static class ScenarioAssertions
 {
     private const StringComparison Ci = StringComparison.OrdinalIgnoreCase;
 
+    /// <summary>An assert is about the main account unless it names another one.</summary>
     public static List<AssertionResult> Evaluate(IReadOnlyList<AssertSetup>? asserts, SimulationReport report)
     {
         var results = new List<AssertionResult>();
         if (asserts == null)
             return results;
-        var ran = report.Outcome != SimulationOutcome.CompileError && report.EndScenario != null;
         for (var i = 0; i < asserts.Count; i++)
         {
             var a = asserts[i];
             AssertionResult result;
             try
             {
-                result = EvaluateOne(i + 1, a, report, ran);
+                var of = a.Account is null or RunEvent.FirstActor ? report
+                    : report.Accounts?.FirstOrDefault(x => x.Number == a.Account)?.Report ?? throw new InvalidAssert($"the run has no account {a.Account}");
+                result = EvaluateOne(i + 1, a, of, of.Outcome != SimulationOutcome.CompileError && of.EndScenario != null);
+                if (!ReferenceEquals(of, report))
+                    result = result with { Description = $"account {a.Account}: {result.Description}" };
             }
             catch (InvalidAssert ex)
             {

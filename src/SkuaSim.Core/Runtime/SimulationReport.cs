@@ -37,7 +37,7 @@ public sealed partial class SimulationReport
     /// end differently on a busy PC: what it was. Null for every other run. Not part of the report JSON.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public string? CutByRealTime { get; init; }
+    public string? CutByRealTime { get; internal set; }
 
     /// <summary>For a stalled run: why the Skua call it was in could never end, when that is known. Not part of the report JSON (the warnings say it).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -137,7 +137,10 @@ public sealed partial class SimulationReport
 
     public string ToJson() => JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
 
-    public string ToMarkdown()
+    /// <summary>The report of the main account; in a run with several, with their table before it and the others' sections after it.</summary>
+    public string ToMarkdown() => Accounts == null ? OwnMarkdown() : AccountTable() + OwnMarkdown() + OtherAccounts();
+
+    private string OwnMarkdown()
     {
         var sb = new StringBuilder();
         sb.AppendLine($"# SkuaSim Execution Report — `{Path.GetFileName(ScriptPath)}`");

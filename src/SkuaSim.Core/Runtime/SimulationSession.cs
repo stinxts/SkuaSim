@@ -80,6 +80,7 @@ public sealed class SimulationSession : IDisposable
     private SimClock? _clock;
     private SimContext? _ctx;
     private SimulationTrace? _trace;
+    private readonly List<(SimContext Ctx, SimClock Clock)> _others = new(); // accounts beside the main one; the live view shows the main one
     private SimulationReport? _report;
     private Stopwatch? _executionSw;
     private long _pausedAtExecutionStartMs;
@@ -144,7 +145,7 @@ public sealed class SimulationSession : IDisposable
 
     public bool IsPaused
     {
-        get { lock (_stateGate) return _clock?.IsPaused ?? _pausedRequested; }
+        get { lock (_stateGate) return _clock == null ? _pausedRequested : _clock.IsPaused || _others.Any(o => o.Clock.IsPaused); }
     }
 
     public SimulationReport? Report
@@ -163,6 +164,8 @@ public sealed class SimulationSession : IDisposable
                 _speedMultiplier = normalized;
                 if (_clock != null)
                     _clock.SpeedMultiplier = normalized;
+                foreach (var other in _others)
+                    other.Clock.SpeedMultiplier = normalized;
             }
         }
     }
@@ -191,6 +194,8 @@ public sealed class SimulationSession : IDisposable
             if (_clock != null)
             {
                 _clock.Pause();
+                foreach (var other in _others)
+                    other.Clock.Pause();
                 if (_state == SimulationState.Running)
                 {
                     _state = SimulationState.Paused;
@@ -216,6 +221,8 @@ public sealed class SimulationSession : IDisposable
             if (_clock != null)
             {
                 _clock.Resume();
+                foreach (var other in _others)
+                    other.Clock.Resume();
                 if (_state == SimulationState.Paused)
                 {
                     _state = SimulationState.Running;
@@ -233,6 +240,7 @@ public sealed class SimulationSession : IDisposable
     {
         SimContext? ctx;
         SimClock? clock;
+        (SimContext Ctx, SimClock Clock)[] others;
         bool stateChanged = false;
         SimulationState newState;
         lock (_stateGate)
@@ -251,11 +259,14 @@ public sealed class SimulationSession : IDisposable
             }
             ctx = _ctx;
             clock = _clock;
+            others = _others.ToArray();
             newState = _state;
         }
 
         ctx?.RequestStop(_stopReason ?? "stopped by user");
         clock?.NotifyStopRequested();
+        foreach (var other in others)
+            other.Ctx.RequestStop(_stopReason ?? "stopped by user");
         if (stateChanged)
             StateChanged?.Invoke(newState);
     }
@@ -420,6 +431,22 @@ public sealed class SimulationSession : IDisposable
         }
 
         StateChanged?.Invoke(newState);
+    }
+
+    /// <summary>An account beside the main one: it follows pause, speed and stop.</summary>
+    internal void AttachAccount(SimContext ctx, SimClock clock)
+    {
+        string? stop;
+        lock (_stateGate)
+        {
+            _others.Add((ctx, clock));
+            clock.SpeedMultiplier = _speedMultiplier;
+            stop = _stopRequested ? _stopReason ?? "stopped by user" : null;
+            if (stop == null && _pausedRequested)
+                clock.Pause();
+        }
+        if (stop != null)
+            ctx.RequestStop(stop);
     }
 
     internal void MarkExecutionStarted(SimClock clock)
