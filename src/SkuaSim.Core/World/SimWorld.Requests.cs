@@ -128,7 +128,7 @@ public sealed partial class SimWorld
                 Record.Add(new RunEvent(RunEventKind.JoinRefused) { Map = name, Reason = "scenario fault" });
                 return;
             }
-            if (JoinRefusal(name) is { } refusal)
+            if ((JoinRefusal(name) ?? RoomRefusal(name, room)) is { } refusal)
             {
                 // The server refuses the join: the character stays where it is and the client gets the warning.
                 SendServerString("warning", refusal);

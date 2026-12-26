@@ -70,12 +70,13 @@ public sealed partial class SimWorld
         if (!dot.DurationKnown)
             Trace.Synthesize($"dot-duration:{CurrentClass?.Name.ToLowerInvariant()}",
                 $"Class '{CurrentClass?.Name}': the captured data does not tell how long its DoT lasts, assuming {dot.DurationMs / 1000} s after the last skill.");
-        var running = monster.MeasuredDotUntilMs >= Now && ReferenceEquals(monster.MeasuredDot, dot);
-        monster.MeasuredDotUntilMs = Now + dot.DurationMs;
+        var mine = monster.DotOf(Account);
+        var running = mine.UntilMs >= Now && ReferenceEquals(mine.Dot, dot);
+        mine.UntilMs = Now + dot.DurationMs;
         if (running)
             return;
-        monster.MeasuredDot = dot;
-        var chain = ++monster.MeasuredDotChain;
+        mine.Dot = dot;
+        var chain = ++mine.Chain;
         var map = Map;
         _ctx.Clock.Scheduler.ScheduleRecurring(Now + MeasuredClassDamage.MeasuredDot.RoundMs, MeasuredClassDamage.MeasuredDot.RoundMs,
             "dot:" + monster.Name, () => MeasuredDotEvent(monster, dot, chain, map), CombatEventOrder.AuraTick + Math.Max(0, monster.MapID));
@@ -85,11 +86,12 @@ public sealed partial class SimWorld
     {
         lock (Sync)
         {
-            if (chain != monster.MeasuredDotChain)
+            var mine = monster.DotOf(Account);
+            if (chain != mine.Chain)
                 return false;
-            if (!monster.Alive || !Alive || Map != map || Now > monster.MeasuredDotUntilMs)
+            if (!monster.Alive || !Alive || Map != map || Now > mine.UntilMs)
             {
-                monster.MeasuredDotUntilMs = -1; // the ticks ended: the next skill that lands starts new ones
+                mine.UntilMs = -1; // the ticks ended: the next skill that lands starts new ones
                 return false;
             }
             double damage = 0;

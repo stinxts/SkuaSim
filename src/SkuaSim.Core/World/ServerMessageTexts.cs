@@ -16,6 +16,12 @@ public static class ServerMessageTexts
     public static string MemberOnlyMap(string map) => $"\"{map}\" is an Membership-Only Map.";
     public static string MapNotAvailable(string map) => $"\"{map}\" is not available.";
 
+    /// <summary>5,029 times in the raw packet archive (docs/ROOM_RULES.md §6); the character stays where he is.</summary>
+    public const string JoinRoomFull = "Room join failed, destination room is full.";
+
+    /// <summary>266 times there.</summary>
+    public const string JoinSameRoom = "Cannot join a room you are already in.";
+
     public static string MapLockedUntilEvent(string map, string houseItem) =>
         $"\"{map}\" map is locked until event begins. Get '{houseItem}' house item from /BaseCamp to unlock.";
 

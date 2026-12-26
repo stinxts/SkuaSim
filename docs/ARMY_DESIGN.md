@@ -58,6 +58,21 @@ and monster streams, so what one account does outside the room does not change t
 Check against reality: the Relic of Chaos army test (7 clients, rooms of 3, 4 and 6, three rounds). It is the only real army data. It is
 used to check the result, not to calibrate it, and solo data stays free of it.
 
+### A2 against the Relic test (2026-12-26, three seeds, not calibrated)
+
+Kills in 10 minutes; the simulated script only copies the test's fighting, and the classes and rooms are those of the test.
+
+| Room | Real | Simulated |
+|---|---|---|
+| Hydra, 6 accounts | 118-124 | 94-97 |
+| Escherion, 4 accounts | 190-191 (rounds 1 and 2) | 273-275 |
+| Escherion, 1 account | 88-107 | 203-205 |
+
+- Hydra is about 20 % slow. Buffs between players are missing (stage 5); that this is the whole cause is not confirmed.
+- Escherion is too fast, with one account too, so shared rooms are not the main cause. The cause is open.
+- In the game all 4 accounts got practically every Escherion kill; here the first gets about 225 and the last about 80, because the boss dies before
+  all have hit it. Suspected: the test ran with `AggroMonsters`, which puts a player among the fighters without a hit. To check in A3.
+
 ## Risks
 - The room split (A2) touches combat. `class-accuracy` single and farm must stay byte-identical after every stage.
 - A script that blocks outside the simulator falls back to the reported 2 s detach, as today; that run is then not repeatable.

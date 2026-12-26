@@ -129,7 +129,7 @@ public sealed partial class SimWorld
 
     private double StatPercentOf(AuraState auras, string stat, bool passives = true) =>
         auras.StatPercent(stat, Now, (aura, mod) => Trace.Synthesize($"aura-amount:{aura.Name.ToLowerInvariant()}:{mod.Stat}",
-            $"Aura '{aura.Name}' ({aura.Source}) changes {mod.Stat} by an amount no source states: not applied."), passives);
+            $"Aura '{aura.Name}' ({aura.Source}) changes {mod.Stat} by an amount no source states: not applied."), passives, caster: Account);
 
     /// <summary>Damage dealt multiplier from the player's auras and the target's "damage taken" auras (1 when none).</summary>
     private double AuraDamageMultiplier(SimMonster? target)
@@ -213,7 +213,7 @@ public sealed partial class SimWorld
                 case ConsumeStacks c:
                 {
                     var on = AurasFor(c.On, ctx);
-                    var removed = on?.Consume(c.AuraName, c.Count?.Value is { } v ? (int)Math.Round(v) : null, Now) ?? 0;
+                    var removed = on?.Consume(c.AuraName, c.Count?.Value is { } v ? (int)Math.Round(v) : null, Now, Account) ?? 0;
                     if (removed > 0)
                         Record.AurasRemoved(on!);
                     if (removed > 0)
@@ -222,7 +222,7 @@ public sealed partial class SimWorld
                     break;
                 }
                 case RemoveAura r:
-                    if (AurasFor(r.On, ctx) is { } from && from.Remove(r.AuraName, Now))
+                    if (AurasFor(r.On, ctx) is { } from && from.Remove(r.AuraName, Now, Account))
                         Record.AurasRemoved(from);
                     break;
                 case ManaChange m when m.Per == "cast" && m.Scaling == "none":
@@ -269,7 +269,9 @@ public sealed partial class SimWorld
         switch (who)
         {
             case SpecTarget.Self:
-            case SpecTarget.Party: // one player per run: the party is the player
+                return SelfAuras;
+            case SpecTarget.Party: // only its owner's part is simulated
+                NotePartyEffect();
                 return SelfAuras;
             case SpecTarget.Target:
                 return ctx.Target is { Alive: true } t ? t.Auras : null;
@@ -277,7 +279,8 @@ public sealed partial class SimWorld
                 Trace.Synthesize($"aura-aoe:{ctx.ClassName.ToLowerInvariant()}:{ctx.SkillName.ToLowerInvariant()}",
                     $"Class '{ctx.ClassName}', skill '{ctx.SkillName}': an effect on every enemy hit lands on the current target only (other monsters are not modelled as hit).");
                 return ctx.Target is { Alive: true } e ? e.Auras : null;
-            default: // allies: no other player in a one-player run
+            default: // allies: effects on other players are not simulated
+                NotePartyEffect();
                 return null;
         }
     }
@@ -369,7 +372,7 @@ public sealed partial class SimWorld
         {
             lock (Sync)
             {
-                if (aura.TickChain != chain || !aura.ActiveAt(Now) || !ReferenceEquals(on.Find(aura.Name, Now), aura))
+                if (aura.TickChain != chain || !aura.ActiveAt(Now) || !ReferenceEquals(on.Find(aura.Name, Now, Account), aura))
                     return false;
                 if (ReferenceEquals(on, SelfAuras) && !Alive)
                     return false;
@@ -452,7 +455,7 @@ public sealed partial class SimWorld
                 return true;
             case HasAura h:
             {
-                var stacks = AurasFor(h.On, ctx)?.Stacks(h.AuraName, Now) ?? 0;
+                var stacks = AurasFor(h.On, ctx)?.Stacks(h.AuraName, Now, Account) ?? 0;
                 return stacks >= Math.Max(1, h.MinStacks ?? 1) && (h.MaxStacks is not { } max || stacks <= max);
             }
             case HpPercent hp when hp.Percent.Value is { } pct:

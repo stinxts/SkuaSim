@@ -592,13 +592,14 @@ public sealed partial class SimWorld
     /// <summary>One attack of a monster. <paramref name="missChance"/>: how often it misses by itself, before the character's dodge.</summary>
     private void ApplyMonsterRetaliationDamage(SimMonster monster, int avgDamage, double missChance)
     {
+        var rng = Room?.MonsterRng(_ctx) ?? _ctx.MonsterRng;
         PlayerAttacksTaken++;
         GainMana(MeasuredMana?.PerMonsterAttack ?? 0);
 
         // Evasion roll applies in realistic combat mode
         if (!_ctx.Scenario.Player.DamagePerSecond.HasValue || !_ctx.Scenario.Player.MaxHealth.HasValue)
         {
-            if (_ctx.MonsterRng.NextDouble() < 1 - (1 - missChance) * (1 - Math.Clamp(CombatProfile.Stats.EvasionChance + ConsumablePercent(Data.SpecStat.Dodge) / 100.0, 0, 1)))
+            if (rng.NextDouble() < 1 - (1 - missChance) * (1 - Math.Clamp(CombatProfile.Stats.EvasionChance + ConsumablePercent(Data.SpecStat.Dodge) / 100.0, 0, 1)))
             {
                 PlayerDodges++;
                 Record.Add(new RunEvent(RunEventKind.Miss) { Source = monster.Name, SourceId = monster.MapID, Target = RunEvent.Player });
@@ -607,7 +608,7 @@ public sealed partial class SimWorld
             }
         }
 
-        var rawDealt = (int)(avgDamage * (0.8 + _ctx.MonsterRng.NextDouble() * 0.4));
+        var rawDealt = (int)(avgDamage * (0.8 + rng.NextDouble() * 0.4));
         int dealt;
         if (!_ctx.Scenario.Player.DamagePerSecond.HasValue || !_ctx.Scenario.Player.MaxHealth.HasValue)
         {
