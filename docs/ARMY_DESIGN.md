@@ -58,21 +58,21 @@ and monster streams, so what one account does outside the room does not change t
 Check against reality: the Relic of Chaos army test (7 clients, rooms of 3, 4 and 6, three rounds). It is the only real army data. It is
 used to check the result, not to calibrate it, and solo data stays free of it.
 
-### A2 against the Relic test (2026-12-26, three seeds, not calibrated)
+### A2 against the Relic test (2026-12-26, not calibrated)
 
-Kills in 10 minutes; the simulated script only copies the test's fighting, and the classes and rooms are those of the test.
+Kills in 10 minutes. The first comparison was wrong: its script attacked every 200 ms, the staff first, while the real test looks every 500 ms and chooses
+as `CoreBots.KillEscherion` does. "Same loop" uses the real choice.
 
-| Room | Real | Simulated |
-|---|---|---|
-| Hydra, 6 accounts | 118-124 | 94-97 |
-| Escherion, 4 accounts | 190-191 (rounds 1 and 2) | 273-275 |
-| Escherion, 1 account | 88-107 | 203-205 |
+| Room | Real | First script | Same loop |
+|---|---|---|---|
+| Hydra, 6 accounts | 118-124 | 94-97 | not run yet |
+| Escherion, 4 accounts | 190-191 (rounds 1 and 2) | 273-275 | 207 (one seed) |
+| Escherion, 1 account (Dragon of Time) | 88-107 | 203-205 | 135-136 |
 
-- Hydra is about 20 % slow. Buffs between players are missing (stage 5); that this is the whole cause is not confirmed.
-- Escherion is too fast, with one account too, so shared rooms are not the main cause. In the simulator he often dies within 40 ms of his respawn; in the
-  game a kill took about 3 s with 4 accounts and 6 s with one, at a respawn of about 2.5 s. Why he lives longer there is open.
-- In the game all 4 accounts got practically every Escherion kill; here the first gets about 225 and the last about 80, because he dies before all have
-  hit him or drawn his aggro. `AggroMonsters` is simulated (every 250 ms), so it is not the missing part: both differences point to his short life.
+- Missing mechanic: Escherion casts `Inverted` on the player (4 s, about every 22 s, seen 1,027 times): crit chance +0.25, crit multiplier -3.0, so for most classes a crit
+  heals him. Wiki and captured `StatChanges` agree. The simulator ignores it, like every other effect of monsters on players (85 monsters, stage 5).
+- It hardly explains the rest of the solo difference: Dragon of Time's own skills cannot crit. That rest is open.
+- Credit in the room of 4 is still uneven (207 / 187 / 167 / 115; in the game practically all get every kill).
 
 ## Risks
 - The room split (A2) touches combat. `class-accuracy` single and farm must stay byte-identical after every stage.
