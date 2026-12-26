@@ -35,6 +35,8 @@ if (args.Length >= 2 && args[0] == WaitsTests.ChildArg)
 if (args.Length >= 2 && args[0] == ConsumableTests.ChildArg)
     return ConsumableTests.RunChild(installation, args[1]);
 
+// The tests compare with report texts, which are in English on every PC (tests 116 and 124 set other languages themselves).
+System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 return CoreTests.RunAll(installation);
 
 internal static class CoreTests
