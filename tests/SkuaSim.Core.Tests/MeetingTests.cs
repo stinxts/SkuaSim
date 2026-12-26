@@ -336,11 +336,13 @@ internal static class MeetingTests
             }, null, Members + """
 
                 public string OptionsStorage = "MeetLibrary";
-                public System.Collections.Generic.List<Skua.Core.Options.IOption> Options = new(Enumerable.Range(1, 6).Select(i => new Skua.Core.Options.Option<string>($"player{i}", $"Account #{i}", "")));
+                public System.Collections.Generic.List<Skua.Core.Interfaces.IOption> Options = new(Enumerable.Range(1, 6).Select(i => new Skua.Core.Options.Option<string>($"player{i}", $"Account #{i}", "")));
                 """);
             var script = File.ReadAllText(setup.ScriptPath);
             File.WriteAllText(setup.ScriptPath, string.Concat(new[] { "CoreBots", "CoreFarms", "CoreAdvanced", "CoreStory", include }.Select(i => $"//cs_include Scripts/{i}.cs\n")) + script);
-            return runner.Run(setup);
+            var report = runner.Run(setup);
+            Assert(report.Accounts != null, Log(report));
+            return report;
         }
 
         const string party = """
@@ -362,7 +364,7 @@ internal static class MeetingTests
 
         r = Library("MeetArmy", "Ultras/CoreEngine.cs\n//cs_include Scripts/Ultras/CoreUltra", """
             CoreBots.Instance.SetOptions(disableClassSwap: true);
-            var ultra = new CoreUltra();
+            var ultra = new CoreUltrav1();
             At(Me * 10);
             ultra.WaitForArmy(2, "meeting.sync");
             var at = (DateTime.Now - Start).TotalSeconds;
