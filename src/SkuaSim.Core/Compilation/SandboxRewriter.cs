@@ -15,6 +15,7 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
     private const string Net = "global::SkuaSim.Runtime.SimNet";
     private const string Files = "global::SkuaSim.Runtime.SimFiles";
     private const string Listing = "global::SkuaSim.Runtime.SimDirectory";
+    private const string Sync = "global::SkuaSim.Runtime.SimSync";
     private const string Processes = "global::SkuaSim.Runtime.SimProcess";
 
     private static readonly SymbolDisplayFormat TypeFormat = SymbolDisplayFormat.FullyQualifiedFormat;
@@ -37,6 +38,25 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
 
     private static readonly HashSet<string> Listings = new(StringComparer.Ordinal)
         { "GetFiles", "EnumerateFiles", "GetDirectories", "EnumerateDirectories", "GetFileSystemEntries", "EnumerateFileSystemEntries" };
+
+    // Done by SimFiles itself, which knows the run's own file times.
+    private static readonly HashSet<string> TimedFiles = new(StringComparer.Ordinal)
+    {
+        "Move", "Copy", "Replace", "GetLastWriteTime", "GetLastWriteTimeUtc", "GetLastAccessTime", "GetLastAccessTimeUtc", "GetCreationTime", "GetCreationTimeUtc",
+        "SetLastWriteTime", "SetLastWriteTimeUtc", "SetCreationTime", "SetCreationTimeUtc"
+    };
+
+    private static readonly HashSet<string> InfoTimes = new(StringComparer.Ordinal)
+        { "LastWriteTime", "LastWriteTimeUtc", "LastAccessTime", "LastAccessTimeUtc", "CreationTime", "CreationTimeUtc" };
+
+    // Changes of a file that leave its content, and so the time of its last write, alone.
+    private static readonly HashSet<string> OutsideChanges = new(StringComparer.Ordinal)
+        { "Delete", "SetAttributes", "SetUnixFileMode", "SetLastAccessTime", "SetLastAccessTimeUtc", "Encrypt", "Decrypt" };
+
+    private static readonly HashSet<string> InfoWrites = new(StringComparer.Ordinal) { "Open", "OpenWrite", "Create", "CreateText", "AppendText" };
+
+    private static readonly HashSet<string> NamedHandles = new(StringComparer.Ordinal)
+        { "System.Threading.Mutex", "System.Threading.EventWaitHandle", "System.Threading.Semaphore" };
 
     private static readonly HashSet<string> InfoChanges = new(StringComparer.Ordinal)
         { "Delete", "MoveTo", "Open", "OpenWrite", "Create", "CreateText", "AppendText", "CreateSubdirectory", "Replace", "Encrypt", "Decrypt", "CreateAsSymbolicLink" };
@@ -109,8 +129,17 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
             // "MoveTo(dest)" and "Replace(dest, backup)" change both the object and the paths given.
             if (method.Name != "CreateSubdirectory")
                 visited = visited.WithArgumentList(PathArguments(visited.ArgumentList, node.ArgumentList, definition));
-            return GuardReceiver(node, visited, method, $"{Files}.Writable<{method.ContainingType.ToDisplayString(TypeFormat)}>");
+            return GuardReceiver(node, visited, method, InfoGuard(method));
         }
+
+        if (NamedHandles.Contains(type) && method.IsStatic)
+            return visited.WithArgumentList(NamedArguments(visited.ArgumentList, node.ArgumentList, method));
+
+        if (type == "System.Threading.WaitHandle" && method.Name is "WaitAny" or "WaitAll")
+            return Changed(visited.WithExpression(SyntaxFactory.ParseExpression($"{Sync}.{method.Name}").WithTriviaFrom(visited.Expression)));
+
+        if (IsTimed(method))
+            return Changed(visited.WithExpression(SyntaxFactory.ParseExpression($"{Files}.{method.Name}").WithTriviaFrom(visited.Expression)));
 
         if (!FileTypes.Contains(type))
             return visited;
@@ -180,9 +209,26 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
             return Changed(with(Guarded(arguments, index, constructor.Parameters[0].Type, constructor.ContainingType.Name)));
         }
 
+        if (NamedHandles.Contains(type) && original != null && constructor.Parameters.Any(p => p.Name == "name"))
+        {
+            var named = with(NamedArguments(arguments, original, constructor)).WithoutTrivia();
+            return Changed(Call($"{Sync}.Keep<{constructor.ContainingType.ToDisplayString(TypeFormat)}>", [named]).WithTriviaFrom(visited));
+        }
+
         if (FileTypes.Contains(type) && original != null)
             return with(PathArguments(arguments, original, constructor));
         return visited;
+    }
+
+    // "File.Create(path);": a stream nobody keeps.
+    public override SyntaxNode? VisitExpressionStatement(ExpressionStatementSyntax node)
+    {
+        var method = node.Expression is InvocationExpressionSyntax call ? SymbolOf(call) as IMethodSymbol : null;
+        var visited = (ExpressionStatementSyntax)base.VisitExpressionStatement(node)!;
+        return method != null && NameOf(method.ContainingType) is "System.IO.File" or "System.IO.FileInfo" &&
+               NameOf(method!.ReturnType) is "System.IO.FileStream" or "System.IO.StreamWriter" or "System.IO.StreamReader"
+            ? Changed(visited.WithExpression(Call($"{Files}.Close", [visited.Expression.WithoutTrivia()]).WithTriviaFrom(visited.Expression)))
+            : visited;
     }
 
     // "x?.Connect()" / "info?.Delete()": the operand to guard is left of the "?".
@@ -190,11 +236,15 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
     {
         var call = node.WhenNotNull as InvocationExpressionSyntax;
         var method = call != null ? SymbolOf(call) as IMethodSymbol : null;
+        var first = node.WhenNotNull.DescendantNodesAndSelf().OfType<MemberBindingExpressionSyntax>().FirstOrDefault();
+        var timed = first != null && _model.GetSymbolInfo(first).Symbol is IPropertySymbol property && IsInfoTime(property);
         var visited = (ConditionalAccessExpressionSyntax)base.VisitConditionalAccessExpression(node)!;
+        if (timed)
+            return Changed(visited.WithExpression(Call($"{Files}.Times", [visited.Expression])));
         if (call?.Expression is not MemberBindingExpressionSyntax || method == null)
             return visited;
         if (IsInfoChange(method))
-            return Changed(visited.WithExpression(Call($"{Files}.Writable<{method.ContainingType.ToDisplayString(TypeFormat)}>", [visited.Expression])));
+            return Changed(visited.WithExpression(Call(InfoGuard(method), [visited.Expression])));
         if (StandIn(method) is { } standIn)
             return Changed(visited.WithExpression(Call(standIn, [visited.Expression])));
         if (Api(method) is { } api && HostArgument(call.ArgumentList, method) < 0)
@@ -239,6 +289,8 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
         if (memberType != null)
         {
             var written = original.Parent is AssignmentExpressionSyntax assignment && assignment.Left == original;
+            if (!written && symbol is IPropertySymbol property && IsInfoTime(property) && visited is MemberAccessExpressionSyntax time)
+                return Changed(time.WithExpression(Call($"{Files}.Times", [time.Expression.WithoutTrivia()]).WithTriviaFrom(time.Expression)));
             return !written && IsExternal(symbol) && IsHttpClient(memberType)
                 ? Changed(Call($"{Net}.Client", [visited.WithoutTrivia()]).WithTriviaFrom(visited))
                 : visited;
@@ -263,6 +315,8 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
             return visited;
         if (type == "System.IO.Directory" && Listings.Contains(method.Name))
             return Changed(SyntaxFactory.ParseExpression($"{Listing}.{method.Name}").WithTriviaFrom(visited));
+        if (IsTimed(method))
+            return Changed(SyntaxFactory.ParseExpression($"{Files}.{method.Name}").WithTriviaFrom(visited));
 
         var parameters = string.Join(", ", method.Parameters.Select((p, i) => $"{p.Type.ToDisplayString(TypeFormat)} __p{i}"));
         var values = string.Join(", ", method.Parameters.Select((p, i) => IsPath(p) ? $"{Redirect(method, p)}(__p{i})" : $"__p{i}"));
@@ -317,10 +371,11 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
     private static bool IsProcessStart(IMethodSymbol method) =>
         method is { IsStatic: true, Name: "Start" } && NameOf(method.ContainingType) == "System.Diagnostics.Process";
 
-    // Instance calls that would start a program: the receiver is replaced by one that starts nothing.
+    // Instance calls that would start a program or block the thread: the receiver is replaced by one that does not.
     private static string? StandIn(IMethodSymbol method) => NameOf(method.ContainingType) switch
     {
         "System.Diagnostics.Process" when !method.IsStatic && method.Name == "Start" => $"{Processes}.Instance",
+        "System.Threading.WaitHandle" when !method.IsStatic && method.Name == "WaitOne" => $"{Sync}.On",
         "Skua.Core.Services.ProcessStartService" or "Skua.Core.Interfaces.IProcessService" when method.Name is "OpenLink" or "OpenVSC" => $"{Processes}.Service",
         _ => null
     };
@@ -381,16 +436,49 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
     private ArgumentListSyntax PathArguments(ArgumentListSyntax visited, ArgumentListSyntax original, IMethodSymbol method)
     {
         var list = visited.Arguments;
+        var stream = StreamRedirect(original, method);
         for (var i = 0; i < list.Count && i < original.Arguments.Count; i++)
         {
             if (ParameterOf(original.Arguments[i], i, method) is not { } parameter || !IsPath(parameter))
                 continue;
             var argument = list[i];
-            list = list.Replace(argument, argument.WithExpression(Call(Redirect(method, parameter), [argument.Expression])));
+            list = list.Replace(argument, argument.WithExpression(Call(stream ?? Redirect(method, parameter), [argument.Expression])));
             _rewrites++;
         }
         return visited.WithArguments(list);
     }
+
+    private ArgumentListSyntax NamedArguments(ArgumentListSyntax visited, ArgumentListSyntax original, IMethodSymbol method)
+    {
+        var list = visited.Arguments;
+        for (var i = 0; i < list.Count; i++)
+            if (ParameterOf(original.Arguments[i], i, method) is { Name: "name", Type.SpecialType: SpecialType.System_String })
+                list = list.Replace(list[i], list[i].WithExpression(Changed(Call($"{Sync}.Name", [list[i].Expression]))));
+        return visited.WithArguments(list);
+    }
+
+    /// <summary>What a FileStream opened with these arguments does with the file, as far as the script writes it down as constants.</summary>
+    private string? StreamRedirect(ArgumentListSyntax original, IMethodSymbol method)
+    {
+        int? Constant(string type)
+        {
+            for (var i = 0; i < original.Arguments.Count; i++)
+                if (ParameterOf(original.Arguments[i], i, method) is { } parameter && NameOf(parameter.Type) == type && _model.GetConstantValue(original.Arguments[i].Expression) is { HasValue: true, Value: int value })
+                    return value;
+            return null;
+        }
+        if (Constant("System.IO.FileAccess") != (int)FileAccess.Read)
+            return null;
+        return Constant("System.IO.FileMode") == (int)FileMode.Open ? $"{Files}.Read" : $"{Files}.OpenToRead";
+    }
+
+    private static bool IsTimed(IMethodSymbol method) =>
+        method.IsStatic && NameOf(method.ContainingType) == "System.IO.File" && TimedFiles.Contains(method.Name) && method.Parameters[0].Type.SpecialType == SpecialType.System_String;
+
+    private static bool IsInfoTime(IPropertySymbol property) => NameOf(property.ContainingType) == "System.IO.FileSystemInfo" && InfoTimes.Contains(property.Name);
+
+    private static string InfoGuard(IMethodSymbol method) =>
+        $"{Files}.{(InfoWrites.Contains(method.Name) ? "Written" : "Writable")}<{method.ContainingType.ToDisplayString(TypeFormat)}>";
 
     private static bool IsPath(IParameterSymbol parameter) =>
         parameter.Type.SpecialType == SpecialType.System_String &&
@@ -416,6 +504,8 @@ public sealed class SandboxRewriter : CSharpSyntaxRewriter
             return $"{Files}.Read";
         if (type == "System.IO.DirectoryInfo")
             return $"{Files}.MoveDirectory";
+        if (type == "System.IO.File" && OutsideChanges.Contains(method.Name))
+            return $"{Files}.Change";
         // A copy only reads its source; a move or a replace takes it away.
         var reads = type == "System.IO.StreamReader" || FileReads.Contains(method.Name) ||
                     (parameter.Name.StartsWith("source", StringComparison.OrdinalIgnoreCase) && method.Name is not ("Move" or "Replace"));

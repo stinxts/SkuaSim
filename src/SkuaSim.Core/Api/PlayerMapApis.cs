@@ -67,7 +67,7 @@ public sealed class PlayerApi : ApiBase
     public int Scale { get; set; } = 3;
     public int WalkSpeed { get; set; } = 8;
 
-    public void Goto(string name) => Ctx.Trace.Info($"Goto('{name}'): other players are not simulated yet (multi-client is a later phase).");
+    public void Goto(string name) => World.Goto(name);
 
     public void SetSpawnPoint() => World.SetSpawnPoint(null, null);
 

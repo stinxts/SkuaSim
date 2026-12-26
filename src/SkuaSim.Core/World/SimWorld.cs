@@ -2636,6 +2636,8 @@ public sealed partial class SimWorld
             _pickupsSent.Clear();
             LeaveCombatByMoving();
             LeaveRoomOffline();
+            if (_ctx.Rooms.PartyOf(this) is { } party)
+                LeaveParty(party, this, "l");
             Trace.World("Logged out.");
             Record.Add(new RunEvent(RunEventKind.Logout));
         }

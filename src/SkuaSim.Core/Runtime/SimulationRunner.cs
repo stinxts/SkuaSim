@@ -382,6 +382,7 @@ public sealed class SimulationRunner
         var timeline = new SimTimeline();
         var rooms = new SimRooms(run.Seed, several: true);
         using var folders = new ScriptFolders(_installation.UserDataDirectory, _installation.ScriptsDirectory);
+        folders.Sandbox.StartUtc = startUtc;
         using var file = options.TimelineOutputPath is { Length: > 0 } path
             ? new TimelineWriter(path, Header(run, setup, startUtc) with { Accounts = scenarios.Count }, options.TimelineMaxEvents)
             : null;
@@ -577,6 +578,7 @@ public sealed class SimulationRunner
         // the clients on one PC do.
         using var ownFolders = account.Folders == null ? new ScriptFolders(_installation.UserDataDirectory, _installation.ScriptsDirectory) : null;
         var folders = account.Folders ?? ownFolders!;
+        folders.Sandbox.StartUtc ??= clock.Epoch;
         trace.PrivateFolder = folders.AppData;
         folders.Sandbox.Protect(options.ProtectedDirectories.ToArray());
         if (account.IsMain)
@@ -681,6 +683,8 @@ public sealed class SimulationRunner
         // Give the script thread a short grace window to unwind after StopRequested.
         if (!WaitForEnd(scriptDone, 1500 * patience, clock))
             cutByRealTime ??= "the script did not end after its stop";
+        else if (account.Names != null)
+            scriptThread.Join(TimeSpan.FromSeconds(2)); // a mutex it still holds is free for the others when the thread is gone
         clock.Close();
         // The script is over: background tasks still waiting for a turn are cancelled (as when Skua stops a bot),
         // and cleanup code (ScriptStopping handlers) may start new ones that simply run free.

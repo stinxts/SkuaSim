@@ -14,6 +14,8 @@ public interface ISimTimeSource
     int NextScriptRandomSeed();
     /// <summary>Lets virtual time pass (in fixed steps) until <paramref name="done"/> or the virtual timeout; false on timeout.</summary>
     bool PumpUntil(Func<bool> done, long timeoutMs);
+    /// <summary>The same for a mutex, event or semaphore, which <paramref name="taken"/> tries to get on the waiting thread.</summary>
+    bool WaitForHandle(Func<bool> taken, long timeoutMs);
 }
 
 /// <summary>
@@ -110,6 +112,10 @@ public static partial class SimHooks
 
     public static string GetFolderPath(Environment.SpecialFolder folder, Environment.SpecialFolderOption option) =>
         folder == Environment.SpecialFolder.ApplicationData && RunAppData is { } appData ? appData : Environment.GetFolderPath(folder, option);
+
+    // Army scripts make a room number out of these two, and that room's luck with it: the same on every PC.
+    public const string MachineName = "SKUASIM";
+    public const string UserName = "player";
 
     // CoreBots collects garbage after every join and jump. In the process that holds the game data of all runs, one collection takes about
     // 0.3 s and stops the runs beside this one; nothing in a run depends on it.
