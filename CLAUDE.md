@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|coverage|livefile runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|coverage|livefile|army runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -103,8 +103,9 @@ dotnet run --project src\SkuaSim.UI
   `Runtime/SimClock.Flows.cs`): only one script thread runs at a time, a flow runs when the main thread advances past
   its wake-up time (order: time, then creation/yield order) and hands the turn back at Sleep/Delay/end. Never let a
   flow run outside that turn order except through the reported 2 s detach fallback. Every `SimWorld` mutation
-  happens under `World.Sync`. The current design assumes one player per run; Phase 4 (multi-client) needs a new
-  clock coordinator and per-account RNG — discuss before changing this.
+  happens under `World.Sync`. A run can have 1-20 accounts (`accounts[]`, `Scenarios/AccountSetup.cs`,
+  Core test 124): each has its own `SimClock`, thread, script copy, `SimContext`/`SimWorld` and luck over one `SimTimeline`, which lets only the account with the earliest next step
+  run. Never touch another account's world directly: its script handler may sleep while holding `World.Sync`, so queue an event for it. One account must stay byte-identical.
 - **Time & calendar:** the virtual start is `scenario.startDate` (default 2026-01-01 12:00 UTC), or the PC clock when `startAtCurrentTime` (CLI `--start-date now`) is set — the only wall-clock read allowed to shape a run, done once in `Scenario.ResolveStartUtc` and printed in the report so the run can be reproduced. AQW server time is US
   Eastern (`AeCalendar.ToEastern`): dailies reset at 00:00, weeklies Friday 00:00, monthlies on the 1st. The AE calendar
   (`data\ae_calendar.json`) is only downloaded by `skuasim calendar-update`, and the AQW server list (`data\servers.json`,
