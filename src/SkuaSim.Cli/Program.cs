@@ -7,6 +7,7 @@ using SkuaSim.Core.Scenarios;
 
 var installation = SkuaInstallation.Detect();
 SkuaAssemblyResolver.Register(installation.ProbeDirectories);
+System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture; // all output is in English
 return CliEntry.Execute(args, installation);
 
 internal static partial class CliEntry

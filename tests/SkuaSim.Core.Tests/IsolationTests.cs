@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using SkuaSim.Core.Hosting;
@@ -27,6 +28,7 @@ internal static class IsolationTests
         TestNetwork(runner, dir);
         TestFiles(runner, dir);
         TestCoreBots(runner, dir);
+        TestProcessState(runner, dir);
     }
 
     private static SimulationReport RunScript(SimulationRunner runner, string script, Scenario? scenario = null, params string[] protectedDirectories)
@@ -263,6 +265,89 @@ internal static class IsolationTests
         Assert(second == log, "The second run sees none of the first run's writes:\n" + second);
         Assert(first.BlockedNetworkCalls.Count == 0, "No network section for a script without network");
         Console.WriteLine("   OK: writes, deletes, moves, streams and listings go to the run's overlay; the folder is unchanged; two runs identical");
+    }
+
+    /// <summary>What a script sets for its whole process stays in its run, and the PC's language changes no run (CoreBots sets the default culture).</summary>
+    private static void TestProcessState(SimulationRunner runner, string dir)
+    {
+        string Write(string name, string body)
+        {
+            var path = Path.Combine(dir, name + ".cs");
+            File.WriteAllText(path, $$"""
+            using System;
+            using System.Globalization;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Skua.Core.Interfaces;
+
+            public class {{name}}
+            {
+                public void ScriptMain(IScriptInterface bot)
+                {
+                    string Now() => $"{1234.5:N1} {double.Parse("1.5")} {CultureInfo.CurrentUICulture.Name}";
+                    string InThread() { var text = ""; var t = new Thread(() => text = Now()); t.Start(); t.Join(); return text; }
+                    void Tell(string when) => bot.Log($"{when}: {Now()} | thread {InThread()} | task {Task.Run(Now).Result} | " +
+                        $"default {CultureInfo.DefaultThreadCurrentCulture?.Name ?? "none"} | SKUASIM_TEST={Environment.GetEnvironmentVariable("SKUASIM_TEST") ?? "none"}");
+                    Tell("start");
+                    {{body}}
+                    Tell("end");
+                }
+            }
+            """);
+            return path;
+        }
+        var plain = Write("PlainBot", "bot.Sleep(1000);");
+        // The assignments of CoreBots' EnforceInvariantCulture, with another culture.
+        var changer = Write("ChangerBot", """
+            var german = new CultureInfo("de-DE");
+            (Thread.CurrentThread.CurrentCulture, Thread.CurrentThread.CurrentUICulture, CultureInfo.DefaultThreadCurrentCulture, CultureInfo.DefaultThreadCurrentUICulture) =
+                (german, german, german, german);
+            Environment.SetEnvironmentVariable("SKUASIM_TEST", "set");
+            bot.Sleep(1000);
+            """);
+        var defaultOnly = Write("DefaultBot", """
+            CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = new CultureInfo("de-DE");
+            Environment.SetEnvironmentVariable("SKUASIM_TEST", "x", EnvironmentVariableTarget.Process);
+            Tell("set");
+            CultureInfo.DefaultThreadCurrentCulture = null;
+            CultureInfo.DefaultThreadCurrentUICulture = null;
+            Environment.SetEnvironmentVariable("SKUASIM_TEST", null);
+            """);
+
+        const string start = "1,234.5 1.5 ", german = "1.234,5 15 de-DE";
+        string Line(string when, string culture, string name, string variable) => $"{when}: {culture} | thread {culture} | task {culture} | default {name} | SKUASIM_TEST={variable}";
+        var (culture, uiCulture) = (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
+        try
+        {
+            string? first = null;
+            foreach (var pc in new[] { "pt-BR", "en-US" })
+            {
+                CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = new CultureInfo(pc);
+                var before = RunScript(runner, plain);
+                Assert(Logs(before) == Line("start", start, "none", "none") + "\n" + Line("end", start, "none", "none"), $"A run on a {pc} PC:\n" + Logs(before));
+                Assert(Logs(RunScript(runner, changer)) == Line("start", start, "none", "none") + "\n" + Line("end", german, "de-DE", "set"), "What a script sets holds in its own run:\n" + Logs(RunScript(runner, changer)));
+                var log = Logs(RunScript(runner, defaultOnly));
+                Assert(log == Line("start", start, "none", "none") + "\n" + Line("set", german, "de-DE", "x") + "\n" + Line("end", start, "none", "none"), "The default alone, set and taken back:\n" + log);
+                var after = RunScript(runner, plain);
+                string Text(SimulationReport r) => string.Join("\n", r.ToMarkdown().Split('\n').Where(l => !l.Contains("Compil") && !l.Contains("real", StringComparison.OrdinalIgnoreCase)));
+                Assert(Logs(after) == Logs(before) && Text(after) == Text(before), "The run after them is the run before them:\n" + Text(before) + "\n---\n" + Text(after));
+                Assert(first == null || first == Text(before), "The PC's language changes no report:\n" + first + "\n---\n" + Text(before));
+                first = Text(before);
+                Assert(CultureInfo.CurrentCulture.Name == pc && CultureInfo.CurrentUICulture.Name == pc, "The caller keeps its culture");
+            }
+
+            // Side by side: the changer's run overlaps the plain ones.
+            var together = Enumerable.Range(0, 8).AsParallel().AsOrdered().WithDegreeOfParallelism(4).Select(i => Logs(RunScript(runner, i % 2 == 0 ? changer : plain))).ToList();
+            Assert(together.Where((_, i) => i % 2 == 1).All(l => l == together[1] && l.EndsWith(Line("end", start, "none", "none"))) &&
+                   together.Where((_, i) => i % 2 == 0).All(l => l.EndsWith(Line("end", german, "de-DE", "set"))), "Runs side by side:\n" + string.Join("\n--\n", together));
+            Assert(CultureInfo.DefaultThreadCurrentCulture == null && CultureInfo.DefaultThreadCurrentUICulture == null && Environment.GetEnvironmentVariable("SKUASIM_TEST") == null,
+                "No script, CoreBots included, changed the process");
+        }
+        finally
+        {
+            (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture) = (culture, uiCulture);
+        }
+        Console.WriteLine("   OK: default culture and environment variables stay in the run that sets them, alone, in a row and side by side; the PC's language changes nothing");
     }
 
     private static void TestCoreBots(SimulationRunner runner, string dir)

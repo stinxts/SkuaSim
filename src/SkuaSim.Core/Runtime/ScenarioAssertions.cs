@@ -19,6 +19,7 @@ public static class ScenarioAssertions
     /// <summary>An assert is about the main account unless it names another one.</summary>
     public static List<AssertionResult> Evaluate(IReadOnlyList<AssertSetup>? asserts, SimulationReport report)
     {
+        using var english = SkuaSim.Runtime.SimHooks.CultureScope.English();
         var results = new List<AssertionResult>();
         if (asserts == null)
             return results;

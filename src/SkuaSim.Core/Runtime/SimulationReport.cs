@@ -138,7 +138,11 @@ public sealed partial class SimulationReport
     public string ToJson() => JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
 
     /// <summary>The report of the main account; in a run with several, with their table before it and the others' sections after it.</summary>
-    public string ToMarkdown() => Accounts == null ? OwnMarkdown() : AccountTable() + OwnMarkdown() + OtherAccounts();
+    public string ToMarkdown()
+    {
+        using var english = SkuaSim.Runtime.SimHooks.CultureScope.English();
+        return Accounts == null ? OwnMarkdown() : AccountTable() + OwnMarkdown() + OtherAccounts();
+    }
 
     private string OwnMarkdown()
     {

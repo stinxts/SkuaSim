@@ -24,6 +24,7 @@ public static class CoverageReport
 
     public static string ToMarkdown(ScriptCoverage coverage, SimulationReport? ran)
     {
+        using var english = SkuaSim.Runtime.SimHooks.CultureScope.English();
         var sb = new StringBuilder();
         sb.AppendLine($"# Coverage: {Path.GetFileName(coverage.ScriptPath)}");
         sb.AppendLine();
@@ -62,6 +63,7 @@ public static class CoverageReport
 
     public static string AllToMarkdown(IReadOnlyList<(string Script, ScriptCoverage Coverage)> scripts)
     {
+        using var english = SkuaSim.Runtime.SimHooks.CultureScope.English();
         var sb = new StringBuilder();
         var states = scripts.CountBy(s => s.Coverage.State).ToDictionary();
         var needs = scripts.Select(s => (s.Script, s.Coverage.Needs)).ToList();

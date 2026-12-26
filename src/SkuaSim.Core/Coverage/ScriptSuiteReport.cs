@@ -44,6 +44,7 @@ public static partial class ScriptSuiteReport
 
     public static string ToMarkdown(IReadOnlyList<SuiteEntry> entries, Scenario scenario, string? note)
     {
+        using var english = SkuaSim.Runtime.SimHooks.CultureScope.English();
         var sb = new StringBuilder();
         var ran = entries.Where(e => e.Class is not (ScriptClass.SeveralAccounts or ScriptClass.NoScript)).ToList();
         sb.AppendLine("# All scripts");

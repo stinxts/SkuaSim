@@ -16,7 +16,6 @@ internal static partial class CliEntry
 
     private static int RunCoverage(string[] args, SkuaInstallation installation)
     {
-        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture; // the reports are in English
         var all = HasFlag(args, "--all");
         if (!all && (args.Length == 0 || args[0].StartsWith('-')))
         {
@@ -78,7 +77,6 @@ internal static partial class CliEntry
 
     private static int RunTestScripts(string[] args, SkuaInstallation installation)
     {
-        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         int? Number(string flag) => GetOption(args, flag) is { } text ? int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : -1 : null;
         var (jobs, sample) = (Number("--jobs"), Number("--sample"));
         if (jobs == -1 || sample == -1 || args.Length > 0 && !args[0].StartsWith('-'))
