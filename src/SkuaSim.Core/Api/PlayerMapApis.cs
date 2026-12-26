@@ -110,7 +110,12 @@ public sealed class MapApi : ApiBase
     public int RoomNumber => World.RoomNumber;
     public int PlayerCount => Players.Count;
     public List<string> Cells => World.Map?.Cells.ToList() ?? new List<string>();
-    public List<string> PlayerNames => Players.Select(p => p.Name).ToList();
+    /// <summary>
+    /// The client's <c>world.areaUsers</c>, which holds every name in lower case (World.as manageAreaUser): Butler looks for the lower-case name with an
+    /// exact comparison. The own name stays as <c>Bot.Player.Username</c> gives it, as for a login typed in lower case; else CoreBots, which
+    /// asks for any other name in the list, would think somebody else is here even in a run of one account.
+    /// </summary>
+    public List<string> PlayerNames => Players.Select(p => SimWorld.Eq(p.Name, World.Username) ? p.Name : p.Name.ToLowerInvariant()).ToList();
     public List<PlayerInfo> Players => World.PlayersHere();
     public List<PlayerInfo> CellPlayers => Players.Where(p => SimWorld.Eq(p.Cell, World.Cell)).ToList();
 

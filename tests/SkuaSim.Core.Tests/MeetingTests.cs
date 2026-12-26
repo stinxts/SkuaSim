@@ -349,7 +349,7 @@ internal static class MeetingTests
             CoreBots.Instance.SetOptions(disableClassSwap: true);
             var army = new CoreArmyLite();
             army.WaitForParty("hall");
-            bot.Log($"met={(DateTime.Now - Start).TotalSeconds:0} {Where} {string.Join(',', bot.Map.PlayerNames.Order())}");
+            bot.Log($"met={(DateTime.Now - Start).TotalSeconds:0} {Where} {string.Join(',', bot.Map.Players.Select(p => p.Name).Order())}");
             Thread.Sleep(20_000);
             """;
         var r = Library("MeetWait", "Army/CoreArmyLite", party, 3, s => s.Accounts![1].StartDelaySeconds = 20);
@@ -357,11 +357,43 @@ internal static class MeetingTests
         Assert(met.All(m => m.Length == 2 && m[1] == met[0][1] && m[1].EndsWith("Aaone,Bbtwo,Cc3")) && met.All(m => int.Parse(m[0]) is > 20 and < 60), "The first two wait for the third:\n" + Logs(r));
 
         // The last one comes after 90 s: the others start Butler, which looks for him with goto until he is where they were.
-        r = Library("MeetButler", "Army/CoreArmyLite", "if (Me == 3) { bot.Map.Join(\"pit-1\"); At(120); }\n" + party.Replace("\"hall\"", "\"hall\", null, 3"), 3);
+        r = Library("MeetButler", "Army/CoreArmyLite", "if (Me == 3) { bot.Map.Join(\"pit-1\", \"r2\", \"Left\"); At(120); }\n" + party.Replace("\"hall\"", "\"hall\", null, 3"), 3);
         met = All(r).Select(a => Said(a, "met").Split(' ', 2)).ToList();
         Assert(All(r).All(a => a.Outcome == SimulationOutcome.Completed && a.CutByRealTime == null) && All(r).Take(2).All(a => Log(a).Contains("initiating Butler")), Logs(r));
         Assert(met.All(m => m.Length == 2 && m[1] == met[0][1] && m[1].EndsWith("Aaone,Bbtwo,Cc3")) && met.All(m => int.Parse(m[0]) is > 120 and < 240), "Butler finds the third:\n" + Logs(r));
+        Assert(All(r).Take(2).All(a => a.Kills > 0) && All(r)[2].Kills == 0, "Butler fights beside the one it follows:\n" + Logs(r));
         Console.WriteLine($"   ... Butler: {string.Join(" | ", met.Select(m => string.Join(' ', m)))}");
+
+        // The first one is where goto leads nobody: Butler searches the locked maps, fights there beside him and follows him out.
+        r = Library("MeetLocked", "Army/CoreArmyLite", """
+            CoreBots.Instance.SetOptions(disableClassSwap: true);
+            var army = new CoreArmyLite();
+            if (Me == 1) { bot.Map.Join($"tercessuinotlim-{army.getRoomNr()}"); At(200); bot.Map.Join("hall-7"); At(260); return; }
+            At(20);
+            army.b_breakOnMap = "hall";
+            army.Butler("Aaone", roomNr: army.getRoomNr());
+            bot.Log($"followed={(DateTime.Now - Start).TotalSeconds:0} {Where}");
+            """, 2, s =>
+        {
+            s.Maps["tercessuinotlim"] = new MapSetup { Cells = ["Enter"], Monsters = [new() { Name = "Pit Slime", Cell = "Enter", MaxHP = 2500, Level = 20 }] };
+            s.World.LockedZoneMaps.Add("tercessuinotlim");
+        });
+        Assert(All(r).All(a => a.Outcome == SimulationOutcome.Completed && a.CutByRealTime == null) && All(r)[1].Kills > 0 &&
+               Said(All(r)[1], "followed").Split(' ', 2) is [var second, "hall-7 Enter/Spawn"] && int.Parse(second) is > 200 and < 260, "Butler in a locked map:\n" + Logs(r));
+
+        // Its aggro task draws the monsters of a cell in which only the second one fights.
+        r = Library("MeetAggroTask", "Army/CoreArmyLite", """
+            CoreBots.Instance.SetOptions(disableClassSwap: true);
+            var army = new CoreArmyLite();
+            army.AggroMonCells("r2");
+            army.AggroMonStart("pit", "Enter", "Spawn");
+            At(60);
+            if (Me == 2) { bot.Map.Jump("r2", "Left"); while (!bot.ShouldExit && DateTime.Now < Start.AddSeconds(150)) bot.Kill.Monster("Pit Slime"); }
+            At(150);
+            army.AggroMonStop(true);
+            Thread.Sleep(3000);
+            """, 2);
+        Assert(All(r).All(a => a.Outcome == SimulationOutcome.Completed && a.CutByRealTime == null && a.Kills > 5), "AggroMonStart gives both the kills:\n" + Logs(r));
 
         r = Library("MeetArmy", "Ultras/CoreEngine.cs\n//cs_include Scripts/Ultras/CoreUltra", """
             CoreBots.Instance.SetOptions(disableClassSwap: true);
@@ -377,7 +409,7 @@ internal static class MeetingTests
         Assert(All(r).All(a => a.Outcome == SimulationOutcome.Completed && a.CutByRealTime == null), Logs(r));
         Assert(All(r).All(a => double.TryParse(Said(a, "met"), System.Globalization.CultureInfo.InvariantCulture, out var at) && at is > 30 and < 60) &&
                All(r).Any(a => int.TryParse(Said(a, "done"), out var at) && at is >= 190 and < 230), "WaitForArmy waits for the last, and the progress file for the slowest:\n" + Logs(r));
-        Console.WriteLine($"   OK: WaitForParty and Butler of CoreArmyLite, WaitForArmy and CheckArmyProgressBool of CoreUltra ({Each(r, "met")}, {Each(r, "done")})");
+        Console.WriteLine($"   OK: WaitForParty, Butler (also in a locked map) and AggroMonStart of CoreArmyLite, WaitForArmy and CheckArmyProgressBool of CoreUltra ({Each(r, "met")}, {Each(r, "done")})");
     }
 
     /// <summary>A meeting with goto, packets, files and a mutex, for the comparison of processes (test 124).</summary>
