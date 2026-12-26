@@ -308,9 +308,14 @@ change the result, and is byte-identical for the same script, scenario, seed and
 - The script options `player1`..`player20` are filled with the names, unless the scenario sets them.
 - One script works at a time, in order of virtual time, then account number, so a run repeats. The accounts have their own luck, static fields and CBO file, and share
   one private options folder. The main account gets the same result as without the others, as long as its script does not read what they write there.
-- **The accounts do not meet yet:** each is alone in its rooms. Shared monsters and drops, goto and party come later.
+- **Rooms are shared** by accounts that join the same map and room number (`hall-7`); without a number they go to the same open room while it has a place. A room
+  holds as many players as Army Farmer Joe learned, never fewer than were seen in it; a full one refuses with the server's text. It is dropped when the last one leaves.
+- **One monster for all:** its HP, auras, respawn and one attack chain. Each attack hits one fighter at random, an area attack all of them, and the aura `Focus` draws it to its
+  caster. The collected data does not tell area attacks yet: name such monsters in the scenario's `world.areaAttackMonsters`. When the last fighter leaves, it is back at full HP.
+- **One kill for all who fought:** full gold, XP, class points, reputation and quest progress for each, and one drop roll for the room; then each account's own quests and stacks decide.
+- **Not simulated yet:** goto, party, aggro packets to other cells, and buffs or heals for other players (they act on their owner only).
 - The run ends when all accounts have ended. An account that fails, stalls or stops does not end the others.
-- The report starts with a table of the accounts, then the main account's report, then a short section for each other account.
+- The report starts with a table of the accounts, one of the rooms (accounts, kills, KPM, drops) and what had to be assumed about them ([docs/ROOM_RULES.md](docs/ROOM_RULES.md)), then the main account's report, then a short section for each other account.
 - Exit code: `0` only when no account ended with a script exception or a stall; else that of the first account that did, and the report names all of them. Asserts decide
   instead when the scenario has some; they are about the main account, one with `"account": 2` about that one. In the timeline, `actor` is the account's number.
   `--trace t.jsonl` writes `t.account2.jsonl` and so on for the others.
@@ -393,7 +398,7 @@ The suite scenarios name `"dataSnapshot": "2026-11-24"`; on another machine crea
 
 ## Known Limitations
 
-- **Accounts do not meet.** A run can have [several accounts](#several-accounts-in-one-run), but shared monsters, `Bot.Player.Goto`, party buffs and army sync are not simulated yet.
+- **Armies are half done.** A run can have [several accounts](#several-accounts-in-one-run) that share rooms and monsters, but `Bot.Player.Goto`, party, party buffs and army sync are not simulated yet.
 - **Fidelity follows the data.** Script logic bugs (loops, conditions, inventory/bank/quest accounting, purchase math) reproduce very well; anything not yet captured is synthesized and flagged. Exact server timing, Ultra boss choreography and Flash client quirks need later phases.
 - **Still estimated:** the XP/gold of monsters never measured (rule by level), quest reputation for quests never turned in while collecting, and the gold returned when selling (25 % of the shop price, flagged; AC items return nothing yet). AE resource boosts (Legion Token, Void Aura, Blood Gems…) are listed in the calendar but not simulated. Consumables (potions/elixirs/tonics/scrolls) are not captured.
 - **House items** are set in the scenario JSON (`"house": [...]`), like inventory and bank; the editor has no item lists yet.

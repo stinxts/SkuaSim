@@ -14,7 +14,7 @@ using SkuaSim.Core.Scenarios;
 /// </summary>
 internal static class ArmyTests
 {
-    private static void Assert(bool condition, string message)
+    internal static void Assert(bool condition, string message)
     {
         if (!condition)
             throw new Exception("Assertion failed: " + message);
@@ -28,6 +28,11 @@ internal static class ArmyTests
         var dir = Path.Combine(tempDir, "army");
         Directory.CreateDirectory(dir);
         var runner = new SimulationRunner(installation);
+        if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "rooms")
+        {
+            RoomTests.Run(runner, dir);
+            return;
+        }
         TestSetups();
         TestTurns(runner, dir);
         TestApart(runner, dir);
@@ -37,11 +42,12 @@ internal static class ArmyTests
         TestStartDelay(runner, dir);
         TestSession(runner, dir);
         TestProcesses(runner, dir);
+        RoomTests.Run(runner, dir);
     }
 
     // ---------------------------------------------------------------- fixture
 
-    private static SimulationRunOptions Setup(string dir, string name, string body, List<AccountSetup>? accounts, Action<Scenario>? change = null, string? timeline = null, string members = "")
+    internal static SimulationRunOptions Setup(string dir, string name, string body, List<AccountSetup>? accounts, Action<Scenario>? change = null, string? timeline = null, string members = "")
     {
         var script = Path.Combine(dir, name + ".cs");
         File.WriteAllText(script, $$"""
@@ -97,15 +103,15 @@ internal static class ArmyTests
         return new SimulationRunOptions { ScriptPath = script, Scenario = scenario, SeedOverride = 7, GameDataPath = gameData, QuestDataPath = quests, TimelineOutputPath = timeline };
     }
 
-    private static List<AccountSetup> Named(params string[] names) => names.Select(n => new AccountSetup { Name = n }).ToList();
+    internal static List<AccountSetup> Named(params string[] names) => names.Select(n => new AccountSetup { Name = n }).ToList();
 
-    private static List<SimulationReport> All(SimulationReport main) => [main, .. main.Accounts!.Select(a => a.Report)];
+    internal static List<SimulationReport> All(SimulationReport main) => [main, .. main.Accounts!.Select(a => a.Report)];
 
-    private static string Log(SimulationReport r) => $"{r.Outcome} {r.ExceptionText ?? r.StopReason} {string.Join(" | ", r.CompileErrors)}\n" + string.Join("\n", r.ScriptLogs.Select(l => l.Text));
+    internal static string Log(SimulationReport r) => $"{r.Outcome} {r.ExceptionText ?? r.StopReason} {string.Join(" | ", r.CompileErrors)}\n" + string.Join("\n", r.ScriptLogs.Select(l => l.Text));
 
-    private static string Logs(SimulationReport main) => string.Join("\n---\n", (main.Accounts == null ? [main] : All(main)).Select(Log));
+    internal static string Logs(SimulationReport main) => string.Join("\n---\n", (main.Accounts == null ? [main] : All(main)).Select(Log));
 
-    private static string Said(SimulationReport r, string what) => r.ScriptLogs.Select(l => l.Text).LastOrDefault(t => t.StartsWith(what + "=", StringComparison.Ordinal))?[(what.Length + 1)..] ?? "nothing";
+    internal static string Said(SimulationReport r, string what) => r.ScriptLogs.Select(l => l.Text).LastOrDefault(t => t.StartsWith(what + "=", StringComparison.Ordinal))?[(what.Length + 1)..] ?? "nothing";
 
     // ---------------------------------------------------------------- what an account takes from the scenario
 
@@ -183,7 +189,7 @@ internal static class ArmyTests
         bot.Schedule(1500, b => Check());
         bot.Drops.Add("Army Shard");
         bot.Drops.Start();
-        bot.Map.Join("armyb");
+        bot.Map.Join("armyb-" + (int)mine[0]);
         bot.Quests.EnsureAccept(993701);
         for (int i = 0; i < bot.Config.Get<int>("kills"); i++) { bot.Kill.Monster("Army Slime"); Check(); }
         bot.Quests.EnsureComplete(993701);
@@ -225,7 +231,7 @@ internal static class ArmyTests
         Assert(all.All(a => Said(a, "wrong") == "0"), "IScriptInterface.Instance is the account's own in its script, tasks and events:\n" + Logs(r));
         Assert(all.All(a => Said(a, "count").Split('/') is [var count, var own] && count == own && int.Parse(own) > 40), "Static fields are not shared:\n" + Logs(r));
         Assert(all.All(a => Said(a, "names") == "Aaone,Eefive"), "player1..player5:\n" + Logs(r));
-        Assert(string.Join(' ', all.Select(a => Said(a, "room"))) == "Aaone Bbtwo Cc3 Ddfour Eefive", "The accounts do not see each other yet:\n" + Logs(r));
+        Assert(string.Join(' ', all.Select(a => Said(a, "room"))) == "Aaone Bbtwo Cc3 Ddfour Eefive", "Each account is alone in its own room:\n" + Logs(r));
         Assert(all.All(a => Said(a, "cbofiles") == "5") && Said(all[2], "cbo").Contains("Zz Other Class") && Said(all[1], "cbo").Contains("Zz Army Class"), "One CBO file each:\n" + Logs(r));
         Assert(all.Select(a => Said(a, "random")).Distinct().Count() == 5 && all.Select(a => string.Join(',', a.ScriptLogs.Select(l => l.VirtualMs - a.ScriptLogs[0].VirtualMs)) + Said(a, "shards")).Distinct().Count() > 1, "Each account has its own luck:\n" + Logs(r));
         Assert(all[2].FinalState is { Level: 60, EquippedClass: "Zz Other Class" } && all[0].FinalState is { Level: 50, EquippedClass: "Zz Army Class" } && all[4].InitialState.Gold == 5, "Each account has its own character");
@@ -244,7 +250,7 @@ internal static class ArmyTests
     private static string Result(SimulationReport r)
     {
         var json = JsonNode.Parse(r.ToJson())!.AsObject();
-        foreach (var own in new[] { "RealDuration", "CompileDuration", "TimelineFilePath", "TimelineEvents", "TimelineCut", "Accounts", "Assertions" })
+        foreach (var own in new[] { "RealDuration", "CompileDuration", "TimelineFilePath", "TimelineEvents", "TimelineCut", "Accounts", "Rooms", "RoomAssumptions", "Assertions" })
             json.Remove(own);
         foreach (var list in new[] { "RecentTimeline", "ScriptLogs", "Warnings" })
             foreach (var entry in json[list]!.AsArray())
@@ -279,7 +285,7 @@ internal static class ArmyTests
         Console.WriteLine($"   OK: account 1 of 5 = the lone run, {times.Count} events of 5 accounts in one file");
     }
 
-    private static string FirstDifference(string a, string b)
+    internal static string FirstDifference(string a, string b)
     {
         var i = a.Zip(b).TakeWhile(p => p.First == p.Second).Count();
         return $"{a[Math.Max(0, i - 200)..Math.Min(a.Length, i + 200)]}\n<>\n{b[Math.Max(0, i - 200)..Math.Min(b.Length, i + 200)]}";
@@ -378,7 +384,7 @@ internal static class ArmyTests
         var text = Regex.Replace(r.ToMarkdown().Replace(Path.GetFullPath(dir), "<dir>"), @"- \*\*(Compile|Real) Time:\*\*.*", "") + string.Concat(All(r).Select(Result)).Replace(JsonEncodedText.Encode(Path.GetFullPath(dir)).ToString(), "<dir>");
         // Kept next to the timeline, so that a run that differs can be compared line by line.
         File.WriteAllText(Path.Combine(dir, SameText), text.ReplaceLineEndings("\n") + "\n" + File.ReadAllText(file));
-        return $"FINGERPRINT {Convert.ToHexString(SHA256.HashData([.. Encoding.UTF8.GetBytes(text), .. File.ReadAllBytes(file)]))[..16]}";
+        return $"FINGERPRINT {Convert.ToHexString(SHA256.HashData([.. Encoding.UTF8.GetBytes(text), .. File.ReadAllBytes(file), .. RoomTests.SameEverywhere(runner, dir)]))[..16]}";
     }
 
     public static int RunChild(SkuaInstallation installation, string work)
