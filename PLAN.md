@@ -109,7 +109,8 @@ Out of the plan: perfecting each class's DPS (only if stage 7 shows that it chan
 | 5, Collector part | Built 2026-12-25 (Collector 1.18.0, Collector test 47): fight recordings; 581 fights recorded live on 2026-12-25, all readable, no names. 1.18.1 (installed 2026-12-25, test 48) follows a slot whose monster changes kind (`spcs`) and keeps the quests of a drop that Skua's event told first (test 49) |
 | 2 | Done 2026-12-25 (Core tests 120, 121) |
 | 3 | Done 2026-12-25 (Core tests 122, 123); results below |
-| 4, 5, 6, 7, 8 | Planned |
+| 4 | In work: A1 (accounts on one clock); rules of shared rooms found in packets, docs/ROOM_RULES.md |
+| 5, 6, 7, 8 | Planned |
 
 First run of all scripts (2026-12-25, one level 100 free character, 120 virtual minutes at most): 1,871 of 2,013 files run, the rest are libraries without a start or need
 several accounts. 67 % finish, 22 % still work at the limit, 5 % lack data, 5 % get stuck, 1 % do not compile or fail. 617 of the 1,258 that finish have confidence

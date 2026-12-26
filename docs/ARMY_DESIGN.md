@@ -22,12 +22,16 @@ HP, aggro, auras, respawn, and who is there. Two accounts in the same map and ro
 Rejected: one `SimWorld` with many players. It would touch nearly every line and put the single-account results at risk.
 
 ### 3. Rules of a shared room
-- Every account that hit the monster gets the kill; the drop is rolled once per kill for the whole room (user's rule, confirmed by the
-  Relic test). Only accounts with the quest active get its quest items.
-- Rooms have the captured player limit; a full room refuses the join.
-- Damage taken: the monster's own attack chain, aimed by aggro. Who gets hit when several have aggro is not known yet: first look in the
-  captured data and the wiki, else report the assumption.
-- Buffs and heals for other players come with the boss script stage; until then a party skill acts on its owner only and is reported.
+Facts with their evidence: [ROOM_RULES.md](ROOM_RULES.md).
+- Every account that fought the monster gets the kill and the full gold, XP and rep; the drop is rolled once per kill for the whole room, then each
+  account is checked (quest active, already owned, full stack). `lightguardwar` rolls per player: reported, not modelled.
+- One attack chain per monster, at the same pace for any number of players. A single-target attack picks one fighter at random each time;
+  an area attack hits all fighters, the lowest HP first. While `Focus` (taunt) is on the monster, everything goes to its caster.
+- When the last fighter leaves combat, the monster is back at full HP. Monster HP does not depend on the number of players.
+- Rooms have the captured player limit; a full room refuses the join with the server's text, the player stays.
+- Assumed and said in the report until a recording shows it: a player who died or left the cell before the kill gets nothing; a player who only
+  stands in the cell is neither paid nor attacked; an area attack has no target limit; `aggroMon` works for the monsters it names in any cell.
+- Buffs and heals for other players come with stage 5 (effects); until then a party skill acts on its owner only and is reported.
 
 ### 4. Random numbers
 Each account has its own streams, seeded from seed + account number + domain. Account 1 uses today's seeds. A room has its own drop
