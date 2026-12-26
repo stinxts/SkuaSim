@@ -186,14 +186,14 @@ public sealed partial class GameDataCatalog
         }
 
         /// <summary>
-        /// The change with the step to <paramref name="stacks"/>: measured, else that of the nearest number of stacks. When only the first application was
-        /// measured, one more stack is one of its stacks.
+        /// The change with the step to <paramref name="stacks"/>: measured, else that of the nearest number of stacks. A new aura seen with more stacks than the
+        /// first one changed the stats by one step too (Melting: +0.25 each from 2 to 16). An aura that starts with many (100): one more is one of them.
         /// </summary>
         private static double Nearest(SortedDictionary<(string Kind, int Stacks), double> steps, int stacks, int first)
         {
             var kind = stacks == first ? "apply" : "stack";
             var step = steps.OrderBy(s => s.Key.Kind == kind ? 0 : 1).ThenBy(s => Math.Abs(s.Key.Stacks - stacks)).ThenBy(s => s.Key.Stacks).First();
-            return step.Key.Kind == "apply" && kind == "stack" ? step.Value / Math.Max(1, step.Key.Stacks) : step.Value;
+            return step.Key == ("apply", first) && kind == "stack" ? step.Value / Math.Max(1, first) : step.Value;
         }
     }
 

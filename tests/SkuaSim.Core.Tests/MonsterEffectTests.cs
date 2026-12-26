@@ -90,11 +90,21 @@ internal static class MonsterEffectTests
             change.Add("0.3>0.4", 40);
             db.Monsters["id:6030"].Auras["Cleave"].IntervalSamples = 2;
             db.Monsters["id:5549"].Auras["Poisoned"].TargetType = "monster";
+            // Prismata's Vulnerable as captured: a new one with 2 stacks adds another 0.5.
+            db.Monsters["id:5295"].Auras["Vulnerable"] = new() { Name = "Vulnerable", CasterType = "monster", TargetType = "player", IsStacking = true, MaxStacksObserved = 2, DurationSeconds = 10, TimesSeen = 2800, IntervalSamples = 422, TotalIntervalMs = 422 * 73_300L };
+            foreach (var stacks in new[] { 1, 2 })
+            {
+                var seen = new AuraStatChange { Observed = 8 };
+                (seen.Stats["$cai"] = new()).Add("1>1.5", 8);
+                db.CombatWorld!.Classes["Void Highlord"].StatChanges[$"Vulnerable@monster|apply|{stacks}"] = seen;
+            }
             File.WriteAllText(file, JsonConvert.SerializeObject(db));
             catalog = GameDataCatalog.Load(file, null, includeContributions: false);
             var cleave = catalog.EffectsOf(catalog.Captured.Monsters["id:6030"]).Single();
             Assert(cleave is { Known: false, Cast: false } && cleave.Unknown.Single().Contains("$cai"), $"Changes that do not agree: {Text(cleave)} {string.Join(";", cleave.Unknown)}");
             Assert(catalog.EffectsOf(catalog.Captured.Monsters["id:5549"]).Single().Name == "Armor Cleave", "Only the auras on players count");
+            var vulnerable = Text(catalog.EffectsOf(catalog.Captured.Monsters["id:5295"]).Single(e => e.Name == "Vulnerable"));
+            Assert(vulnerable == "Vulnerable 10000/73300 hp - x1-2 [damageIn+50] [damageIn+100]", $"A new aura with 2 stacks: {vulnerable}");
         }
         finally
         {
