@@ -1815,13 +1815,16 @@ public sealed partial class SimWorld
         }
     }
 
+    /// <summary>What the drops that wait for a pickup rest on, by item: a drop the character never takes is no part of the result.</summary>
+    private readonly Dictionary<int, List<Basis>> _waitingDrops = [];
+
     private void GiveDrop(ItemInfo info, int quantity, string source, Basis basis)
     {
-        RestsOn.Add(ConfidencePart.Drops, basis, 1);
         DropsByItem[info.Name] = DropsByItem.GetValueOrDefault(info.Name) + quantity;
         Record.Add(new RunEvent(RunEventKind.Drop) { Item = info.Name, ItemId = info.ID, Quantity = quantity, Reason = info.Temp ? "temporary" : "waits for the pickup" });
         if (info.Temp)
         {
+            RestsOn.Add(ConfidencePart.Drops, basis, 1);
             AddTemp(info, quantity);
             var now = TempInventory.FirstOrDefault(i => i.ID == info.ID)?.Quantity ?? quantity;
             Trace.World($"Drop (temp): {info.Name} x{quantity} -> {now} [{source}]");
@@ -1833,7 +1836,12 @@ public sealed partial class SimWorld
         if (stacked != null)
             stacked.Quantity += quantity;
         else
+        {
             DropStack.Add(NewItemBase(info, quantity));
+            _waitingDrops[info.ID] = [];
+        }
+        if (_waitingDrops.TryGetValue(info.ID, out var bases))
+            bases.Add(basis);
         Trace.World($"Drop: {info.Name} x{quantity} waiting for pickup [{source}]");
         _ctx.RaiseEvent("ItemDropped", NewItemBase(info, quantity), false, quantity);
 
@@ -1867,6 +1875,9 @@ public sealed partial class SimWorld
             if (!AddToInventory(InfoOf(drop), drop.Quantity, "pickup"))
                 return false;
             DropStack.Remove(drop);
+            if (_waitingDrops.Remove(drop.ID, out var bases))
+                foreach (var basis in bases)
+                    RestsOn.Add(ConfidencePart.Drops, basis, 1);
             DropsPicked++;
             return true;
         }

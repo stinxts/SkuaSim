@@ -139,7 +139,7 @@ public sealed class ConfidenceReport
     {
         ConfidencePart.Time => "Virtual time",
         ConfidencePart.Kills => "Kills",
-        ConfidencePart.Drops => "Drops",
+        ConfidencePart.Drops => "Drops taken",
         ConfidencePart.DamageDealt => "Damage dealt",
         ConfidencePart.DamageTaken => "Damage taken",
         ConfidencePart.Given => "Items from shops and the map",
