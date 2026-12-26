@@ -335,7 +335,7 @@ same as data.
 with `--scenario`) and sorts them: finished, still working at the limit of virtual time, stuck, script error, compile error, missing data, or needs
 several accounts (not run). It lists the causes by the number of scripts they stop and what to capture next. `--folder <folder>` takes a part of the
 scripts, `--sample <n>` a fixed sample, `--jobs <n>` the runs at a time, `--data <snapshot>` data that stands still. After a stop, `--resume` goes on
-where it was. All scripts take about an hour.
+where it was. All scripts took 35 to 40 minutes (December 2026).
 
 ### Potions, elixirs, tonics and scrolls
 
