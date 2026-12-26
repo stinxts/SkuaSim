@@ -17,13 +17,18 @@ public sealed class AuraInstance
     public int? MaxStacks { get; init; }
     /// <summary>The spec effect that applied it, e.g. <c>class 'Zz'/skill 'Burn'</c>.</summary>
     public string Source { get; init; } = "";
-    public IReadOnlyList<StatMod> StatMods { get; init; } = [];
+    public IReadOnlyList<StatMod> StatMods { get; internal set; } = [];
     /// <summary>True for an aura that never expires on its own (a passive).</summary>
     public bool Permanent { get; init; }
     /// <summary>The kind of the consumable that applied it (tonic, elixir, potion, scroll); null for a class aura.</summary>
     public string? Consumable { get; init; }
-    /// <summary>The number of the account that put it there; 0 = unknown, everybody's.</summary>
+    /// <summary>The number of the account that put it there; 0 = unknown, everybody's; below 0 = a monster (<see cref="MonsterCaster"/>).</summary>
     public int Caster { get; init; }
+    /// <summary>The <see cref="Caster"/> of an aura a monster puts on a player: never the class's own aura of the same name.</summary>
+    public static int MonsterCaster(int mapId) => -1 - Math.Max(0, mapId);
+    public bool FromMonster => Caster < 0;
+    /// <summary>Not from the class itself: a captured class was measured without it (consumables, monsters).</summary>
+    public bool Outside => Consumable != null || FromMonster;
     /// <summary>Kept when the auras are cleared (death): the server's <c>persist</c> flag, seen on every tonic and elixir.</summary>
     public bool Persist { get; init; }
     /// <summary>Id of the aura's running tick chain (a re-application keeps the chain, a new instance gets a new one).</summary>
@@ -128,12 +133,12 @@ public sealed class AuraState
     /// <summary>Removes the permanent auras that came from <paramref name="sourcePrefix"/> (a class change drops its passives).</summary>
     public void RemovePermanent(Func<AuraInstance, bool> match) => _auras.RemoveAll(a => a.Permanent && match(a));
 
-    /// <summary>Sum of a stat's known amounts in percent points (per stack where the spec says so); unknown amounts are skipped. Permanent auras only with <paramref name="passives"/>, consumables alone with <paramref name="consumables"/>.</summary>
-    public double StatPercent(string stat, long nowMs, Action<AuraInstance, StatMod>? unknown = null, bool passives = true, bool consumables = false, int caster = 0)
+    /// <summary>Sum of a stat's known amounts in percent points (per stack where the spec says so); unknown amounts are skipped. Permanent auras only with <paramref name="passives"/>, only what comes from outside the class with <paramref name="outside"/>, only the monsters' with <paramref name="monsters"/>. A monster's aura counts for everybody.</summary>
+    public double StatPercent(string stat, long nowMs, Action<AuraInstance, StatMod>? unknown = null, bool passives = true, bool outside = false, int caster = 0, bool monsters = false)
     {
         Purge(nowMs);
         var total = 0.0;
-        foreach (var aura in _auras.Where(a => Of(a, caster) && (passives || !a.Permanent) && (!consumables || a.Consumable != null)))
+        foreach (var aura in _auras.Where(a => (Of(a, caster) || a.FromMonster) && (passives || !a.Permanent) && (!outside || a.Outside) && (!monsters || a.FromMonster)))
             foreach (var mod in aura.StatMods)
             {
                 if (!string.Equals(mod.Stat, stat, StringComparison.Ordinal))
@@ -148,11 +153,20 @@ public sealed class AuraState
         return total;
     }
 
-    /// <summary>True while an aura of a consumable is on.</summary>
-    public bool AnyConsumable(long nowMs)
+    /// <summary>True while an aura of a consumable or a monster is on.</summary>
+    public bool AnyOutside(long nowMs)
     {
         foreach (var aura in _auras)
-            if (aura.Consumable != null && aura.ActiveAt(nowMs))
+            if (aura.Outside && aura.ActiveAt(nowMs))
+                return true;
+        return false;
+    }
+
+    /// <summary>True while an aura of a monster is on.</summary>
+    public bool AnyFromMonster(long nowMs)
+    {
+        foreach (var aura in _auras)
+            if (aura.FromMonster && aura.ActiveAt(nowMs))
                 return true;
         return false;
     }

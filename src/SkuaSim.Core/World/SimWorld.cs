@@ -1577,6 +1577,7 @@ public sealed partial class SimWorld
         ResetRotation(); // AdvancedSkillProvider.OnPlayerDeath
         ResetStackRamp();
         SelfAuras.ClearTemporary();
+        _cannotActUntilMs = NeverUsedMs;
         Record.AurasRemoved(SelfAuras);
         RefreshAttributeBuff();
         ResetAreaRemoval();
@@ -2762,6 +2763,7 @@ public sealed partial class SimWorld
                 SkillTargets = SkillTargets.ToArray(),
                 SkillsRefusedForMana = SkillsRefusedForMana,
                 ConsumablesUsed = ConsumablesUsed,
+                MonsterEffects = MonsterEffects,
                 RestRequests = RestRequests,
                 RestCallsIgnored = RestCallsIgnored,
                 AuraTicks = AuraTicks,
@@ -2866,6 +2868,8 @@ public sealed class WorldSnapshot
     public long SkillsRefusedForMana { get; init; }
     /// <summary>Potions, elixirs, tonics and scrolls used, in the order of their first use.</summary>
     public IReadOnlyList<ConsumableUse> ConsumablesUsed { get; init; } = [];
+    /// <summary>The auras monsters put on the player, in the order of the first one.</summary>
+    public IReadOnlyList<MonsterEffectUse> MonsterEffects { get; init; } = [];
     /// <summary>Rest requests sent and Rest calls the client ignored (in combat, or within 2 s of the last request).</summary>
     public long RestRequests { get; init; }
     public long RestCallsIgnored { get; init; }

@@ -61,11 +61,11 @@ public sealed partial class SimWorld
     /// (<c>$tha</c> is the summed stat the server sends; the client recomputes the GCD on every change).
     /// </summary>
     internal double HasteMultiplier => Math.Min(AutoHasteMultiplier,
-        MeasuredDamage?.SkillHaste is { } proven ? CoreStatRatings.HasteCooldownCoefficient(proven + ConsumableHaste) : double.MaxValue);
+        MeasuredDamage?.SkillHaste is { } proven ? CoreStatRatings.HasteCooldownCoefficient(proven + OutsideHaste) : double.MaxValue);
 
     /// <summary>The auto attack's own multiplier: its measured pace holds even when the skills prove more haste.</summary>
     private double AutoHasteMultiplier => MeasuredDamage?.Haste is { } measured
-        ? CoreStatRatings.HasteCooldownCoefficient(measured + CapturedPingHaste + ConsumableHaste) // the class's own haste auras are already in it
+        ? CoreStatRatings.HasteCooldownCoefficient(measured + CapturedPingHaste + OutsideHaste) // the class's own haste auras are already in it
         : CoreStatRatings.HasteCooldownCoefficient((CombatProfile?.Stats.Haste ?? 0) + AuraStatPercent(Data.SpecStat.Haste) / 100.0);
 
     /// <summary>The measured haste comes from the auto attack's intervals, so the testers' ping made it look lower by this much.</summary>
@@ -74,12 +74,12 @@ public sealed partial class SimWorld
     internal int GlobalCooldownMs => (int)Math.Round(BaseGlobalCooldownMs * HasteMultiplier);
 
     internal int EffectiveCooldownMs(int slot) =>
-        IsAutoSlot(slot) && MeasuredDamage?.AutoIntervalMs is { } measured ? FasterByConsumables(measured - CapturedPingShareMs) // haste already in it
+        IsAutoSlot(slot) && MeasuredDamage?.AutoIntervalMs is { } measured ? FasterByOutside(measured - CapturedPingShareMs) // haste already in it
         : slot >= 0 && slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].Cooldown) * (IsAutoSlot(slot) ? AutoHasteMultiplier : HasteMultiplier)) : 0;
 
-    private int FasterByConsumables(int intervalMs)
+    private int FasterByOutside(int intervalMs)
     {
-        if (ConsumableHaste is not (not 0 and var more))
+        if (OutsideHaste is not (not 0 and var more))
             return intervalMs;
         var own = (CombatProfile?.Stats.Haste ?? 0) - (CombatProfile?.Attributes?.HasteGain ?? 0);
         return (int)Math.Round(intervalMs * CoreStatRatings.HasteCooldownCoefficient(own + more) / CoreStatRatings.HasteCooldownCoefficient(own));
@@ -204,10 +204,12 @@ public sealed partial class SimWorld
     {
         // $cmc: the average at the captured casts (of the sampler phase like this fight when known), own auras included, else what the simulated self auras change. Rounded like the client.
         var cmc = (ManaSlot(slot) is null ? null : MeasuredFight?.ManaCostFactors.ElementAtOrDefault(slot)) ?? ManaSlot(slot)?.CostFactor;
-        cmc = cmc is { } own ? Math.Max(0, own + ConsumablePercent(Data.SpecStat.ManaCost) / 100.0) : Math.Max(0, 1 + AuraStatPercent(Data.SpecStat.ManaCost) / 100.0);
+        cmc = cmc is { } own ? Math.Max(0, own + OutsidePercent(Data.SpecStat.ManaCost) / 100.0) : Math.Max(0, 1 + AuraStatPercent(Data.SpecStat.ManaCost) / 100.0);
         var cost = slot < Skills.Length ? (int)Math.Round(Math.Max(0, Skills[slot].MP) * cmc.Value) : 0;
         if (cost == 0)
             return true;
+        if (!ManaModelled && ManaBlockedByMonster(cost))
+            return RefuseForMana(slot, cost, PlayerMaxMana);
         if (!ManaModelled)
         {
             ManaSpentUnmodelled += spend ? cost : 0;
@@ -219,6 +221,12 @@ public sealed partial class SimWorld
         }
         var mana = CurrentMana();
         if (cost > mana)
+            return RefuseForMana(slot, cost, mana);
+        if (spend)
+            SetMana(mana - cost);
+        return true;
+
+        bool RefuseForMana(int slot, int cost, double mana)
         {
             SkillsRefusedForMana++;
             WarnOnce($"mana:{CurrentClass?.Name}:{slot}",
@@ -227,9 +235,6 @@ public sealed partial class SimWorld
                 "Further refusals are only counted.");
             return false;
         }
-        if (spend)
-            SetMana(mana - cost);
-        return true;
     }
 
     // ---------------------------------------------------------------- firing
@@ -246,6 +251,8 @@ public sealed partial class SimWorld
         var auto = IsAutoSlot(slot);
         if (auto ? (_autoAttackChainActive && AutoAttacking) || Now < AutoAttackReadyAtMs : Now < SkillReadyAtMs(slot))
             return false;
+        if (CannotAct)
+            return false; // "Cannot act while ..."
         if (PingMs is { } ping)
             return SendAction(slot, target, ping);
         if (!TrySpendMana(slot))
@@ -364,6 +371,11 @@ public sealed partial class SimWorld
             if (!AutoAttacking || !IsAutoSlot(0) || !TryCombatTarget(generation, out var target))
             {
                 _autoAttackChainActive = false;
+                return;
+            }
+            if (CannotAct)
+            {
+                _ctx.Clock.Scheduler.Schedule(_cannotActUntilMs, "combat:autoattack", () => AutoAttackEvent(generation, chain), CombatEventOrder.PlayerSource);
                 return;
             }
             if (PingMs is { } ping)

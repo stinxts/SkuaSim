@@ -386,15 +386,17 @@ public sealed partial class SimWorld
 
         var critChance = Math.Clamp(profile.Stats.CriticalChance + AuraStatPercent(Data.SpecStat.Crit) / 100.0, 0, 1);
         var critMult = Math.Max(1.0, profile.Stats.CriticalMultiplier);
-        // The class DPS already holds the crits it has without consumables: what they add comes on top.
-        var plainCrit = Math.Clamp(profile.Stats.CriticalChance + (AuraStatPercent(Data.SpecStat.Crit) - ConsumablePercent(Data.SpecStat.Crit)) / 100.0, 0, 1);
-        var hitCritMult = Math.Max(1.0, critMult + ConsumablePercent(Data.SpecStat.CritDamage) / 100.0);
+        // The class DPS already holds the crits it has by itself: what consumables and monsters change comes on top.
+        var plainCrit = Math.Clamp(profile.Stats.CriticalChance + (AuraStatPercent(Data.SpecStat.Crit) - OutsidePercent(Data.SpecStat.Crit)) / 100.0, 0, 1);
+        var shift = MonsterEffectPercent(Data.SpecStat.CritDamage); // only a monster's effect can turn a crit into a heal
+        var hitCritMult = Math.Max(1.0, critMult + (OutsidePercent(Data.SpecStat.CritDamage) - shift) / 100.0) + shift / 100.0;
         isCrit = _ctx.CombatRng.NextDouble() < critChance && canCrit; // the number is drawn either way, so the other rolls stay the same
 
         var expectedCritScale = 1.0 + plainCrit * (critMult - 1.0);
         var baseTick = (profile.EffectiveDps * raceMult) / Math.Max(1.0, expectedCritScale);
         var hit = baseTick * CoreStatRatings.RangeFactor(range, _ctx.CombatRng.NextDouble());
-        return Math.Max(1, (int)Math.Round(isCrit ? hit * hitCritMult : hit));
+        var rolled = (int)Math.Round(isCrit ? hit * hitCritMult : hit);
+        return isCrit && hitCritMult < 0 ? rolled : Math.Max(1, rolled);
     }
 
     // AQW class rank table = the faction rank table: (5·r·(r+1))² → 900, 3,600, 10,000, 22,500, 44,100, 78,400, 129,600,
@@ -576,14 +578,14 @@ public sealed partial class SimWorld
         if (MeasuredSustain is { } sustain)
         {
             if (perSecondHeal)
-                healTotal += MaxHealth * sustain.SharePerSecond * (1 + ConsumablePercent(Data.SpecStat.HealOut) / 100.0);
+                healTotal += MaxHealth * sustain.SharePerSecond * (1 + OutsidePercent(Data.SpecStat.HealOut) / 100.0);
         }
         else if (perSecondHeal && CombatProfile.CombatHealPerSecond > 0)
         {
             var healRoll = CombatProfile.CombatHealPerSecond * (0.90 + _ctx.CombatRng.NextDouble() * 0.20);
             if (_ctx.CombatRng.NextDouble() < CombatProfile.Stats.CriticalChance)
                 healRoll *= Math.Min(2.0, Math.Max(1.2, CombatProfile.Stats.CriticalMultiplier * 0.7));
-            healTotal += healRoll * (1 + ConsumablePercent(Data.SpecStat.HealOut) / 100.0);
+            healTotal += healRoll * (1 + OutsidePercent(Data.SpecStat.HealOut) / 100.0);
         }
 
         HealPlayer(healTotal);
@@ -599,7 +601,7 @@ public sealed partial class SimWorld
         // Evasion roll applies in realistic combat mode
         if (!_ctx.Scenario.Player.DamagePerSecond.HasValue || !_ctx.Scenario.Player.MaxHealth.HasValue)
         {
-            if (rng.NextDouble() < 1 - (1 - missChance) * (1 - Math.Clamp(CombatProfile.Stats.EvasionChance + ConsumablePercent(Data.SpecStat.Dodge) / 100.0, 0, 1)))
+            if (rng.NextDouble() < 1 - (1 - missChance) * (1 - Math.Clamp(CombatProfile.Stats.EvasionChance + OutsidePercent(Data.SpecStat.Dodge) / 100.0, 0, 1)))
             {
                 PlayerDodges++;
                 Record.Add(new RunEvent(RunEventKind.Miss) { Source = monster.Name, SourceId = monster.MapID, Target = RunEvent.Player });
@@ -613,9 +615,9 @@ public sealed partial class SimWorld
         if (!_ctx.Scenario.Player.DamagePerSecond.HasValue || !_ctx.Scenario.Player.MaxHealth.HasValue)
         {
             // The server adds every part of $cai (class, cape, auras) and stops at 80 % reduction (CoreStatRatings.DamageTakenFloor).
-            // The class's measured average holds all of it already, the class's auras too; only a consumable comes on top.
+            // The class's measured average holds all of it already, the class's auras too; only consumables and monsters come on top.
             var taken = CombatProfile.Defense?.DamageTaken != null
-                ? ConsumablePercent(Data.SpecStat.DamageIn) is not 0 and var item
+                ? OutsidePercent(Data.SpecStat.DamageIn) is not 0 and var item
                     ? Math.Max(Math.Min(1 - CombatProfile.DamageReduction, CoreStatRatings.DamageTakenFloor), 1 - CombatProfile.DamageReduction + item / 100.0)
                     : 1 - CombatProfile.DamageReduction
                 : Math.Max(CoreStatRatings.DamageTakenFloor, 1 - CombatProfile.DamageReduction +
