@@ -44,7 +44,7 @@ public sealed partial class SimWorld
     /// <summary>The weapon procs of one landed use: their mana and their damage together.</summary>
     private int RollProcs(MeasuredClassDamage measured, double race, SimMonster monster)
     {
-        var buff = ConsumableBuff(-1, monster);
+        var buff = OutsideBuff(-1, monster);
         double damage = 0;
         foreach (var proc in measured.Procs)
             for (var n = RollCount(proc.PerHit); n > 0; n--)
@@ -57,7 +57,7 @@ public sealed partial class SimWorld
                 if (proc.Id == "p4")
                     HealPlayer(CombatProfile.HealthVampHeal);
                 var isCrit = _ctx.CombatRng.NextDouble() < (source.CritChance > 0 ? source.CritChance + buff.CritChance : 0);
-                damage += (isCrit ? source.CritMean : source.HitMean) * CoreStatRatings.RangeFactor(WeaponRangePercent, _ctx.CombatRng.NextDouble()) * race * buff.Damage * (isCrit ? buff.CritMean : 1);
+                damage += (isCrit ? CritDamage(source, buff) : source.HitMean) * CoreStatRatings.RangeFactor(WeaponRangePercent, _ctx.CombatRng.NextDouble()) * race * buff.Damage * (isCrit ? buff.CritMean : 1);
             }
         return (int)Math.Round(damage);
     }
@@ -101,7 +101,7 @@ public sealed partial class SimWorld
                 damage += dot.TickMean * Pick(dot.Shape);
             }
             if (damage > 0)
-                DealEffectDamage(monster, (int)Math.Round(damage * (CombatProfile?.GearBoosts.GetRaceMultiplier(monster.Race) ?? 1) * ConsumableBuff(-1, monster).Damage));
+                DealEffectDamage(monster, (int)Math.Round(damage * (CombatProfile?.GearBoosts.GetRaceMultiplier(monster.Race) ?? 1) * OutsideBuff(-1, monster).Damage));
             return monster.Alive;
         }
     }

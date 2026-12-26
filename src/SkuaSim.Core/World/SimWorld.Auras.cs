@@ -141,7 +141,7 @@ public sealed partial class SimWorld
         else if (kind == ClassDamageKind.Magic)
             pct += AuraStatPercent(SpecStat.MagicalDamageOut);
         else
-            pct += (ConsumablePercent(SpecStat.PhysicalDamageOut) + ConsumablePercent(SpecStat.MagicalDamageOut)) / 2;
+            pct += (OutsidePercent(SpecStat.PhysicalDamageOut) + OutsidePercent(SpecStat.MagicalDamageOut)) / 2;
         var taken = target != null ? StatPercentOf(target.Auras, SpecStat.DamageIn) : 0;
         if (pct == 0 && taken == 0)
             return 1.0;
@@ -149,8 +149,8 @@ public sealed partial class SimWorld
         return Math.Max(0, 1 + pct / 100.0) * Math.Max(0, 1 + taken / 100.0);
     }
 
-    /// <summary>An uncaptured class deals a fixed DPS however fast it attacks: the haste of a consumable raises it.</summary>
-    private double InventedHasteGain => ConsumablePercent(SpecStat.Haste) is not 0 and var more && ((CombatProfile?.Stats.Haste ?? 0) + AuraStatPercent(SpecStat.Haste) / 100.0) is var haste
+    /// <summary>An uncaptured class deals a fixed DPS however fast it attacks: haste from outside (consumables, monsters) changes it.</summary>
+    private double InventedHasteGain => OutsidePercent(SpecStat.Haste) is not 0 and var more && ((CombatProfile?.Stats.Haste ?? 0) + AuraStatPercent(SpecStat.Haste) / 100.0) is var haste
         ? CoreStatRatings.HasteCooldownCoefficient(haste - more / 100.0) / CoreStatRatings.HasteCooldownCoefficient(haste)
         : 1;
 
@@ -352,7 +352,7 @@ public sealed partial class SimWorld
             AuraTicks++;
             if (o.Kind == "hot")
             {
-                var heal = (int)Math.Round(amount);
+                var heal = Math.Max(0, (int)Math.Round(amount));
                 AuraTickHealing += heal;
                 var before = Health;
                 Health = Math.Min(MaxHealth, Health + heal);

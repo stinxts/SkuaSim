@@ -19,7 +19,7 @@ public sealed partial class SimWorld
     /// <summary>Heals the player, at most to the maximum.</summary>
     private void HealPlayer(double amount, string reason = "class")
     {
-        var gained = Alive ? Math.Min(MaxHealth - Health, (int)Math.Round(amount * (1 + ConsumablePercent(Data.SpecStat.HealIn) / 100.0))) : 0;
+        var gained = Alive ? Math.Min(MaxHealth - Health, (int)Math.Round(amount * (1 + OutsidePercent(Data.SpecStat.HealIn) / 100.0))) : 0;
         if (gained <= 0)
             return;
         Health += gained;
@@ -67,7 +67,7 @@ public sealed partial class SimWorld
             return;
         PayHpCost(slot, 1, perTarget: false);
         if (slot < sustain.BySlot.Count && sustain.BySlot[slot] is { } heal && _ctx.CombatRng.NextDouble() < heal.PerUse)
-            HealPlayer(heal.Mean * Pick(heal.Shape) * ConsumableHealing(slot));
+            HealPlayer(heal.Mean * Pick(heal.Shape) * OutsideHealing(slot));
         if (slot <= 0 || sustain.Hot is not { } hot)
             return;
         if (!hot.DurationKnown)
@@ -98,7 +98,7 @@ public sealed partial class SimWorld
             {
                 AuraTicks++;
                 var before = Health;
-                HealPlayer(hot.TickMean * Pick(hot.Shape) * ConsumableHealing(-1), "heal over time");
+                HealPlayer(hot.TickMean * Pick(hot.Shape) * OutsideHealing(-1), "heal over time");
                 AuraTickHealing += Health - before;
             }
             return true;

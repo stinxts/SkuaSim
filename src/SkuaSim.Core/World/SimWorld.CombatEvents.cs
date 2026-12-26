@@ -31,6 +31,7 @@ public sealed partial class SimWorld
         public const long PassiveRegen = 500_000;
         public const long PlayerUpkeep = 1_000_000;
         public const long MonsterAttack = 2_000_000; // + MapID
+        public const long MonsterEffect = 2_500_000; // + MapID, after the monster's attack
         // The server's answer to an action (SimWorld.Latency.cs): before Skua's poll of the same millisecond, which already sees it.
         public const long ServerAnswer = 2_998_000;
         public const long PlayerSource = 3_000_000;  // + slot (0 = the auto attack timer, 5 = the class-level block)
@@ -111,7 +112,7 @@ public sealed partial class SimWorld
         {
             if (!TryCombatTarget(generation, out var target))
                 return false;
-            return DealSourceDamage(slot, target);
+            return CannotAct || DealSourceDamage(slot, target);
         }
     }
 
@@ -129,9 +130,16 @@ public sealed partial class SimWorld
             if (fraction <= 0)
                 return true; // this source has no damage of its own: no roll, no hit
 
+            if (MissesByMonsterEffect())
+            {
+                AddAggro(target);
+                PlayerAttacks++;
+                RecordMiss(slot, target);
+                return true;
+            }
             var perUse = fraction * SourceIntervalMs(slot) / 1000.0;
             var damage = (int)Math.Round(RollCombatDamageTick(target, out var isCrit) * perUse * AuraDamageMultiplier(target) * InventedHasteGain);
-            isCrit &= damage > 0;
+            isCrit &= damage != 0;
             AddAggro(target);
             if (BossMechanics.ProtectorFor(MapName, target, Map?.Monsters) is { } protector)
             {
@@ -149,6 +157,8 @@ public sealed partial class SimWorld
             PlayerAttacks++;
             if (isCrit)
                 PlayerCrits++;
+            if (HealsMonster(slot, target, damage))
+                return true;
             TotalDamageDealt += damage;
             _kpm.RecordHit(target, damage, Now);
             target.HP = Math.Max(0, target.HP - damage);
@@ -222,7 +232,7 @@ public sealed partial class SimWorld
         double? variation = null; // one per use: the stacks are the class's, not the monster's
         foreach (var monster in targets)
         {
-            var buff = ConsumableBuff(slot, monster);
+            var buff = OutsideBuff(slot, monster);
             var avoided = _ctx.CombatRng.NextDouble() < source.AvoidChance - buff.Hit;
             var isCrit = _ctx.CombatRng.NextDouble() < (source.CritChance > 0 ? source.CritChance + buff.CritChance : 0);
             var spread = CoreStatRatings.RangeFactor(WeaponRangePercent, _ctx.CombatRng.NextDouble());
@@ -240,13 +250,13 @@ public sealed partial class SimWorld
                 PlayerCrits++;
             var race = CombatProfile.GearBoosts.GetRaceMultiplier(monster.Race);
             variation ??= HitVariationFactor(source, slot, isCrit);
-            var damage = Math.Max(1, (int)Math.Round((isCrit ? source.CritMean : source.HitMean) * spread * race * variation.Value * (monster == target ? 1 : source.OtherTargets)
+            var damage = LeastDamage(buff, (int)Math.Round((isCrit ? CritDamage(source, buff) : source.HitMean) * spread * race * variation.Value * (monster == target ? 1 : source.OtherTargets)
                 * buff.Damage * (isCrit ? buff.CritMean : 1)));
             if ((isCrit ? ManaSlot(slot)?.Crit : ManaSlot(slot)?.Hit) is { } gain && (monster == target || gain.PerTarget))
-                GainMana(gain.For(damage, MeasuredMana!.OwnMaxHealth ?? MaxHealth)); // a fixed gain counts once per use, one in proportion to the damage per target
+                GainMana(gain.For(Math.Max(0, damage), MeasuredMana!.OwnMaxHealth ?? MaxHealth)); // a fixed gain counts once per use, one in proportion to the damage per target
             if (monster == target)
             {
-                damage += RollProcs(measured, race, monster) + (int)Math.Round(measured.UntimedTicksPerHit * race * ConsumableBuff(-1, monster).Damage);
+                damage += RollProcs(measured, race, monster) + (int)Math.Round(measured.UntimedTicksPerHit * race * OutsideBuff(-1, monster).Damage);
                 if (slot > 0)
                     ApplyMeasuredDot(measured, monster);
             }
@@ -262,6 +272,8 @@ public sealed partial class SimWorld
             else if (_lastInvulnerableNote == monster)
                 _lastInvulnerableNote = null;
 
+            if (HealsMonster(slot, monster, damage))
+                continue;
             TotalDamageDealt += damage;
             _kpm.RecordHit(monster, damage, Now);
             monster.HP = Math.Max(0, monster.HP - damage);
@@ -313,6 +325,7 @@ public sealed partial class SimWorld
             return;
         monster.Attacking = true;
         ScheduleMonsterAttack(monster, ++monster.AttackChain, Math.Max(Now + CombatRoundMs, monster.NextAttackMs));
+        StartMonsterEffects(monster);
     }
 
     private void ScheduleMonsterAttack(SimMonster monster, long chain, long dueMs) =>
