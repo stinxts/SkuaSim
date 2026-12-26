@@ -22,6 +22,11 @@ public static class ServerMessageTexts
     /// <summary>266 times there.</summary>
     public const string JoinSameRoom = "Cannot join a room you are already in.";
 
+    // Refused gotos, from the same archive (docs/ROOM_RULES.md §7).
+    public const string GotoLockedZone = "Cannot goto to player in a Locked zone.";
+    public const string GotoPvpZone = "Cannot goto player in a PvP zone.";
+    public static string PlayerNotFound(string name) => $"Player '{name}' could not be found.";
+
     public static string MapLockedUntilEvent(string map, string houseItem) =>
         $"\"{map}\" map is locked until event begins. Get '{houseItem}' house item from /BaseCamp to unlock.";
 

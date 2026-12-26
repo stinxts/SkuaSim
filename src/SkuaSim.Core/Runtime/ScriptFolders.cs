@@ -25,6 +25,7 @@ public sealed class ScriptFolders : IDisposable
     public void Dispose()
     {
         SkuaSim.Runtime.SimHooks.Sandboxes.TryRemove(AppData, out _);
+        Sandbox.Dispose();
         try
         {
             // A copy of a read-only file is read-only too.

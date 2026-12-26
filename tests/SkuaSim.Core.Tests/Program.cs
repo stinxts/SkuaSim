@@ -244,7 +244,7 @@ internal static class CoreTests
                 return 0;
             }
 
-            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") is "army" or "rooms") // several accounts in one run (124, 125); "rooms": 125 only
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") is "army" or "rooms" or "meeting") // several accounts in one run (124-126); "rooms": 125 only, "meeting": 126 only
             {
                 ArmyTests.Run(installation, tempDir);
                 return 0;

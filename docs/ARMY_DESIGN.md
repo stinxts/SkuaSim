@@ -77,6 +77,21 @@ as `CoreBots.KillEscherion` does. "Same loop" uses the real choice, the same `Eq
 - It hardly explains the rest of the solo difference: Dragon of Time's own skills cannot crit. That rest is open.
 - Credit in the room of 4 is still uneven (207 / 187 / 167 / 115; in the game practically all get every kill).
 
+### A3 with real scripts (2026-12-26)
+
+Small goals, ArchPaladin and Blaze Binder; virtual time to the end, and real time with about 20 s of compiling.
+
+| Script | 2 accounts | 4 accounts |
+|---|---|---|
+| `ArmyLeveling` (level 99 to 100) | completed, 26:02 (81 s) | completed, 15:42 (82 s) |
+| `ArmySpiritOrbs` (100 orbs, `/necroproject` planted) | completed, 1:58 (37 s) | completed, 1:20 (36 s) |
+| `ArmyFarmVoidAuras` (90 of 100 essences each, Evil rank 10) | completed, 15:02 (34 s) | three completed, the fourth stalled (41 s) |
+
+- `ArmySpiritOrbs` stands still without a planted map because `/necroproject` was never captured: its monsters are invented and drop nothing.
+- The stall is a race in the script. Who turns in first asks for the others before they have reported their Void Auras, goes back to the first
+  essence, and the others end within 2 s. From then on it waits for an army that is gone.
+- Files, mutexes and `Butler` belong to the run; what the client's list `Bot.Map.PlayerNames` holds is lower case (World.as `manageAreaUser`), and Butler relies on it.
+
 ## Risks
 - The room split (A2) touches combat. `class-accuracy` single and farm must stay byte-identical after every stage.
 - A script that blocks outside the simulator falls back to the reported 2 s detach, as today; that run is then not repeatable.

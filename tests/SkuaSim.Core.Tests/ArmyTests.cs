@@ -33,6 +33,11 @@ internal static class ArmyTests
             RoomTests.Run(runner, dir);
             return;
         }
+        if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "meeting")
+        {
+            MeetingTests.Run(runner, dir);
+            return;
+        }
         TestSetups();
         TestTurns(runner, dir);
         TestApart(runner, dir);
@@ -43,6 +48,7 @@ internal static class ArmyTests
         TestSession(runner, dir);
         TestProcesses(runner, dir);
         RoomTests.Run(runner, dir);
+        MeetingTests.Run(runner, dir);
     }
 
     // ---------------------------------------------------------------- fixture
@@ -327,7 +333,7 @@ internal static class ArmyTests
     {
         var r = runner.Run(Setup(dir, "ArmyBlocked", """
             var flow = Task.Run(() => { for (int i = 0; i < 20; i++) { Thread.Sleep(100); Count++; } });
-            if (bot.Player.Username == "Bbtwo") { var never = new ManualResetEvent(false); _ = Task.Run(() => never.WaitOne(2600)); }
+            if (bot.Player.Username == "Bbtwo") { var never = new ManualResetEventSlim(false); _ = Task.Run(() => never.Wait(2600)); }
             Thread.Sleep(5000);
             bot.Log($"count={Count}");
             """, Named("Bbtwo", "Cc3")));
@@ -384,7 +390,7 @@ internal static class ArmyTests
         var text = Regex.Replace(r.ToMarkdown().Replace(Path.GetFullPath(dir), "<dir>"), @"- \*\*(Compile|Real) Time:\*\*.*", "") + string.Concat(All(r).Select(Result)).Replace(JsonEncodedText.Encode(Path.GetFullPath(dir)).ToString(), "<dir>");
         // Kept next to the timeline, so that a run that differs can be compared line by line.
         File.WriteAllText(Path.Combine(dir, SameText), text.ReplaceLineEndings("\n") + "\n" + File.ReadAllText(file));
-        return $"FINGERPRINT {Convert.ToHexString(SHA256.HashData([.. Encoding.UTF8.GetBytes(text), .. File.ReadAllBytes(file), .. RoomTests.SameEverywhere(runner, dir)]))[..16]}";
+        return $"FINGERPRINT {Convert.ToHexString(SHA256.HashData([.. Encoding.UTF8.GetBytes(text), .. File.ReadAllBytes(file), .. RoomTests.SameEverywhere(runner, dir), .. MeetingTests.SameEverywhere(runner, dir)]))[..16]}";
     }
 
     public static int RunChild(SkuaInstallation installation, string work)

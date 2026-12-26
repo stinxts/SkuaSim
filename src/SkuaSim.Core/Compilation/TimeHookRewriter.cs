@@ -109,7 +109,7 @@ public sealed class TimeHookRewriter : CSharpSyntaxRewriter
         else if (DateTimeOffsetNames.Contains(target))
             hook = name switch { "Now" => "OffsetNow", "UtcNow" => "OffsetUtcNow", _ => null };
         else if (EnvironmentNames.Contains(target))
-            hook = name switch { "TickCount" => "TickCount", "TickCount64" => "TickCount64", _ => null };
+            hook = name switch { "TickCount" => "TickCount", "TickCount64" => "TickCount64", "MachineName" => "MachineName", "UserName" => "UserName", _ => null };
         else if (CultureNames.Contains(target) && name is "DefaultThreadCurrentCulture" or "DefaultThreadCurrentUICulture")
             hook = name;
 

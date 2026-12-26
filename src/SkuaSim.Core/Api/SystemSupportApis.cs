@@ -366,6 +366,26 @@ public sealed class SendApi : ApiBase
                     World.Jump(parts[4], parts[5], autoCorrect: true);
                 break;
 
+            case "cmd":
+                // %xt%zm%cmd%<room>%tfer%<name>%<map-room>%<cell>%<pad>% and %goto%<name>%, as the client sends them.
+                if (parts.Length >= 6 && parts[4] == "goto")
+                    World.RequestGoto(parts[5]);
+                // CoreBots.SetOptions sends every script to /whitemap this way. With one account it still does nothing: all results so far rest on that.
+                else if (parts.Length >= 7 && parts[4] == "tfer" && Ctx.Rooms.Several)
+                    World.RequestJoin(parts[6], parts.ElementAtOrDefault(7), parts.ElementAtOrDefault(8));
+                break;
+
+            case "gp":
+                // %xt%zm%gp%1%<verb>%<name or party number>%
+                if (parts.Length >= 5)
+                    World.SendPartyPacket(parts[4], parts.ElementAtOrDefault(5));
+                break;
+
+            case "aggroMon":
+                // %xt%zm%aggroMon%<room>%<MonMapID>%<MonMapID>%...
+                World.DrawAggro([.. parts.Skip(4).Select(p => int.TryParse(p, out var id) ? id : -1)]);
+                break;
+
             case "sellItem":
                 // %xt%zm%sellItem%<room>%<ItemID>%<qty>%<CharItemID>% — CoreBots.SellItem.
                 if (parts.Length >= 6 && int.TryParse(parts[4], out var sellItemId) && int.TryParse(parts[5], out var sellQty))
@@ -508,6 +528,15 @@ public sealed class FlashApi : ApiBase
         _ => null
     };
 
+    /// <summary>The client's group fields as JSON (CoreArmyLite reads them); null for any other path.</summary>
+    private JToken? PartyField(string path) => path.ToLowerInvariant() switch
+    {
+        "world.partyid" => World.Party.Id,
+        "world.partyowner" => World.Party.Owner,
+        "world.partymembers" => new JArray(World.Party.Members),
+        _ => null
+    };
+
     /// <summary>"world.getAchievement(field, index)" for daily/weekly/monthly quest fields, null for any other call.</summary>
     private bool? QuestAchievement(string path, object[] args) =>
         string.Equals(path, "world.getAchievement", StringComparison.OrdinalIgnoreCase) && args is { Length: >= 2 } &&
@@ -519,6 +548,8 @@ public sealed class FlashApi : ApiBase
     {
         if (AvatarNumber(path) is { } number)
             return number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (PartyField(path) is { } party)
+            return party.ToString(Formatting.None);
         if (string.Equals(path, "sfc.myUserName", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(path, "world.myAvatar.objData.strUsername", StringComparison.OrdinalIgnoreCase))
             return JsonConvert.SerializeObject(World.Username ?? "SimPlayer");
@@ -540,6 +571,8 @@ public sealed class FlashApi : ApiBase
         {
             if (AvatarNumber(path) is { } number)
                 return (T)Convert.ChangeType(number, Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T), System.Globalization.CultureInfo.InvariantCulture);
+            if (PartyField(path) is { } party)
+                return party.ToObject<T>() ?? def;
             if (string.Equals(path, "sfc.myUserName", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(path, "world.myAvatar.objData.strUsername", StringComparison.OrdinalIgnoreCase))
                 return typeof(T) == typeof(string) ? (T)(object)(World.Username ?? "SimPlayer") : def;
