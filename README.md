@@ -311,7 +311,8 @@ change the result, and is byte-identical for the same script, scenario, seed and
 - **The accounts do not meet yet:** each is alone in its rooms. Shared monsters and drops, goto and party come later.
 - The run ends when all accounts have ended. An account that fails, stalls or stops does not end the others.
 - The report starts with a table of the accounts, then the main account's report, then a short section for each other account.
-- Asserts and exit codes are about the main account; an assert with `"account": 2` is about that one. In the timeline, `actor` is the account's number.
+- Exit code: `0` only when no account ended with a script exception or a stall; else that of the first account that did, and the report names all of them. Asserts decide
+  instead when the scenario has some; they are about the main account, one with `"account": 2` about that one. In the timeline, `actor` is the account's number.
   `--trace t.jsonl` writes `t.account2.jsonl` and so on for the others.
 
 ### Experiments: which setup is best

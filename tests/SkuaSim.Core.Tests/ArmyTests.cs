@@ -308,7 +308,8 @@ internal static class ArmyTests
         Assert(all[4].VirtualDuration >= TimeSpan.FromMinutes(12) && all[4].Kills > 50, $"The others go on to the end of the run ({all[4].VirtualDuration}, {all[4].Kills} kills)");
         var text = r.ToMarkdown();
         Assert(text.Contains("| 2 | Bbtwo |") && text.Contains("- **Exception:** `System.InvalidOperationException: two fails`"), text);
-        Console.WriteLine($"   OK: exception, stall, stop, limit side by side; main account {r.Outcome}");
+        Assert(text.Contains("**Failed:** account 2 (ScriptException), account 3 (Stalled).") && r.ExitCode == 2 && all[2].ExitCode == 3 && all[0].ExitCode == 0, $"The first failed account decides the exit code ({r.ExitCode})");
+        Console.WriteLine($"   OK: exception, stall, stop, limit side by side; main account {r.Outcome}, exit code {r.ExitCode}");
 
         var bad = runner.Run(Setup(dir, "ArmyBad", "bot.Log(\"x\");", Named("Aaone")));
         Assert(bad.Outcome == SimulationOutcome.ScriptException && bad.ExceptionText!.Contains("Aaone") && bad.ScriptLogs.Count == 0, Log(bad));

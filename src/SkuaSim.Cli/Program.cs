@@ -627,7 +627,7 @@ internal static partial class CliEntry
             }
         }
 
-        return ExitCode(report);
+        return report.ExitCode;
     }
 
     /// <summary>
@@ -693,25 +693,7 @@ internal static partial class CliEntry
         Console.WriteLine($"Outcome: {report.Outcome}{(string.IsNullOrEmpty(report.StopReason) ? "" : $" ({report.StopReason})")}, " +
                           $"virtual {report.VirtualDuration:hh\\:mm\\:ss}, {report.SynthesizedData.Count} synthesized record(s), {report.SynthesizedMaps.Count} synthesized map(s)");
         Console.WriteLine($"Bug report saved to: {outPath}");
-        return ExitCode(report);
-    }
-
-    /// <summary>
-    /// Exit code of a run. Without scenario asserts: 0 completed/stopped, 2 compile error or script exception, 3 stalled.
-    /// With asserts, they decide (the expected outcome is one of them): 0 all passed, 4 one failed; a compile error stays 2.
-    /// </summary>
-    private static int ExitCode(SimulationReport report)
-    {
-        if (report.Outcome == SimulationOutcome.CompileError)
-            return 2;
-        if (report.Assertions.Count > 0)
-            return report.AssertionsFailed == 0 ? 0 : 4;
-        return report.Outcome switch
-        {
-            SimulationOutcome.ScriptException => 2,
-            SimulationOutcome.Stalled => 3,
-            _ => 0
-        };
+        return report.ExitCode;
     }
 
     /// <summary>
@@ -764,7 +746,7 @@ internal static partial class CliEntry
                 GameDataPath = gameDataPath,
                 DataSnapshot = GetOption(args, "--data")
             });
-            var passed = ExitCode(report) == 0;
+            var passed = report.ExitCode == 0;
             var failed = report.Assertions.Where(a => !a.Passed).Select(a => $"#{a.Index} {a.Description}: {a.Actual}").ToList();
             var detail = $"{report.Outcome}, {report.VirtualDuration:hh\\:mm\\:ss} virtual, {DataLabel(report)}, {report.Assertions.Count - report.AssertionsFailed}/{report.Assertions.Count} asserts"
                          + (failed.Count > 0 ? " — " + string.Join("; ", failed) : "");
