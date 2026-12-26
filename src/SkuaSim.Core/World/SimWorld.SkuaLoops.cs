@@ -292,7 +292,7 @@ public sealed partial class SimWorld
     }
 
     /// <summary>The client's <c>world.maximumQuestTurnIns</c>: how often the held items suffice, at most 250; once for one-time and daily quests.</summary>
-    public int MaxTurnIns(int id)
+    public int MaxTurnIns(int id, int least = 1)
     {
         lock (Sync)
         {
@@ -300,7 +300,7 @@ public sealed partial class SimWorld
             if (q.Once || !string.IsNullOrEmpty(q.Field) || q.Requirements.Count == 0)
                 return 1;
             var times = q.Requirements.Min(r => Quantity(r.Temp ? TempInventory : Inventory, r.Name, r.ID) / Math.Max(1, r.Quantity));
-            return Math.Clamp(times, 1, 250);
+            return Math.Clamp(times, least, 250);
         }
     }
 }

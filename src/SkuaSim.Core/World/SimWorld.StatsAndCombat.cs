@@ -136,6 +136,7 @@ public sealed partial class SimWorld
         ShowItemSlot();
         RefreshClassPassives();
         ReportInventedArchetype(className, CombatProfile);
+        NoteClassBasis(className);
         if (CombatProfile.CapturedDataFromClone is { } cloneName)
             Trace.Synthesize($"class-clone-data:{className.Trim().ToLowerInvariant()}",
                 $"Class '{className.Trim()}' has {(CombatProfile.ClassData is { FromSampler: true } ? "no usable class sampler data" : "no captured skill damage")} of its own: it uses the captured damage, mana and sustain of its wiki clone '{cloneName}' (same skills per the AQW Wiki), scaled to this character's gear.");
@@ -625,6 +626,7 @@ public sealed partial class SimWorld
             dealt = (int)Math.Round(rawDealt * Math.Max(CoreStatRatings.DamageTakenFloor, 1 + AuraStatPercent(Data.SpecStat.DamageIn) / 100.0));
         }
         PlayerDamageTaken += dealt;
+        RestsOn.Add(ConfidencePart.DamageTaken, BasisOf(monster).Attacks, dealt);
         Health -= dealt;
         Record.Add(new RunEvent(RunEventKind.Hit) { Source = monster.Name, SourceId = monster.MapID, Target = RunEvent.Player, Amount = dealt, HpLeft = Math.Max(0, Health) });
     }

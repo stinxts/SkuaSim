@@ -110,6 +110,11 @@ public static class SimHooks
     public static string GetFolderPath(Environment.SpecialFolder folder, Environment.SpecialFolderOption option) =>
         folder == Environment.SpecialFolder.ApplicationData && RunAppData is { } appData ? appData : Environment.GetFolderPath(folder, option);
 
+    // CoreBots collects garbage after every join and jump. In the process that holds the game data of all runs, one collection takes about
+    // 0.3 s and stops the runs beside this one; nothing in a run depends on it.
+    public static void Collect(params object[] _) { }
+    public static void WaitForPendingFinalizers() { }
+
     public static void Sleep(int millisecondsTimeout)
     {
         var src = _source;

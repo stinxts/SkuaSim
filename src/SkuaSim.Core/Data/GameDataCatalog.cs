@@ -104,6 +104,7 @@ public sealed partial class GameDataCatalog
         var captured = new GameDatabase();
         string? usedCaptured = null;
         var contributions = new List<GameDataContribution>();
+        var onlyShared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrEmpty(gameDataPath))
         {
             captured = ReadLiveFile(gameDataPath);
@@ -116,7 +117,7 @@ public sealed partial class GameDataCatalog
                 // Re-read with the collector's normalization (dictionary comparers, empty collections) before merging.
                 try { captured = ReadLive(gameDataPath, () => SkuaSim.Collector.Storage.GameDatabaseStore.ReadSharedFile(gameDataPath)); }
                 catch (InvalidDataException) { }
-                contributions = GameDataContributions.MergeInto(captured, gameDataPath);
+                contributions = GameDataContributions.MergeInto(captured, gameDataPath, onlyShared);
             }
 
             // An older file (or a mirror not yet rewritten by a current collector) is migrated in memory only, so every
@@ -140,8 +141,16 @@ public sealed partial class GameDataCatalog
         foreach (var monster in captured.Monsters.Values)
             DropRates.Recompute(monster);
 
-        return new GameDataCatalog(captured, usedCaptured, quests, usedQuests) { Contributions = contributions, QuestGateNames = gateNames };
+        return new GameDataCatalog(captured, usedCaptured, quests, usedQuests) { Contributions = contributions, QuestGateNames = gateNames, OnlyShared = onlyShared };
     }
+
+    private IReadOnlySet<string> OnlyShared { get; init; } = new HashSet<string>();
+
+    /// <summary>
+    /// True for a record that only the shared files of other testers hold; <paramref name="key"/> is "map:", "monster:", "class:", "shop:" or
+    /// "item:" and its key in the database.
+    /// </summary>
+    public bool IsOnlyShared(string key) => OnlyShared.Contains(key);
 
     /// <summary>Outcome of <see cref="ResolveQuestGateNames"/> for the loaded data.</summary>
     public sealed record QuestGateNameResolution(int ResolvedDrops, IReadOnlyList<string> UnresolvedNames);
@@ -415,6 +424,8 @@ public sealed partial class GameDataCatalog
         copy.SimpleRewards = CopyItems(quest.SimpleRewards);
         return copy;
     }
+
+    public IEnumerable<ItemInfo> AllItems => _itemsById.Values;
 
     public ItemInfo? FindItem(int id) => _itemsById.GetValueOrDefault(id);
 

@@ -78,6 +78,8 @@ public sealed class SimulationTrace : IDisposable
     public long TotalApiCalls;
     public long TotalEntries => Interlocked.Read(ref _entries);
     public string? LastApiCall => _lastApiCall;
+    internal string? LastScriptLog() { lock (_gate) return ScriptLog.Count == 0 ? null : ScriptLog[^1].Text; }
+
     public int ScriptLogCount { get { lock (_gate) return ScriptLog.Count; } }
     public int WarningCount { get { lock (_gate) return Warnings.Count; } }
 

@@ -42,6 +42,10 @@ public sealed partial class SimulationReport
     /// <summary>For a stalled run: why the Skua call it was in could never end, when that is known. Not part of the report JSON (the warnings say it).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? NeverEnds { get; init; }
+    /// <summary>What a run without progress was at when it was stopped, by the record; null when the record names nothing.</summary>
+    public string? StuckOn { get; init; }
+    /// <summary>What the script logged last before it, or a limit, stopped the run.</summary>
+    public string? SaidBeforeStop { get; init; }
     public long TotalApiCalls { get; init; }
     public int Kills { get; init; }
     public int Deaths { get; init; }
@@ -143,6 +147,8 @@ public sealed partial class SimulationReport
             sb.AppendLine($"- **Scenario:** `{ScenarioName}`");
         sb.AppendLine($"- **Seed:** `{Seed}`");
         sb.AppendLine($"- **Outcome:** **{Outcome}**{(string.IsNullOrEmpty(StopReason) ? "" : $" ({StopReason})")}");
+        if (RestsOn.Rows.Count > 0)
+            sb.AppendLine($"- **Confidence:** **{RestsOn.Word}** ({ConfidenceReport.Rule})");
         if (Assertions.Count > 0)
             sb.AppendLine($"- **Assertions:** **{(AssertionsFailed == 0 ? "PASSED" : "FAILED")}** ({Assertions.Count - AssertionsFailed}/{Assertions.Count} passed)");
         sb.AppendLine($"- **Compile Time:** `{CompileDuration.TotalMilliseconds:F0} ms`");
@@ -202,6 +208,7 @@ public sealed partial class SimulationReport
             sb.AppendLine();
         }
 
+        RestsOn.Append(sb);
         AppendWhatLedToIt(sb);
         AppendTime(sb);
 

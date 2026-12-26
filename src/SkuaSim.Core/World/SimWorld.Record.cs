@@ -69,6 +69,7 @@ public sealed partial class SimWorld
     {
         _missingKnown = true;
         _missingForCall = _missingForScript = null;
+        _missingMonsters = [];
         if (Map is not { } map)
             return;
         var everyCallWaits = _searches.Count > 0;
@@ -77,7 +78,8 @@ public sealed partial class SimWorld
         if (everyCallWaits)
         {
             var search = _searches[^1];
-            var names = map.Monsters.Where(m => (search.WholeMap || Eq(m.Cell, Cell)) && search.Wanted(m)).Select(m => m.Name)
+            _missingMonsters = map.Monsters.Where(m => (search.WholeMap || Eq(m.Cell, Cell)) && search.Wanted(m)).ToList();
+            var names = _missingMonsters.Select(m => m.Name)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
             _missingForCall = names.Count switch
             {
@@ -88,7 +90,11 @@ public sealed partial class SimWorld
         }
         if (_lastAttacked is { } last && Eq(last.Cell, Cell) && map.Monsters.Contains(last) &&
             !map.Monsters.Any(m => m.Alive && Eq(m.Cell, Cell) && Eq(m.Name, last.Name)))
+        {
             _missingForScript = last.Name;
+            if (_missingForCall == null)
+                _missingMonsters = [last];
+        }
     }
 
     // ---------------------------------------------------------------- the owner of the time
@@ -248,11 +254,20 @@ public sealed partial class SimWorld
         { Source = RunEvent.Player, Target = target?.Name, TargetId = target?.MapID ?? 0, Skill = slot, SkillName = SkillNameOf(slot) });
 
     /// <summary>The player's damage, after it was taken off the monster. <paramref name="slot"/> -1: an effect, named by <paramref name="effect"/>.</summary>
-    private void RecordHit(int slot, SimMonster monster, int damage, bool crit, string? effect = null) => Record.Add(new RunEvent(RunEventKind.Hit)
+    private void RecordHit(int slot, SimMonster monster, int damage, bool crit, string? effect = null)
     {
-        Source = RunEvent.Player, Target = monster.Name, TargetId = monster.MapID, Skill = slot, SkillName = SkillNameOf(slot),
-        Amount = damage, Crit = crit, HpLeft = monster.HP, Reason = effect
-    });
+        RestsOn.Add(ConfidencePart.DamageDealt, _classBasis, damage);
+        if (!monster.Fought)
+        {
+            monster.Fought = true;
+            Fought.Add(new(Record.Clean(MapName) ?? "", monster.Name));
+        }
+        Record.Add(new RunEvent(RunEventKind.Hit)
+        {
+            Source = RunEvent.Player, Target = monster.Name, TargetId = monster.MapID, Skill = slot, SkillName = SkillNameOf(slot),
+            Amount = damage, Crit = crit, HpLeft = monster.HP, Reason = effect
+        });
+    }
 
     private void RecordMiss(int slot, SimMonster monster) => Record.Add(new RunEvent(RunEventKind.Miss)
         { Source = RunEvent.Player, Target = monster.Name, TargetId = monster.MapID, Skill = slot, SkillName = SkillNameOf(slot) });

@@ -16,7 +16,7 @@ public sealed record CompileDiagnostic(string File, int Line, int Column, string
     public override string ToString() => $"{Path.GetFileName(File)}({Line},{Column}): {Id}: {Message}";
 }
 
-public sealed record SynthesizedMonsterHint(string Map, string Cell, string MonsterName);
+public sealed record SynthesizedMonsterHint(string Map, string Cell, string MonsterName, bool AnyCell = false);
 public sealed record SynthesizedShopHint(int ShopId, string ItemName);
 
 /// <summary>
@@ -34,6 +34,8 @@ public sealed class CompiledUnit
     public IReadOnlyList<string> ScriptMainClasses { get; init; } = Array.Empty<string>();
     public IReadOnlyList<SynthesizedMonsterHint> MonsterHints { get; init; } = Array.Empty<SynthesizedMonsterHint>();
     public IReadOnlyList<SynthesizedShopHint> ShopHints { get; init; } = Array.Empty<SynthesizedShopHint>();
+    /// <summary>Items the file kills monsters for, each with its map (empty when the call does not name it).</summary>
+    public IReadOnlyList<(string Map, string Item)> HuntedItems { get; init; } = [];
 }
 
 public sealed class ScriptCompileResult
@@ -333,7 +335,7 @@ public sealed class ScriptCompiler
             .Distinct()
             .ToList();
 
-        var (monsterHints, shopHints) = ExtractAstHints(tree.GetRoot());
+        var (monsterHints, shopHints, huntedItems) = ExtractAstHints(tree.GetRoot());
 
         return new UnitBuild
         {
@@ -349,15 +351,17 @@ public sealed class ScriptCompiler
                 TimeHookRewrites = rewrites,
                 ScriptMainClasses = scriptMainClasses,
                 MonsterHints = monsterHints,
-                ShopHints = shopHints
+                ShopHints = shopHints,
+                HuntedItems = huntedItems
             }
         };
     }
 
-    private static (List<SynthesizedMonsterHint> Monsters, List<SynthesizedShopHint> Shops) ExtractAstHints(SyntaxNode root)
+    private static (List<SynthesizedMonsterHint> Monsters, List<SynthesizedShopHint> Shops, List<(string Map, string Item)> HuntedItems) ExtractAstHints(SyntaxNode root)
     {
         var monsters = new List<SynthesizedMonsterHint>();
         var shops = new List<SynthesizedShopHint>();
+        var hunted = new List<(string, string)>();
         foreach (var inv in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
         {
             var methodName = inv.Expression switch
@@ -366,10 +370,12 @@ public sealed class ScriptCompiler
                 IdentifierNameSyntax id => id.Identifier.ValueText,
                 _ => null
             };
-            if (methodName is not ("KillMonster" or "HuntMonster" or "KillQuest" or "BuyItem"))
+            if (methodName is not ("KillMonster" or "HuntMonster" or "KillQuest" or "BuyItem" or "BuyQuest" or "HuntMonsterQuest" or "HuntMonsterQuestChoose"))
                 continue;
 
             var args = inv.ArgumentList.Arguments;
+            if (methodName is "KillMonster" or "HuntMonster" && GetArgument(args, methodName == "KillMonster" ? 4 : 2, "item") is { } itemExpr && GetStringLiteral(itemExpr) is { Length: > 0 } item)
+                hunted.Add(((GetStringLiteral(args[0].Expression) ?? "").Trim(), item.Trim()));
             if (methodName == "KillQuest" && args.Count >= 3)
             {
                 // CoreStory.KillQuest(int QuestID, string MapName, string MonsterName | string[] MonsterNames, ...)
@@ -378,7 +384,14 @@ public sealed class ScriptCompiler
                 var map = mapExpr == null ? null : GetStringLiteral(mapExpr);
                 var names = monExpr == null ? new List<string>() : GetStringLiterals(monExpr);
                 if (!string.IsNullOrWhiteSpace(map) && names.Count > 0)
-                    monsters.Add(new SynthesizedMonsterHint(map.Trim(), "r1", string.Join("|", names.Select(n => n.Trim()))));
+                    monsters.Add(new SynthesizedMonsterHint(map.Trim(), "r1", string.Join("|", names.Select(n => n.Trim())), AnyCell: true));
+            }
+            else if (methodName.StartsWith("HuntMonsterQuest", StringComparison.Ordinal))
+            {
+                // CoreBots.HuntMonsterQuest(int questId, params (string mapName, string monsterName, ClassType classType)[])
+                foreach (var pair in args.Select(a => a.Expression).OfType<TupleExpressionSyntax>().Where(t => t.Arguments.Count >= 2))
+                    if (GetStringLiteral(pair.Arguments[0].Expression) is { Length: > 0 } map && GetStringLiteral(pair.Arguments[1].Expression) is { Length: > 0 } mon)
+                        monsters.Add(new SynthesizedMonsterHint(map.Trim(), "r1", mon.Trim(), AnyCell: true));
             }
             else if (methodName == "KillMonster" && args.Count >= 4)
             {
@@ -393,23 +406,58 @@ public sealed class ScriptCompiler
                 var map = GetStringLiteral(args[0].Expression);
                 var mon = GetStringLiteral(args[1].Expression);
                 if (!string.IsNullOrWhiteSpace(map) && !string.IsNullOrWhiteSpace(mon))
-                    monsters.Add(new SynthesizedMonsterHint(map.Trim(), "r1", mon.Trim()));
+                    monsters.Add(new SynthesizedMonsterHint(map.Trim(), "r1", mon.Trim(), AnyCell: true));
             }
-            else if (methodName == "BuyItem" && args.Count >= 3)
+            else if (methodName == "BuyItem" && args.Count >= 3 || methodName == "BuyQuest" && args.Count >= 4)
             {
-                var shopId = GetIntLiteral(args[1].Expression);
-                var itemName = GetStringLiteral(args[2].Expression);
+                // CoreBots.BuyItem(map, shopID, item) and CoreStory.BuyQuest(questID, map, shopID, item)
+                var first = methodName == "BuyQuest" ? 2 : 1;
+                var shopId = GetIntLiteral(args[first].Expression);
+                var itemName = GetStringLiteral(args[first + 1].Expression);
                 if (shopId is > 0 && !string.IsNullOrWhiteSpace(itemName))
                     shops.Add(new SynthesizedShopHint(shopId.Value, itemName.Trim()));
             }
         }
-        return (monsters, shops);
+        return (monsters, shops, hunted);
     }
 
-    private static string? GetStringLiteral(ExpressionSyntax expr) =>
-        expr is LiteralExpressionSyntax lit && lit.IsKind(SyntaxKind.StringLiteralExpression)
-            ? lit.Token.ValueText
-            : null;
+    /// <summary>The text of a string literal, of a constant, or of <c>names[2]</c> when the array of literals is declared in the same method or class.</summary>
+    internal static string? GetStringLiteral(ExpressionSyntax expr) => expr switch
+    {
+        LiteralExpressionSyntax lit when lit.IsKind(SyntaxKind.StringLiteralExpression) => lit.Token.ValueText,
+        IdentifierNameSyntax name when Declared(name, constant: true) is LiteralExpressionSyntax value => GetStringLiteral(value),
+        ElementAccessExpressionSyntax { Expression: IdentifierNameSyntax array, ArgumentList.Arguments: { Count: 1 } index }
+            when GetIntLiteral(index[0].Expression) is { } i && Declared(array, constant: false) is { } values && Elements(values) is { } elements && i < elements.Count
+            => elements[i] is LiteralExpressionSyntax element ? GetStringLiteral(element) : null,
+        _ => null
+    };
+
+    /// <summary>What a name was declared with, the nearest declaration first; null for a parameter or a name of another file.</summary>
+    private static ExpressionSyntax? Declared(IdentifierNameSyntax name, bool constant)
+    {
+        foreach (var scope in name.Ancestors())
+        {
+            var found = scope switch
+            {
+                BlockSyntax block => block.Statements.OfType<LocalDeclarationStatementSyntax>().Select(l => (l.Declaration, l.Modifiers)),
+                TypeDeclarationSyntax type => type.Members.OfType<FieldDeclarationSyntax>().Select(f => (f.Declaration, f.Modifiers)),
+                _ => []
+            };
+            foreach (var (declaration, modifiers) in found)
+                if (declaration.Variables.FirstOrDefault(v => v.Identifier.ValueText == name.Identifier.ValueText) is { } variable)
+                    return !constant || modifiers.Any(SyntaxKind.ConstKeyword) ? variable.Initializer?.Value : null;
+        }
+        return null;
+    }
+
+    private static List<ExpressionSyntax>? Elements(ExpressionSyntax expr) => expr switch
+    {
+        ImplicitArrayCreationExpressionSyntax implicitArray => [.. implicitArray.Initializer.Expressions],
+        ArrayCreationExpressionSyntax { Initializer: { } values } => [.. values.Expressions],
+        InitializerExpressionSyntax values => [.. values.Expressions],
+        CollectionExpressionSyntax collection when collection.Elements.All(e => e is ExpressionElementSyntax) => [.. collection.Elements.Cast<ExpressionElementSyntax>().Select(e => e.Expression)],
+        _ => null
+    };
 
     /// <summary>Returns the argument named <paramref name="name"/>, or the positional one at <paramref name="index"/>.</summary>
     private static ExpressionSyntax? GetArgument(SeparatedSyntaxList<ArgumentSyntax> args, int index, string name)
@@ -422,25 +470,19 @@ public sealed class ScriptCompiler
 
     /// <summary>
     /// String literals from a single literal, <c>new[] { "a", "b" }</c>, <c>new string[] { ... }</c>
-    /// or a collection expression <c>["a", "b"]</c>. Non-literal elements are skipped.
+    /// or a collection expression <c>["a", "b"]</c>, also through the name of such an array. Non-literal elements are skipped.
     /// </summary>
-    private static List<string> GetStringLiterals(ExpressionSyntax expr)
+    internal static List<string> GetStringLiterals(ExpressionSyntax expr)
     {
-        IEnumerable<ExpressionSyntax> elements = expr switch
-        {
-            ImplicitArrayCreationExpressionSyntax implicitArray => implicitArray.Initializer.Expressions,
-            ArrayCreationExpressionSyntax array when array.Initializer != null => array.Initializer.Expressions,
-            CollectionExpressionSyntax collection => collection.Elements.OfType<ExpressionElementSyntax>().Select(e => e.Expression),
-            _ => new[] { expr }
-        };
-        return elements
+        var elements = expr is IdentifierNameSyntax name && Declared(name, constant: false) is { } declared ? Elements(declared) : Elements(expr);
+        return (elements ?? [expr])
             .Select(GetStringLiteral)
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .Select(s => s!)
             .ToList();
     }
 
-    private static int? GetIntLiteral(ExpressionSyntax expr) =>
+    internal static int? GetIntLiteral(ExpressionSyntax expr) =>
         expr is LiteralExpressionSyntax lit && lit.IsKind(SyntaxKind.NumericLiteralExpression) && lit.Token.Value is int v
             ? v
             : null;

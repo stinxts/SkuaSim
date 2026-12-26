@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|livefile runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|coverage|livefile runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -49,6 +49,9 @@ dotnet run --project src\SkuaSim.UI
 - `skuasim experiment <file.json>` (`src/SkuaSim.Core/Experiments/`, example `scenarios/experiments/`) compares variations of a scenario over several seeds; `whatif` uses it. Runs go in
   parallel in one process and share the loaded data (`Runtime/SharedRunData.cs`): never write to the catalog, give scripts copies. State a script reaches through statics belongs in
   `SimHooks.RunSlot`, never in a process-wide static. A limit in real time that can change a result must set `CutByRealTime` (the run is then made again alone).
+- `skuasim coverage <script>` / `coverage --all` tells which data a script needs and what is missing (`Coverage/`, `Data/GameRecords.cs`, `Data/DataEvidence.cs`); `skuasim test-scripts [--jobs N] [--resume]`
+  runs every solo script and sorts them by how they end (about 40 min for all; `--sample <n>` for a fixed sample). Reports say what a result rests on (`Runtime/Confidence.cs`, high/medium/low): it only counts.
+  New invented data must also be booked there (`RestsOn.Add`), or the confidence is too high. Core tests 122, 123.
 - `skuasim bug-report <diagnostic.json>` runs a diagnostic made in Skua by `tools\skua\SkuaSim_Diagnostic.cs` and writes the
   filled `docs\BUG_REPORT_TEMPLATE.md` (`Runtime/BugReportWriter.cs`). Core test 26 runs that Skua script inside the
   simulator, so a change to it must keep compiling against the real Skua DLLs and must never write the character name

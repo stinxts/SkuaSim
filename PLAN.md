@@ -106,10 +106,17 @@ Out of the plan: perfecting each class's DPS (only if stage 7 shows that it chan
 | Before 1: consumables, run isolation | Done 2026-12-25 (Core tests 115, 116) |
 | Before 1: Skua's waits, wiki item data | Done 2026-12-25 (Core tests 117, 118) |
 | 1 | Done 2026-12-25 (Core test 119) |
-| 5, Collector part | Built 2026-12-25 (Collector 1.18.0, Collector test 47): fight recordings; 1.18.1 (test 48) follows a slot whose monster changes kind (`spcs`) and keeps the quests of a drop that Skua's event told first (test 49) |
+| 5, Collector part | Built 2026-12-25 (Collector 1.18.0, Collector test 47): fight recordings; installed 2026-12-25, not tried on a live client. 1.18.1, not installed, (test 48) follows a slot whose monster changes kind (`spcs`) and keeps the quests of a drop that Skua's event told first (test 49) |
 | 2 | Done 2026-12-25 (Core tests 120, 121) |
-| 3 | In work (MoonLord: coverage, confidence, all scripts; Calamitas: packet archives) |
+| 3 | Done 2026-12-25 (Core tests 122, 123); results below |
 | 4, 5, 6, 7, 8 | Planned |
+
+First run of all scripts (2026-12-25, one level 100 free character, 120 virtual minutes at most): 1,871 of 2,013 files run, the rest are libraries without a start or need
+several accounts. 67 % finish, 22 % still work at the limit, 5 % lack data, 5 % get stuck, 1 % do not compile or fail. 617 of the 1,258 that finish have confidence
+"low" (more than a quarter of some part of the result is invented), and finishing does not mean the script did all it should: some stop themselves (missing item, season, member only).
+The old packet archives add practically nothing to the database, so there is no command to read them again.
+Capture first: how Second Speaker (`streamwar`) hits; 78 scripts stop there because its invented damage kills the character again and again.
+General mechanics still missing: items and quests given on entering a cell, fishing, map items without an active quest.
 
 Repair of `gamedata.json` still to do, in one migration, once every client runs Collector 1.18.1:
 - `chaoswar`: MonIDs 1193/1194 and 1195/1196 hold mixed counts.

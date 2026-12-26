@@ -29,7 +29,8 @@ public static class GameDataContributions
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(gameDataPath)) ?? ".", FolderName);
 
     /// <summary>Merges every contribution next to <paramref name="gameDataPath"/> into <paramref name="target"/>.</summary>
-    public static List<GameDataContribution> MergeInto(GameDatabase target, string gameDataPath)
+    /// <param name="onlyShared">Gets the keys (<see cref="GameDataCatalog.IsOnlyShared"/>) of what the target did not have before.</param>
+    public static List<GameDataContribution> MergeInto(GameDatabase target, string gameDataPath, ISet<string>? onlyShared = null)
     {
         var used = new List<GameDataContribution>();
         var folder = FolderFor(gameDataPath);
@@ -44,6 +45,11 @@ public static class GameDataContributions
                 var db = GameDatabaseStore.ReadSharedFile(file);
                 var kills = db.Monsters.Values.Sum(m => m.AllKillsObserved);
                 var maps = db.Maps.Count;
+                onlyShared?.UnionWith(db.Maps.Keys.Where(k => !target.Maps.ContainsKey(k)).Select(k => "map:" + k)
+                    .Concat(db.Monsters.Keys.Where(k => !target.Monsters.ContainsKey(k)).Select(k => "monster:" + k))
+                    .Concat(db.Classes.Keys.Where(k => !target.Classes.ContainsKey(k)).Select(k => "class:" + k))
+                    .Concat(db.Shops.Keys.Where(k => !target.Shops.ContainsKey(k)).Select(k => "shop:" + k))
+                    .Concat(db.Items.Keys.Where(k => !target.Items.ContainsKey(k)).Select(k => "item:" + k)));
                 GameDatabaseStore.MergeInto(target, db);
                 used.Add(new GameDataContribution(name, db.ContributorId ?? "", db.ExportedUtc, kills, maps, "merged"));
             }

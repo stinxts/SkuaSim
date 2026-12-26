@@ -409,11 +409,15 @@ public sealed class SimulationRunner
                 ctx.ScriptMonsterHints[normMap] = list = new List<(string Cell, string MonsterName)>();
             foreach (var singleMon in hint.MonsterName.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                if (singleMon != "*" && !list.Any(x => string.Equals(x.MonsterName, singleMon, StringComparison.OrdinalIgnoreCase)))
+                // A kill call fights in the cell it names, so the monster has to stand in each of them; a hunt finds it anywhere.
+                if (singleMon != "*" && !list.Any(x => string.Equals(x.MonsterName, singleMon, StringComparison.OrdinalIgnoreCase) &&
+                                                       (hint.AnyCell || string.Equals(x.Cell, hint.Cell, StringComparison.OrdinalIgnoreCase))))
                     list.Add((hint.Cell, singleMon));
             }
         }
 
+        foreach (var (map, item) in compileResult.Units.SelectMany(u => u.HuntedItems))
+            ctx.AddHuntedItem(map, item);
         foreach (var shopHint in compileResult.Units.SelectMany(u => u.ShopHints))
         {
             if (!ctx.ScriptShopHints.TryGetValue(shopHint.ShopId, out var items))
@@ -542,6 +546,7 @@ public sealed class SimulationRunner
         {
             ctx.CleanupPhase = true;
             ctx.RaiseEvent("ScriptStopping", threadEx is SimulationStopException ? null : threadEx);
+            clock.WaitForCleanup();
         }
         catch { }
         finally
@@ -591,11 +596,16 @@ public sealed class SimulationRunner
             RealDuration = session.CurrentActiveRealDuration(clock),
             VirtualDuration = TimeSpan.FromMilliseconds(clock.NowMs),
             Time = time,
+            RestsOn = ctx.World.RestsOn.Report(ctx.World.Deaths > 0),
+            Fought = [.. ctx.World.Fought.OrderBy(f => f.Map, StringComparer.Ordinal).ThenBy(f => f.Monster, StringComparer.Ordinal)],
+            ShopsOpened = [.. ctx.World.ShopsOpened.Order()],
             LedToIt = ctx.Record.Incidents,
             TimelineFilePath = options.TimelineOutputPath,
             TimelineEvents = ctx.Record.FileEvents,
             TimelineCut = ctx.Record.FileCut,
             NeverEnds = outcome == SimulationOutcome.Stalled ? ctx.NeverEnds : null,
+            SaidBeforeStop = ctx.SaidBeforeStop,
+            StuckOn = outcome == SimulationOutcome.Stalled ? ctx.StuckOn : null,
             CutByRealTime = cutByRealTime ?? clock.CutByRealTime,
             TotalApiCalls = trace.TotalApiCalls,
             Kills = ctx.World.Kills,
@@ -621,7 +631,7 @@ public sealed class SimulationRunner
             SynthesizedData = trace.Synthesized.Values.OrderBy(s => s.FirstVirtualMs).ToList(),
             BlockedNetworkCalls = folders.Sandbox.BlockedCalls.ToList(),
             UnimplementedCalls = trace.Unimplemented.ToDictionary(k => k.Key, k => k.Value),
-            TopApiCalls = trace.CallCounts.OrderByDescending(kv => kv.Value).Take(25).ToDictionary(k => k.Key, k => k.Value),
+            TopApiCalls = trace.CallCounts.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Take(25).ToDictionary(k => k.Key, k => k.Value),
             ScriptLogs = trace.ScriptLog.ToList(),
             Warnings = trace.Warnings.ToList(),
             RecentTimeline = trace.RecentTimeline.ToList(),
@@ -796,6 +806,7 @@ public sealed class SimulationRunner
                     config.MultipleOptions[memberName] = list = new List<IOption>();
                 if (!list.Contains(opt))
                     list.Add(opt);
+                opt.Category = memberName.Replace('_', ' '); // as Skua's loader (ScriptManager.LoadScriptConfig); the merge scripts look for "Generic"
             }
 
             if (!config.OptionValues.ContainsKey(opt))

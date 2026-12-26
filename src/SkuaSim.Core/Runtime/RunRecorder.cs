@@ -40,6 +40,7 @@ public sealed partial class RunRecorder
     private long _nextAuraEndMs = long.MaxValue;
     private TimelineWriter? _file;
     private TimeOwner? _owner;
+    private Basis[] _ownerRestsOn = [];
     private long _ownerSinceMs, _waitSinceMs;
     private readonly string _username;
 
@@ -188,12 +189,13 @@ public sealed partial class RunRecorder
             if (_owner is not { } last)
             {
                 _owner = owner;
+                _ownerRestsOn = _ctx.World.BasesOf(owner);
                 _ownerSinceMs = _waitSinceMs = from;
                 AddWait(RunEventKind.WaitBegin, owner, from, null);
             }
             else if (owner != last)
             {
-                _account.Add(last, from - _ownerSinceMs);
+                Book(last, from);
                 _ownerSinceMs = from;
                 if (owner.Use != last.Use || owner.Call != last.Call)
                 {
@@ -202,9 +204,16 @@ public sealed partial class RunRecorder
                     _waitSinceMs = from;
                 }
                 _owner = owner;
+                _ownerRestsOn = _ctx.World.BasesOf(owner);
             }
             EndAuras(to);
         }
+    }
+
+    private void Book(in TimeOwner owner, long until)
+    {
+        _account.Add(owner, until - _ownerSinceMs);
+        _ctx.World.RestsOn.AddTime(_ownerRestsOn, owner.Item, until - _ownerSinceMs);
     }
 
     // ---------------------------------------------------------------- what led to it
@@ -248,6 +257,27 @@ public sealed partial class RunRecorder
 
     internal IReadOnlyList<RunIncident> Incidents => _incidents;
 
+    private const int DyingAgain = 3;
+
+    /// <summary>
+    /// What holds a run that made no progress since <paramref name="since"/>: the monster that keeps killing the character, else the item or
+    /// the monster the script waits for. Null when the record names neither.
+    /// </summary>
+    internal string? StuckOn(long since)
+    {
+        lock (_gate)
+        {
+            if (_incidents.Where(i => i.Kind == "death" && i.LastMs > since && i.Count >= DyingAgain).MaxBy(i => i.Count) is { } killer)
+                return $"the character dies again and again ({killer.Cause})";
+            if (_owner is not { } at)
+                return null;
+            var quest = at.Quest is { } key ? $" for quest {_ctx.World.QuestLabel(key)}" : "";
+            return at.Item is { } item ? $"the script waits for item [{item}]{quest} on map '{at.Map}'"
+                : at.Monster is { } monster ? $"the script waits for monster [{monster}]{quest} on map '{at.Map}'"
+                : null;
+        }
+    }
+
     // ---------------------------------------------------------------- the end
 
     /// <summary>
@@ -262,7 +292,7 @@ public sealed partial class RunRecorder
         {
             if (_owner is { } last)
             {
-                _account.Add(last, now - _ownerSinceMs);
+                Book(last, now);
                 AddWait(RunEventKind.WaitEnd, last, now, now - _waitSinceMs);
                 _owner = null;
             }

@@ -114,13 +114,25 @@ public sealed class SimContext
     public ProxyState? LiteState { get; set; }
     public Dictionary<string, List<(string Cell, string MonsterName)>> ScriptMonsterHints { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<int, List<string>> ScriptShopHints { get; } = new();
+    // Items the script and its libraries kill monsters for, by the text of their calls: "map|item".
+    private readonly HashSet<string> _huntedItems = new(StringComparer.OrdinalIgnoreCase);
+
+    internal void AddHuntedItem(string map, string item) => _huntedItems.UnionWith([$"{map.Split('-')[0]}|{item}", "*|" + item]);
+
+    /// <summary>Whether a kill call of the script names the item on this map (null: on any); a call that names no map counts for every map.</summary>
+    internal bool IsHunted(string? map, string item) => map == null ? _huntedItems.Contains("*|" + item) : _huntedItems.Contains($"{map.Split('-')[0]}|{item}") || _huntedItems.Contains("|" + item);
 
     public volatile bool StopRequested;
     public volatile bool CleanupPhase;
     public string? StopReason { get; private set; }
+    /// <summary>The last thing the script logged before the stop was asked for, so before its cleanup.</summary>
+    internal string? SaidBeforeStop { get; private set; }
 
     /// <summary>Why the Skua call that runs now can never end; null while it can.</summary>
     public string? NeverEnds { get; set; }
+
+    /// <summary>What a run without progress was at when the watchdog stopped it: who keeps killing the character, or what the script still wants.</summary>
+    internal string? StuckOn { get; private set; }
 
     public DateTime LastApiActivityUtc => new(Interlocked.Read(ref _lastApiActivityTicks), DateTimeKind.Utc);
 
@@ -176,6 +188,7 @@ public sealed class SimContext
             $"Most repeated API calls since then: {(repeated.Count > 0 ? string.Join(", ", repeated) : "none")}. " +
             "This is most likely an infinite loop; if the script legitimately waits this long, raise limits.maxNoProgressMinutes (0 disables).";
         StallDetected = true;
+        StuckOn = Record.StuckOn(_lastProgressMs);
         Trace.Warn("Stalled: " + message);
         RequestStop(message);
     }
@@ -185,6 +198,7 @@ public sealed class SimContext
         if (StopRequested)
             return;
         StopReason = reason;
+        SaidBeforeStop = Trace.LastScriptLog();
         Interlocked.Exchange(ref _postStopMainThreadCalls, 0);
         StopRequested = true;
         Trace.Info("Stop requested: " + reason);

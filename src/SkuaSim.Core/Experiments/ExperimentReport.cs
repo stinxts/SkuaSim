@@ -37,12 +37,12 @@ public static class ExperimentReport
         sb.AppendLine();
 
         var extra = file.Goals.Select((g, i) => (Goal: g, Index: i)).Where(g => !g.Goal.IsSuccess && !g.Goal.IsTime && g.Goal.Name is not ("kpm" or "deaths")).ToList();
-        sb.AppendLine($"| # |{string.Concat(file.Parts.Select(p => $" {Cell(p.Name)} |"))} Runs | Success | Typical time | Best | Worst | KPM | Deaths |{string.Concat(extra.Select(e => $" {Cell(e.Goal.Name)} |"))} Against the best |");
-        sb.AppendLine($"|---|{string.Concat(Enumerable.Repeat("---|", file.Parts.Count + 8 + extra.Count))}");
+        sb.AppendLine($"| # |{string.Concat(file.Parts.Select(p => $" {Cell(p.Name)} |"))} Runs | Success | Typical time | Best | Worst | KPM | Deaths |{string.Concat(extra.Select(e => $" {Cell(e.Goal.Name)} |"))} Confidence | Against the best |");
+        sb.AppendLine($"|---|{string.Concat(Enumerable.Repeat("---|", file.Parts.Count + 9 + extra.Count))}");
         foreach (var row in rows.Take(MaxRows))
         {
             var minutes = row.SuccessMinutes;
-            sb.Append($"| {row.Combination.Number}{(row.Runs.Any(r => r.Invented.Count > 0) ? "*" : "")} |");
+            sb.Append($"| {row.Combination.Number} |");
             foreach (var value in Values(file, row))
                 sb.Append($" {Cell(value)} |");
             sb.Append($" {row.Runs.Count} | {(100 * row.SuccessRate).ToString("0", CultureInfo.InvariantCulture)} % |");
@@ -50,6 +50,7 @@ public static class ExperimentReport
             sb.Append($" {Number(ExperimentRow.Middle(row.Runs.Select(r => r.Kpm).Order().ToList()))} | {Number(row.Runs.Average(r => r.Deaths))} |");
             foreach (var (goal, index) in extra)
                 sb.Append($" {(row.Typical(index, goal) is { } v ? Number(v) : "-")} |");
+            sb.Append($" {Confidence(row)} |");
             sb.AppendLine($" {Verdict(row, rows[0])} |");
         }
         sb.AppendLine();
@@ -61,7 +62,7 @@ public static class ExperimentReport
         AppendSame(sb, result);
         AppendFailures(sb, rows, command);
         AppendDeaths(sb, rows);
-        AppendInvented(sb, rows);
+        AppendRestsOn(sb, rows);
         AppendList(sb, "Problems of the scenario", rows, r => r.ScenarioProblems);
         AppendList(sb, "Runs that may not repeat", rows, r => r.CutByRealTime == null ? [] : [$"seed {r.Seed}: {r.CutByRealTime}"]);
         return sb.ToString();
@@ -151,13 +152,23 @@ public static class ExperimentReport
         sb.AppendLine();
     }
 
-    private static void AppendInvented(StringBuilder sb, IReadOnlyList<ExperimentRow> rows)
+    /// <summary>The least sure of the combination's runs.</summary>
+    private static string Confidence(ExperimentRow row) => row.Runs.Select(r => r.Confidence).MinBy(ConfidenceReport.Order)!;
+
+    private static void AppendRestsOn(StringBuilder sb, IReadOnlyList<ExperimentRow> rows)
     {
-        if (rows.All(r => r.Runs.All(x => x.Invented.Count == 0)))
-            return;
-        sb.AppendLine("## Results that rest on invented data (*)");
-        sb.AppendLine("Nobody captured these values, so the simulator made them up. A result can be wrong where they matter.");
-        AppendLines(sb, rows, r => r.Invented);
+        sb.AppendLine("## What these results rest on");
+        sb.AppendLine($"Confidence is that of the least sure run: {ConfidenceReport.Rule}.");
+        if (rows.Any(r => r.Runs.Any(x => x.NotKnown.Count > 0)))
+        {
+            sb.AppendLine().AppendLine("Hardly or not known, and used:");
+            AppendLines(sb, rows, r => r.NotKnown);
+        }
+        if (rows.Any(r => r.Runs.Any(x => x.Invented.Count > 0)))
+        {
+            sb.AppendLine().AppendLine("Nobody captured these, so the simulator made them up:");
+            AppendLines(sb, rows, r => r.Invented);
+        }
         sb.AppendLine();
     }
 
@@ -197,8 +208,8 @@ public static class ExperimentReport
             Results = result.Rows.Select((row, i) => new
             {
                 Rank = i + 1, row.Combination.Number, Values = file.Parts.Select((p, n) => new { Part = p.Name, Value = p.Values[row.Combination.Choice[n]].Name }),
-                row.SuccessRate, row.Dropped, AgainstBest = i == 0 ? "Best" : row.AgainstBest.ToString(), Causes = Causes(row.Runs.Where(r => !r.Success)).Select(c => new { c.Cause, c.Count, c.Seed }),
-                Runs = row.Runs.Select(r => new { r.Seed, Outcome = r.Outcome.ToString(), r.Success, r.Cause, r.Minutes, r.Kills, r.Kpm, r.Deaths, r.DeathCauses, r.Goals, r.Invented, r.CutByRealTime, r.Fingerprint })
+                row.SuccessRate, row.Dropped, Confidence = Confidence(row), AgainstBest = i == 0 ? "Best" : row.AgainstBest.ToString(), Causes = Causes(row.Runs.Where(r => !r.Success)).Select(c => new { c.Cause, c.Count, c.Seed }),
+                Runs = row.Runs.Select(r => new { r.Seed, Outcome = r.Outcome.ToString(), r.Success, r.Cause, r.Minutes, r.Kills, r.Kpm, r.Deaths, r.DeathCauses, r.Goals, r.Confidence, r.NotKnown, r.Invented, r.CutByRealTime, r.Fingerprint })
             })
         }, new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }

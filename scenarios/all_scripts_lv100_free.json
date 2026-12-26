@@ -1,0 +1,19 @@
+{
+  "Name": "Ordinary level 100 free account",
+  "Description": "level 100, not a member, 10,000,000 gold, no AdventureCoins, ArchPaladin (solo) and Blaze Binder (farm) at rank 10 with Lucky level 100 enhancements, chosen in the CoreBots settings; an empty bank, no other item, no story done",
+  "Player": {
+    "Username": "SimAllScripts",
+    "Level": 100,
+    "Gold": 10000000,
+    "IsMember": false,
+    "Class": "ArchPaladin",
+    "ClassRank": 10
+  },
+  "Location": { "Map": "battleon", "Cell": "Enter", "Pad": "Spawn" },
+  "Inventory": [
+    { "Name": "ArchPaladin", "Category": "Class", "Equipped": true, "EnhancementPatternID": 9, "EnhancementLevel": 100 },
+    { "Name": "Blaze Binder", "Category": "Class", "EnhancementPatternID": 9, "EnhancementLevel": 100 }
+  ],
+  "Cbo": { "SoloClassSelect": "ArchPaladin", "FarmClassSelect": "Blaze Binder", "SoloModeSelect": "Base", "FarmModeSelect": "Base" },
+  "Limits": { "MaxVirtualMinutes": 120, "MaxNoProgressMinutes": 30 }
+}

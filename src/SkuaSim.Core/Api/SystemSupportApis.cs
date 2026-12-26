@@ -648,6 +648,19 @@ public sealed class FlashApi : ApiBase
         if (QuestAchievement(path, args) is { } achieved)
             return achieved ? "1" : "0";
 
+        // CoreBots.EnsureCompleteMulti: tryQuestComplete(questID, itemID, special, turnIns). The client asks only when the quest can be turned in.
+        if (string.Equals(path, "world.tryQuestComplete", StringComparison.OrdinalIgnoreCase) &&
+            args is { Length: > 0 } && int.TryParse(args[0]?.ToString(), out var done))
+        {
+            var reward = args.Length > 1 && int.TryParse(args[1]?.ToString(), out var chosen) ? chosen : -1;
+            var turnIns = args.Length > 3 && int.TryParse(args[3]?.ToString(), out var times) ? Math.Max(1, times) : 1;
+            if (World.CanComplete(done))
+                World.AnswerLater("tryQuestComplete", () => World.CompleteQuest(done, reward, turnIns: turnIns));
+            else
+                World.CompleteQuest(done, reward); // only the reason in the log
+            return "true";
+        }
+
         if (string.Equals(path, "world.abandonQuest", StringComparison.OrdinalIgnoreCase) &&
             args is { Length: > 0 } && int.TryParse(args[0]?.ToString(), out var qid))
         {
@@ -677,7 +690,7 @@ public sealed class FlashApi : ApiBase
         if (string.Equals(path, "world.maximumQuestTurnIns", StringComparison.OrdinalIgnoreCase) &&
             typeof(T) == typeof(int))
         {
-            return (T)(object)1;
+            return (T)(object)(args is { Length: > 0 } && int.TryParse(args[0]?.ToString(), out var turnInQuest) ? World.MaxTurnIns(turnInQuest, least: 0) : 0);
         }
         if (string.Equals(path, "world.getQuestValue", StringComparison.OrdinalIgnoreCase))
         {

@@ -89,7 +89,7 @@ Runs silently inside Skua or VibeSkua on a non-blocking background `Channel<Acti
 - **Sharing with Testers:** **Export for Sharing** writes `skuasim_share_<date>.zip` (dates cut to the day, a random per-install contributor ID, the collector builds that produced the data); the maintainer imports it with `skuasim import-data`. Guide for testers: [docs/COLLECTOR_TESTERS.md](docs/COLLECTOR_TESTERS.md).
 - **Versioned Schema with Safe Migration:** `gamedata.json` is versioned (`SchemaVersion: 3`). An older file is copied to a dated `gamedata.v<N>-backup-<UTC>.json` and migrated in place on the next save, with each step recorded in `MigrationLog`. v1 → v2 removes impossible drop records (more drops than kills) and marks temporary quest-required drops as quest-gated with an "unverified" rate; v2 → v3 deletes nothing and recomputes quest-gated rates.
 - **Protocol Verification Sampler (`packet_schemas.json`):** Accumulates anonymized samples of an allowlist of world packets (combat, boss, events, `moveToArea`, `addGoldExp`, drops, quests, `monsterDrops`, `respawnMon`), value-free key skeletons for unknown commands, and a census of command names and counts — used to confirm real packet keys before writing parsers.
-- **Fight Recordings (1.18.0):** every fight with a boss, and the first three with any other monster, is kept as one compressed file in `fights\`: attacks, cues, auras, health and mana in order with their times. Players are numbers of that fight only; the fields come from an allowlist (`Protocol/FightPacketFilter.cs`). Local, 512 MB at most, never exported. `FightRecordingReader` lists and reads them.
+- **Fight Recordings (since 1.18.0):** every fight with a boss, and the first three with any other monster, is kept as one compressed file in `fights\`: attacks, cues, auras, health and mana in order with their times. Players are numbers of that fight only; the fields come from an allowlist (`Protocol/FightPacketFilter.cs`). Local, 512 MB at most, never exported. `FightRecordingReader` lists and reads them.
 - **Zero Personal Data:** Never records usernames, character names, account IDs, chat messages, IP addresses, bank state or the player's house (since collector 1.7.0 inventory items are read as game data: item IDs, names and stats, never the per-character IDs). Redacts `unm`, `uid`, `casterId`, `CharItemID`, `iQtyNow` and player names from samples; inventory, bank, friend, chat, login and house packets are never sampled.
 - **Plugin Options:** Active Collection, Combat Details, Save Interval (s), Mirror File Path, Packet Schema Sampler, Raw Packet Archive, Fight Recordings.
 
@@ -314,6 +314,28 @@ does not have is an error, and so are two parts that set the same field. A run s
 - `step` drops clearly bad values after a few seeds and tests the best ones with more. It does not prove that its best is the best of all; the report says how many combinations were tested.
 - A line marked * rests on data the simulator made up; the report lists it.
 - `--jobs <n>` sets how many runs go at the same time (default: from the processors and the free memory). It changes the time, never the result. `--json <file>` saves the numbers.
+
+### What a result rests on, and what is missing
+
+Every report starts with one word for how far to trust it, with its rule: **high** (at least 90 % measured in every line), **low** (more than 25 %
+invented in any line) or **medium**. The section "What this result rests on" shows the shares of time, kills, drops and damage that were measured,
+weakly measured (few samples) or invented, and the largest causes. An experiment shows the word for each combination.
+
+```powershell
+dotnet run --project src\SkuaSim.Cli -- coverage "Story/Lair.cs" --out coverage.md           # what one script uses and what is known about it
+dotnet run --project src\SkuaSim.Cli -- coverage "Story/Lair.cs" --run --scenario scenarios\all_scripts_lv100_free.json   # and what a run really met
+dotnet run --project src\SkuaSim.Cli -- coverage --all --out coverage_all.md                  # all scripts: what to capture next, most needed first
+dotnet run --project src\SkuaSim.Cli -- test-scripts --out all-scripts.md                     # runs every script and says how it ended
+```
+
+`coverage` reads the names in the script text; names that are only known when the script runs are listed, not guessed. `--json <file>` writes the
+same as data.
+
+`test-scripts` runs every script with one ordinary character ([scenarios/all_scripts_lv100_free.json](scenarios/all_scripts_lv100_free.json); another one
+with `--scenario`) and sorts them: finished, still working at the limit of virtual time, stuck, script error, compile error, missing data, or needs
+several accounts (not run). It lists the causes by the number of scripts they stop and what to capture next. `--folder <folder>` takes a part of the
+scripts, `--sample <n>` a fixed sample, `--jobs <n>` the runs at a time, `--data <snapshot>` data that stands still. After a stop, `--resume` goes on
+where it was. All scripts took 35 to 40 minutes (December 2026).
 
 ### Potions, elixirs, tonics and scrolls
 
