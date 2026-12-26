@@ -370,7 +370,7 @@ public sealed class ScriptCompiler
                 IdentifierNameSyntax id => id.Identifier.ValueText,
                 _ => null
             };
-            if (methodName is not ("KillMonster" or "HuntMonster" or "KillQuest" or "BuyItem" or "HuntMonsterQuest" or "HuntMonsterQuestChoose"))
+            if (methodName is not ("KillMonster" or "HuntMonster" or "KillQuest" or "BuyItem" or "BuyQuest" or "HuntMonsterQuest" or "HuntMonsterQuestChoose"))
                 continue;
 
             var args = inv.ArgumentList.Arguments;
@@ -408,10 +408,12 @@ public sealed class ScriptCompiler
                 if (!string.IsNullOrWhiteSpace(map) && !string.IsNullOrWhiteSpace(mon))
                     monsters.Add(new SynthesizedMonsterHint(map.Trim(), "r1", mon.Trim(), AnyCell: true));
             }
-            else if (methodName == "BuyItem" && args.Count >= 3)
+            else if (methodName == "BuyItem" && args.Count >= 3 || methodName == "BuyQuest" && args.Count >= 4)
             {
-                var shopId = GetIntLiteral(args[1].Expression);
-                var itemName = GetStringLiteral(args[2].Expression);
+                // CoreBots.BuyItem(map, shopID, item) and CoreStory.BuyQuest(questID, map, shopID, item)
+                var first = methodName == "BuyQuest" ? 2 : 1;
+                var shopId = GetIntLiteral(args[first].Expression);
+                var itemName = GetStringLiteral(args[first + 1].Expression);
                 if (shopId is > 0 && !string.IsNullOrWhiteSpace(itemName))
                     shops.Add(new SynthesizedShopHint(shopId.Value, itemName.Trim()));
             }

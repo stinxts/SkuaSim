@@ -260,7 +260,7 @@ public sealed class ScriptUseReader
         ["KillMonster"] = new(0, Monster: 3, Item: 4), ["BoostKillMonster"] = new(0, Monster: 3, Item: 4), ["KillUltra"] = new(0, Monster: 3, Item: 4),
         ["HuntMonster"] = new(0, Monster: 1, Item: 2), ["BoostHuntMonster"] = new(0, Monster: 1, Item: 2), ["HuntMonsterMapID"] = new(0, Monster: 1, Item: 2),
         ["KillQuest"] = new(1, Monster: 2), ["MapItemQuest"] = new(1), ["GetMapItem"] = new(2, MapMayBeLeftOut: true), ["Join"] = new(0, MapMayBeLeftOut: true),
-        ["BuyItem"] = new(0, Item: 2, Shop: 1), ["StartBuyAllMerge"] = new(0, Shop: 1)
+        ["BuyItem"] = new(0, Item: 2, Shop: 1), ["BuyQuest"] = new(1, Item: 3, Shop: 2), ["StartBuyAllMerge"] = new(0, Shop: 1)
     };
 
     private static readonly string[] MapNames = ["map", "MapName"], MonsterNames = ["monster", "MonsterName", "MonsterNames", "MonsterMapID", "monsterMapID", "monsterID"],

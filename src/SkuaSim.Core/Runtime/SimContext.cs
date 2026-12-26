@@ -117,10 +117,10 @@ public sealed class SimContext
     // Items the script and its libraries kill monsters for, by the text of their calls: "map|item".
     private readonly HashSet<string> _huntedItems = new(StringComparer.OrdinalIgnoreCase);
 
-    internal void AddHuntedItem(string map, string item) => _huntedItems.Add($"{map.Split('-')[0]}|{item}");
+    internal void AddHuntedItem(string map, string item) => _huntedItems.UnionWith([$"{map.Split('-')[0]}|{item}", "*|" + item]);
 
-    /// <summary>Whether a kill call of the script names the item on this map; a call that names no map counts for every map.</summary>
-    internal bool IsHunted(string map, string item) => _huntedItems.Contains($"{map.Split('-')[0]}|{item}") || _huntedItems.Contains("|" + item);
+    /// <summary>Whether a kill call of the script names the item on this map (null: on any); a call that names no map counts for every map.</summary>
+    internal bool IsHunted(string? map, string item) => map == null ? _huntedItems.Contains("*|" + item) : _huntedItems.Contains($"{map.Split('-')[0]}|{item}") || _huntedItems.Contains("|" + item);
 
     public volatile bool StopRequested;
     public volatile bool CleanupPhase;

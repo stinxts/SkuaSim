@@ -1915,11 +1915,12 @@ public sealed partial class SimWorld
                 return;
             }
 
-            // A quest that needs drops and a map item: the drops are those the script names where it kills on this map.
+            // A quest that needs drops and a map item: the drops are those the script names where it kills, on any map or at least on this one.
             var candidates = CurrentlyFarmedItems();
             var asked = ActiveQuests.SelectMany(q => LoadedQuests.TryGetValue(q, out var quest) ? quest.Requirements : []).Select(r => r.ID).ToHashSet();
-            var wanted = candidates.FirstOrDefault(w => asked.Contains(w.Info.ID) && !_ctx.IsHunted(MapName, w.Info.Name))
-                         ?? candidates.FirstOrDefault(w => asked.Contains(w.Info.ID)) ?? candidates.FirstOrDefault();
+            var ofQuest = candidates.Where(w => asked.Contains(w.Info.ID)).ToList();
+            var wanted = ofQuest.FirstOrDefault(w => !_ctx.IsHunted(null, w.Info.Name)) ?? ofQuest.FirstOrDefault(w => !_ctx.IsHunted(MapName, w.Info.Name))
+                         ?? ofQuest.FirstOrDefault() ?? candidates.FirstOrDefault();
             if (wanted != null)
             {
                 Trace.Synthesize($"mapitem:{MapName}:{mapItemId}", $"Map item {mapItemId} on '{MapName}' has no captured data: assumed to give '{wanted.Info.Name}' (the item the script is looking for).");
@@ -2030,8 +2031,12 @@ public sealed partial class SimWorld
         }
     }
 
-    private static void SetRequirements(Quest quest, List<ItemBase> requirements)
+    private void SetRequirements(Quest quest, List<ItemBase> requirements)
     {
+        // A captured quest names its items without knowing whether they are temporary; the item itself tells, as for its drops.
+        foreach (var item in requirements)
+            if (item != null && _ctx.Catalog.FindItem(item.ID) is { } info)
+                item.Temp = info.Temp;
         QuestReqsField?.SetValue(quest, requirements);
         QuestReqCacheField?.SetValue(quest, requirements);
     }

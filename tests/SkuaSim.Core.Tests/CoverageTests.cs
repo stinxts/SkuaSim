@@ -66,6 +66,8 @@ internal static class CoverageTests
         DropRates.Recompute(weak);
         db.Items[990010] = new() { ID = 990010, Name = "Cov Gem", Category = "Item" };
         db.Items[990011] = new() { ID = 990011, Name = "Cov Dust", Category = "Item" };
+        db.Items[990030] = new() { ID = 990030, Name = "Cov Pollen", Temp = true, MaxStack = 2, Category = "Quest Item" };
+        db.Quests[990203] = new() { ID = 990203, Name = "Cov Captured", Requirements = [new() { ItemID = 990030, ItemName = "Cov Pollen", Quantity = 2, Temp = false }, new() { ItemID = 990031, ItemName = "Cov Horn", Quantity = 1 }] };
         db.Shops[990100] = new() { ID = 990100, Name = "Cov Shop", Items = [new() { ShopItemID = 1, ID = 990012, Name = "Cov Hat", Category = "Helm" }] };
         return db;
     }
@@ -318,6 +320,8 @@ internal static class CoverageTests
                         bot.Log("category: " + bot.Config!.MultipleOptions[name][0].Category);
                     bot.Quests.EnsureLoad(990201);
                     bot.Map.Join("covvoid");
+                    bot.Shops.Load(990199);
+                    bot.Log("sold: " + bot.Shops.Items.Exists(i => i.Name == "Cov Boots"));
                     bot.Log("there: " + bot.Monsters.MapMonsters.Exists(m => m.Name == "Cov Moth"));
                     KillMonster("covvoid", "r2", "Left", "Cov Bat", "Cov Mark", 2, 4);
                     bot.Log("before the quest: " + bot.TempInv.Contains("Cov Mark"));
@@ -330,6 +334,11 @@ internal static class CoverageTests
                     bot.Log($"turn-ins: {bot.Flash.CallGameFunction<int>("world.maximumQuestTurnIns", 990201)} {bot.Flash.CallGameFunction<int>("world.maximumQuestTurnIns", 990202)}");
                     bot.Flash.CallGameFunction("world.tryQuestComplete", 990202, -1, false, 1);
                     bot.Wait.ForQuestComplete(990202);
+                    // Its map item is not what the libraries hunt on other maps, and the item knows better than the quest that it is temporary.
+                    bot.Quests.EnsureAccept(990203);
+                    bot.Map.GetMapItem(8);
+                    KillMonster("covvoid", "r2", "Left", "Cov Bat", "Cov Pollen", 2, 100);
+                    bot.Quests.EnsureComplete(990203);
                 }
 
                 private void KillMonster(string map, string cell, string pad, string monster, string item, int quant, int most)
@@ -341,7 +350,8 @@ internal static class CoverageTests
 
                 // A library also hunts an item of this name somewhere else.
                 private void HuntMonster(string map, string monster, string item) { }
-                private void Elsewhere() => HuntMonster("covother", "Cov Rat", "Cov Key");
+                private void Elsewhere() { HuntMonster("covother", "Cov Rat", "Cov Key"); HuntMonster("covother", "Cov Rat", "Cov Pollen"); BuyQuest(1, "covvoid", 990199, "Cov Boots"); }
+                private void BuyQuest(int quest, string map, int shop, string item) { }
 
                 private readonly string[] _names = { "Cov Bat", "Cov Moth" };
                 private void HuntMonsterQuest(int quest, params (string Map, string Monster)[] pairs) { }
@@ -352,8 +362,8 @@ internal static class CoverageTests
         var report = Go(script);
         var logs = report.ScriptLogs.Select(l => l.Text).ToList();
         Assert(report.Outcome == SimulationOutcome.Completed && logs.Any(l => l.EndsWith("temp: 990022 x2, 990023 x1, 990024 x1")), $"{report.Outcome} ({report.StopReason}): {string.Join("; ", logs)}");
-        Assert(logs.Any(l => l.EndsWith("turn-ins: 0 1")) && report.QuestTurnIns.GetValueOrDefault(990202) == 1 && report.FinalState.TempInventory.Count == 0, "Turned in through the client's own function: " + string.Join("; ", logs));
-        Assert(logs.Any(l => l.EndsWith("before the quest: False")) && logs.Any(l => l.EndsWith("there: True")) && logs.Any(l => l.EndsWith("category: Generic")) && logs.Any(l => l.EndsWith("category: Select Some")), string.Join("; ", logs));
+        Assert(logs.Any(l => l.EndsWith("turn-ins: 0 1")) && report.QuestTurnIns.GetValueOrDefault(990202) == 1 && report.QuestTurnIns.GetValueOrDefault(990203) == 1 && report.FinalState.TempInventory.Count == 0, "Turned in through the client's own function: " + string.Join("; ", logs));
+        Assert(logs.Any(l => l.EndsWith("before the quest: False")) && logs.Any(l => l.EndsWith("there: True")) && logs.Any(l => l.EndsWith("sold: True")) && logs.Any(l => l.EndsWith("category: Generic")) && logs.Any(l => l.EndsWith("category: Select Some")), string.Join("; ", logs));
 
         var waits = Path.Combine(dir, "CovWaits.cs");
         File.WriteAllText(waits, """
