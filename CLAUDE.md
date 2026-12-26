@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|coverage|livefile|army|rooms|meeting|monstereffects runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|coverage|livefile|army|rooms|meeting|monstereffects|samplerclients runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -108,7 +108,7 @@ dotnet run --project src\SkuaSim.UI
   happens under `World.Sync`. A run can have 1-20 accounts (`accounts[]`, `Scenarios/AccountSetup.cs`,
   Core test 124): each has its own `SimClock`, thread, script copy, `SimContext`/`SimWorld` and luck over one `SimTimeline`, which lets only the account with the earliest next step
   run. Never touch another account's world directly: its script handler may sleep while holding `World.Sync`, so queue an event for it (`SimWorld.Post`).
-  Accounts meet through `World/SimWorld.Players.cs` (goto, group, `aggroMon`; Core test 126). Named mutexes, events and semaphores belong to the run and wait in virtual time (`Runtime/SimSync.cs`); file times are
+  Accounts meet through `World/SimWorld.Players.cs` (goto, group, `aggroMon`; Core test 126). Named mutexes, events and semaphores belong to the run and wait in virtual time (`Runtime/SimSync.cs`; `SimulationRunOptions.SharesNamedObjectsWithPc` only for runs that share real files on purpose); file times are
   virtual (`Runtime/RunSandbox.Times.cs`): a file dated after the run's start counts as one day old. One account must stay byte-identical.
   Accounts in one map and room number share a `SimRoom` (`World/SimRoom.cs`, `World/SimWorld.Rooms.cs`, Core test 125): monsters, fighters, attack chain, respawn, one drop roll per kill.
   Schedule what belongs to the room with `Room.Schedule`, never in an account's own queue.
