@@ -2,8 +2,9 @@ namespace SkuaSim.Runtime;
 
 /// <summary>
 /// File times as a script sees them. What the run writes gets the virtual time, so a script that asks how old a file is gets the same answer on
-/// every PC and every day. A file that was there before the run keeps its date, but is never newer than the run's start: no client meets a file
-/// from the future. Its age on the PC's clock is not carried over, because it would be another one tomorrow.
+/// every PC and every day. A file that was there before the run keeps its date. When that date lies after the run's start (the default start is a
+/// fixed day that has passed), it was written a day before the start: a client finds the files of an earlier session old, and a sync file that
+/// looked fresh would make the accounts meet somebody who is not there. Its real age is not carried over: it would be another one tomorrow.
 /// </summary>
 public sealed partial class RunSandbox
 {
@@ -40,8 +41,10 @@ public sealed partial class RunSandbox
             if (_times.TryGetValue(full, out var own) && File.Exists(full))
                 return own;
         var real = new FileTimes(File.GetCreationTimeUtc(at), File.GetLastWriteTimeUtc(at));
-        return StartUtc is { } start ? new(real.Created < start ? real.Created : start, real.Written < start ? real.Written : start) : real;
+        return StartUtc is { } start ? new(Before(real.Created, start), Before(real.Written, start)) : real;
     }
+
+    private static DateTime Before(DateTime time, DateTime start) => time <= start ? time : start.AddDays(-1);
 }
 
 public static partial class SimFiles

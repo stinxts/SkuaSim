@@ -246,8 +246,8 @@ internal static class MeetingTests
         var setup = Setup(dir, "MeetTimes", body.Replace("SKUA", skua), null, Maps, null, Members);
         var r = runner.Run(new SimulationRunOptions { ScriptPath = setup.ScriptPath, Scenario = setup.Scenario, SeedOverride = 7, GameDataPath = setup.GameDataPath, QuestDataPath = setup.QuestDataPath, ProtectedDirectories = [skua] });
         Assert(r.Outcome == SimulationOutcome.Completed, Log(r));
-        Assert(Said(r, "before") == "86400/86400 0/0", "A file from before keeps its date but is not from the future:\n" + Log(r));
-        Assert(Said(r, "written") == "600/600 600/600 600/600" && Said(r, "read") == "600/600 0/0 0/0", "Writing gives the virtual time, reading does not:\n" + Log(r));
+        Assert(Said(r, "before") == "86400/86400 86400/86400", "A file from before keeps its date; one from after the start is a day old:\n" + Log(r));
+        Assert(Said(r, "written") == "600/600 600/600 87000/87000" && Said(r, "read") == "600/600 0/0 0/0", "Writing gives the virtual time, reading does not:\n" + Log(r));
         Assert(Said(r, "moved") == "110/110 710/710 10/10 710 True 10" && Said(r, "newest") == "a.txt 1601", "A moved, copied or replacing file brings its time along:\n" + Log(r));
         Assert(Said(r, "set") == "1800/1800" && Said(r, "open") == "False", Log(r));
         Assert(Directory.GetFiles(skua).Length == 2, "The folder itself stays as it was");
@@ -260,7 +260,7 @@ internal static class MeetingTests
             bot.Log($"stale={(DateTime.UtcNow - File.GetLastWriteTimeUtc(file)).TotalMinutes}");
             """, 2);
         Assert(Each(r, "stale") == "16|16", Logs(r));
-        Console.WriteLine("   OK: files a run writes have virtual times, also when moved or copied; older ones are never newer than the start");
+        Console.WriteLine("   OK: files a run writes have virtual times, also when moved or copied; files from before are never newer than the start");
     }
 
     // ---------------------------------------------------------------- mutexes

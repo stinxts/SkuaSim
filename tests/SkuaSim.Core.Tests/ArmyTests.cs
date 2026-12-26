@@ -333,7 +333,7 @@ internal static class ArmyTests
     {
         var r = runner.Run(Setup(dir, "ArmyBlocked", """
             var flow = Task.Run(() => { for (int i = 0; i < 20; i++) { Thread.Sleep(100); Count++; } });
-            if (bot.Player.Username == "Bbtwo") { var never = new ManualResetEvent(false); _ = Task.Run(() => never.WaitOne(2600)); }
+            if (bot.Player.Username == "Bbtwo") { var never = new ManualResetEventSlim(false); _ = Task.Run(() => never.Wait(2600)); }
             Thread.Sleep(5000);
             bot.Log($"count={Count}");
             """, Named("Bbtwo", "Cc3")));

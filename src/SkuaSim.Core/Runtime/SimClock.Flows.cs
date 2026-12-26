@@ -89,8 +89,10 @@ public sealed partial class SimClock
     /// <summary>The script has ended: pending flows are cancelled and new ones run outside the turn order.</summary>
     public void EndFlows()
     {
+        List<Thread> threads;
         lock (_gate)
         {
+            threads = [.. _flowThreads];
             _flowsEnded = true;
             _pendingFlows.Clear();
             _turn = null;
@@ -98,7 +100,7 @@ public sealed partial class SimClock
         }
         // What a cancelled task still lets go of (a mutex, a file) must be free before another account looks.
         var until = DateTime.UtcNow.AddSeconds(FlowDetachRealSeconds);
-        foreach (var thread in _flowThreads)
+        foreach (var thread in threads)
             if (until - DateTime.UtcNow is var left && left > TimeSpan.Zero)
                 thread.Join(left);
     }
