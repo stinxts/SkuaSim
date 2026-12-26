@@ -21,7 +21,7 @@ public struct RunEvent
     /// <summary>The character of the event's <see cref="Actor"/>; its name is never recorded.</summary>
     public const string Player = "player";
 
-    /// <summary>The run's only character today. Every event names its actor, so that several can share one world.</summary>
+    /// <summary>The main account, and the only one of most runs. Every event names the account it belongs to (<see cref="SimContext.Account"/>).</summary>
     public const int FirstActor = 1;
 
     public RunEvent(RunEventKind kind)

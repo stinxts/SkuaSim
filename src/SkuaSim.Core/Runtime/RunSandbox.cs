@@ -23,7 +23,7 @@ public sealed class RunSandbox
     private readonly string _overlay;
     private readonly List<string> _roots = new();
     private readonly HashSet<string> _owned = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<string> _blocked = new();
+    private readonly List<(SimHooks.RunSlot? By, string Call)> _blocked = new();
 
     public RunSandbox(string overlayDirectory)
     {
@@ -32,11 +32,15 @@ public sealed class RunSandbox
             Skua.Core.Models.ClientFileSources.VibeSkuaDIR, Skua.Core.Models.ClientFileSources.LegacySkuaDIR);
     }
 
-    /// <summary>Called once for each distinct refused network call, with the API and the host only.</summary>
+    /// <summary>Called once per account for each distinct refused network call, with the API and the host only.</summary>
     public Action<string>? OnBlocked { get; set; }
 
-    /// <summary>The refused network calls, each once, in the order they were first made.</summary>
-    public IReadOnlyList<string> BlockedCalls { get { lock (_gate) return _blocked.ToList(); } }
+    /// <summary>The refused network calls of one account, each once, in the order they were first made. The accounts of a run share this sandbox; a thread that is known to no run counts for all of them.</summary>
+    internal List<string> BlockedCallsOf(SimHooks.RunSlot account)
+    {
+        lock (_gate)
+            return _blocked.Where(b => b.By == null || b.By == account).Select(b => b.Call).Distinct().ToList();
+    }
 
     /// <summary>Adds folders whose files the run must not change. A folder inside another protected one is already covered.</summary>
     public void Protect(params string?[] directories)
@@ -61,11 +65,12 @@ public sealed class RunSandbox
     public void Block(string api, string host)
     {
         var entry = host.Length == 0 ? api : $"{api} {host}";
+        var by = SimHooks.Current;
         lock (_gate)
         {
-            if (_blocked.Contains(entry))
+            if (_blocked.Contains((by, entry)))
                 return;
-            _blocked.Add(entry);
+            _blocked.Add((by, entry));
         }
         OnBlocked?.Invoke(entry);
     }

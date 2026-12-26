@@ -8,32 +8,44 @@ using SkuaSim.Core.World;
 namespace SkuaSim.Core.Runtime;
 
 /// <summary>
-/// Shared state of one simulation run: clock, trace, world, data catalog, proxies and stop control.
+/// State of one account of a simulation run (most runs have one): clock, trace, world, data catalog, proxies and stop control.
 /// </summary>
 public sealed class SimContext
 {
     private long _lastApiActivityTicks = DateTime.UtcNow.Ticks;
     private int _postStopMainThreadCalls;
 
-    public SimContext(Scenario scenario, GameDataCatalog catalog, SimClock clock, SimulationTrace trace, int seed, string skuaFlavor)
+    public SimContext(Scenario scenario, GameDataCatalog catalog, SimClock clock, SimulationTrace trace, int seed, string skuaFlavor,
+        int account = RunEvent.FirstActor, IReadOnlyList<string>? accountNames = null)
     {
+        Account = account;
+        AccountNames = accountNames ?? [scenario.Player.Username];
         Scenario = scenario;
         Catalog = catalog;
         Clock = clock;
         Trace = trace;
         Seed = seed;
-        CombatRng = new Random(StableHash.Of(seed, RngDomains.Combat));
-        MonsterRng = new Random(StableHash.Of(seed, RngDomains.Monsters));
-        DropRng = new Random(StableHash.Of(seed, RngDomains.Drops));
-        QuestRng = new Random(StableHash.Of(seed, RngDomains.Quests));
-        RoomRng = new Random(StableHash.Of(seed, RngDomains.Rooms));
-        ProcRng = new Random(StableHash.Of(seed, RngDomains.Procs));
+        CombatRng = Stream(RngDomains.Combat);
+        MonsterRng = Stream(RngDomains.Monsters);
+        DropRng = Stream(RngDomains.Drops);
+        QuestRng = Stream(RngDomains.Quests);
+        RoomRng = Stream(RngDomains.Rooms);
+        ProcRng = Stream(RngDomains.Procs);
         SkuaFlavor = skuaFlavor;
         clock.Context = this;
         Record = new RunRecorder(this);
         Proxies = new ProxyHub(this);
         World = new SimWorld(this);
+        return;
+
+        Random Stream(string domain) => new(StableHash.Of(seed, RngDomains.Of(account, domain)));
     }
+
+    /// <summary>The number of the character among the accounts of the run; 1 is the main one, and the only one of most runs.</summary>
+    public int Account { get; }
+
+    /// <summary>The characters' names of all accounts of the run, in account order.</summary>
+    internal IReadOnlyList<string> AccountNames { get; }
 
     public Scenario Scenario { get; }
     public GameDataCatalog Catalog { get; }
@@ -377,4 +389,8 @@ public static class RngDomains
     public const string Procs = "procs";
     /// <summary>The script's own randomness: <c>Bot.Random</c> and each <c>new Random()</c> (suffixed with its creation number).</summary>
     public const string Script = "script";
+
+    /// <summary>The domain for one account of a run. The main account has the plain names, so its luck does not depend on the others being there.</summary>
+    public static string Of(int account, string domain) =>
+        account == RunEvent.FirstActor ? domain : $"account{account.ToString(System.Globalization.CultureInfo.InvariantCulture)}/{domain}";
 }

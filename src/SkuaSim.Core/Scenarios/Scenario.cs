@@ -43,6 +43,12 @@ public sealed class Scenario
         ? (d.Kind == DateTimeKind.Utc ? d : d.Kind == DateTimeKind.Local ? d.ToUniversalTime() : DateTime.SpecifyKind(d, DateTimeKind.Utc))
         : DefaultStartUtc;
     public PlayerSetup Player { get; set; } = new();
+    /// <summary>
+    /// The other accounts of the run, each with its own copy of the script (2, 3, ...; <see cref="Player"/> is account 1). Null or empty: one
+    /// account. See <see cref="AccountSetup"/>.
+    /// </summary>
+    public List<AccountSetup>? Accounts { get; set; }
+
     public LocationSetup Location { get; set; } = new();
     public List<ItemSetup> Inventory { get; set; } = new();
     public List<ItemSetup> Bank { get; set; } = new();
@@ -346,6 +352,9 @@ public sealed class FaultSetup
 public sealed class AssertSetup
 {
     public string Check { get; set; } = "";
+
+    /// <summary>Account the assert is about, in a run with several (2 = the first of <see cref="Scenario.Accounts"/>). Null = the main one.</summary>
+    public int? Account { get; set; }
 
     /// <summary>Optional label shown in the report instead of the generated one.</summary>
     public string? Description { get; set; }

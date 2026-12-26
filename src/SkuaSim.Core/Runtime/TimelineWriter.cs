@@ -5,10 +5,15 @@ using System.Text.Json;
 namespace SkuaSim.Core.Runtime;
 
 /// <summary>What the first line of a timeline says about its run. Names and paths of the PC never get here.</summary>
-public sealed record TimelineHeader(string Script, string? Scenario, int Seed, DateTime? StartUtc, string DataSource);
+public sealed record TimelineHeader(string Script, string? Scenario, int Seed, DateTime? StartUtc, string DataSource)
+{
+    /// <summary>How many accounts write into the file; <see cref="RunEvent.Actor"/> tells them apart.</summary>
+    public int Accounts { get; init; } = 1;
+}
 
 /// <summary>
-/// The timeline file (<c>skuasim run --timeline</c>): JSON Lines, first a header, then the events in order, at the end the time tables.
+/// The timeline file (<c>skuasim run --timeline</c>): JSON Lines, first a header, then the events in order, at the end the time tables (with
+/// several accounts: one line of them where each account ends).
 /// Written as a stream. It holds nothing of the PC or the wall clock, so two equal runs give the same bytes.
 /// </summary>
 internal sealed class TimelineWriter : IDisposable
@@ -20,6 +25,9 @@ internal sealed class TimelineWriter : IDisposable
     private readonly ArrayBufferWriter<byte> _line = new(512);
     private readonly Utf8JsonWriter _json;
     private readonly long _maxEvents;
+    private readonly bool _severalAccounts;
+    // Several accounts write in turn; only a background task that lost its turn can come at the same moment as another account.
+    private readonly object _gate = new();
     private Stream? _file;
 
     public TimelineWriter(string path, TimelineHeader header, long maxEvents)
@@ -28,6 +36,7 @@ internal sealed class TimelineWriter : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         _file = new FileStream(full, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16);
         _maxEvents = maxEvents;
+        _severalAccounts = header.Accounts > 1;
         _json = new Utf8JsonWriter(_line, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         Line(json =>
         {
@@ -40,6 +49,8 @@ internal sealed class TimelineWriter : IDisposable
             if (header.StartUtc is { } start)
                 json.WriteString("startUtc", start.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture));
             json.WriteString("data", header.DataSource);
+            if (_severalAccounts)
+                json.WriteNumber("accounts", header.Accounts);
         });
     }
 
@@ -49,6 +60,12 @@ internal sealed class TimelineWriter : IDisposable
     public string? Cut { get; private set; }
 
     public void Write(in RunEvent e)
+    {
+        lock (_gate)
+            WriteLocked(e);
+    }
+
+    private void WriteLocked(in RunEvent e)
     {
         if (_file == null || Cut != null)
             return;
@@ -93,11 +110,19 @@ internal sealed class TimelineWriter : IDisposable
         EndLine();
     }
 
-    /// <summary>The last line, also in a file that was cut: the full time tables.</summary>
-    public void WriteTimes(TimeReport time) => Line(json =>
+    /// <summary>The last line of an account, also in a file that was cut: the full time tables.</summary>
+    public void WriteTimes(TimeReport time, int account)
+    {
+        lock (_gate)
+            Line(json => Times(json, time, account));
+    }
+
+    private void Times(Utf8JsonWriter json, TimeReport time, int account)
     {
         json.WriteNumber("t", time.TotalMs);
         json.WriteString("kind", "time");
+        if (_severalAccounts)
+            json.WriteNumber("actor", account);
         Uses(json, "uses", time.Uses);
         foreach (var (name, rows) in new[] { ("skuaWaits", time.SkuaWaits), ("maps", time.Maps), ("monsters", time.Monsters), ("items", time.Items), ("quests", time.Quests) })
         {
@@ -112,7 +137,7 @@ internal sealed class TimelineWriter : IDisposable
             }
             json.WriteEndArray();
         }
-    });
+    }
 
     private static void Uses(Utf8JsonWriter json, string name, IReadOnlyDictionary<TimeUse, long> uses)
     {

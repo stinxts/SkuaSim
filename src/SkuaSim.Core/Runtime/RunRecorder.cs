@@ -42,12 +42,15 @@ public sealed partial class RunRecorder
     private TimeOwner? _owner;
     private Basis[] _ownerRestsOn = [];
     private long _ownerSinceMs, _waitSinceMs;
-    private readonly string _username;
+    private readonly List<(string Name, string Shown)> _names = new();
 
     internal RunRecorder(SimContext ctx)
     {
         _ctx = ctx;
-        _username = ctx.Scenario.Player.Username?.Trim() ?? "";
+        for (var i = 0; i < ctx.AccountNames.Count; i++)
+            if (ctx.AccountNames[i]?.Trim() is { Length: > 0 } name)
+                _names.Add((name, i + 1 == ctx.Account || ctx.AccountNames.Count == 1 ? "<player>" : $"<account {i + 1}>"));
+        _names.Sort((a, b) => b.Name.Length.CompareTo(a.Name.Length)); // one name can be the beginning of another
     }
 
     // ---------------------------------------------------------------- what the main thread waits in
@@ -73,6 +76,11 @@ public sealed partial class RunRecorder
     internal void Open(string path, TimelineHeader header, long maxEvents) =>
         _file = new TimelineWriter(path, header with { Script = Clean(header.Script), Scenario = Clean(header.Scenario), DataSource = Clean(header.DataSource) }, maxEvents);
 
+    /// <summary>Several accounts write one file; the run closes it, not one of them.</summary>
+    internal void Open(TimelineWriter shared) => (_file, _sharedFile) = (shared, true);
+
+    private bool _sharedFile;
+
     public bool HasFile => _file != null;
     public long FileEvents => _file?.Events ?? 0;
     public string? FileCut => _file?.Cut;
@@ -82,6 +90,7 @@ public sealed partial class RunRecorder
     internal void Add(RunEvent e)
     {
         e.T = _ctx.Clock.NowMs;
+        e.Actor = _ctx.Account;
         if (e.Reason != null)
             e.Reason = Clean(e.Reason);
         if (e.Map != null)
@@ -98,13 +107,13 @@ public sealed partial class RunRecorder
     {
         if (_file == null || owner.Use is TimeUse.Fighting or TimeUse.Dead)
             return;
-        _file.Write(new RunEvent(kind) { T = at, Reason = TimelineWriter.Camel(owner.Use.ToString()), Source = owner.Call, Target = owner.Use == TimeUse.Respawn ? owner.Monster : null, Amount = ms });
+        _file.Write(new RunEvent(kind) { T = at, Actor = _ctx.Account, Reason = TimelineWriter.Camel(owner.Use.ToString()), Source = owner.Call, Target = owner.Use == TimeUse.Respawn ? owner.Monster : null, Amount = ms });
     }
 
     [GeneratedRegex("""(?:[A-Za-z]:[\\/]|\\\\)(?:[^"'<>|*?\r\n]*[\\/])?[^\s"'<>|*?]*""", RegexOptions.CultureInvariant)]
     private static partial Regex PcPath();
 
-    /// <summary>Text without the character's name and without a folder of the PC.</summary>
+    /// <summary>Text without the characters' names and without a folder of the PC.</summary>
     [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(text))]
     internal string? Clean(string? text)
     {
@@ -112,13 +121,11 @@ public sealed partial class RunRecorder
             return text;
         if (text.Contains('\\') || text.Contains(":/", StringComparison.Ordinal))
             text = PcPath().Replace(text, "<path>");
-        return _username.Length switch
-        {
-            0 => text,
-            < 4 => text.Contains(_username, StringComparison.OrdinalIgnoreCase)
-                ? Regex.Replace(text, $@"(?<!\w){Regex.Escape(_username)}(?!\w)", "<player>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) : text,
-            _ => text.Replace(_username, "<player>", StringComparison.OrdinalIgnoreCase)
-        };
+        foreach (var (name, shown) in _names)
+            text = name.Length >= 4 ? text.Replace(name, shown, StringComparison.OrdinalIgnoreCase)
+                : text.Contains(name, StringComparison.OrdinalIgnoreCase)
+                    ? Regex.Replace(text, $@"(?<!\w){Regex.Escape(name)}(?!\w)", shown, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) : text;
+        return text;
     }
 
     // ---------------------------------------------------------------- auras
@@ -169,7 +176,7 @@ public sealed partial class RunRecorder
             }
             var a = _auras[i];
             _auras.RemoveAt(i);
-            var e = new RunEvent(RunEventKind.AuraOff) { T = _nextAuraEndMs, Target = a.Owner, TargetId = a.OwnerId, SkillName = a.Aura.Name, Reason = "time is over" };
+            var e = new RunEvent(RunEventKind.AuraOff) { T = _nextAuraEndMs, Actor = _ctx.Account, Target = a.Owner, TargetId = a.OwnerId, SkillName = a.Aura.Name, Reason = "time is over" };
             _ring[_events++ % RingEvents] = e;
             _file?.Write(e);
             NextAuraEnd();
@@ -301,7 +308,7 @@ public sealed partial class RunRecorder
         lock (_gate)
         {
             var time = _account.Report(_ctx.World.QuestLabel);
-            _file?.WriteTimes(time);
+            _file?.WriteTimes(time, _ctx.Account);
             return time;
         }
     }
@@ -309,6 +316,8 @@ public sealed partial class RunRecorder
     /// <summary>Closes the file, also when the run never got to <see cref="Close"/>.</summary>
     internal void CloseFile()
     {
+        if (_sharedFile)
+            return;
         lock (_gate)
             _file?.Dispose();
     }

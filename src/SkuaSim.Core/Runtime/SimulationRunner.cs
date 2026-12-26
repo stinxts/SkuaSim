@@ -225,6 +225,22 @@ public sealed class SimulationRunner
         return report;
     }
 
+    /// <summary>What a run reads once for all its accounts.</summary>
+    private sealed record RunInputs(SimulationRunOptions Options, SharedRunData? Shared, string ScriptPath, int Seed, ScriptCompileResult Compiled, DataSnapshot? Snapshot,
+        GameDataCatalog Catalog, string DataInfo);
+
+    /// <summary>One account of a run; with the defaults, the only one.</summary>
+    private sealed record AccountInputs(Scenario Scenario, SimClock Clock)
+    {
+        public int Number { get; init; } = RunEvent.FirstActor;
+        public string? TracePath { get; init; }
+        /// <summary>The names of all accounts, the folders and the timeline file they share; null when there is only one, which then makes its own.</summary>
+        public IReadOnlyList<string>? Names { get; init; }
+        public ScriptFolders? Folders { get; init; }
+        public TimelineWriter? Timeline { get; init; }
+        public bool IsMain => Number == RunEvent.FirstActor;
+    }
+
     private SimulationReport ExecuteSessionCore(SimulationRunOptions options, string scriptFullPath, int seed, SimulationSession session, SkuaSim.Runtime.SimHooks.RunSlot slot)
     {
         var scenario = options.Scenario;
@@ -253,6 +269,26 @@ public sealed class SimulationRunner
                 Seed = seed,
                 Outcome = SimulationOutcome.LimitReached,
                 StopReason = session.RequestedStopReason ?? "stopped by user before execution",
+                CompileDuration = compileResult.Elapsed,
+                RealDuration = session.CurrentActiveRealDuration(null)
+            };
+        }
+
+        List<Scenario>? accounts;
+        try
+        {
+            accounts = AccountSetup.Expand(scenario);
+        }
+        catch (InvalidDataException ex)
+        {
+            return new SimulationReport
+            {
+                ScriptPath = scriptFullPath,
+                ScenarioName = scenario.Name,
+                Seed = seed,
+                Outcome = SimulationOutcome.ScriptException,
+                StopReason = "the scenario's accounts cannot be used",
+                ExceptionText = ex.Message,
                 CompileDuration = compileResult.Elapsed,
                 RealDuration = session.CurrentActiveRealDuration(null)
             };
@@ -289,9 +325,10 @@ public sealed class SimulationRunner
         var gameDataPath = snapshot?.GameDataPath ?? options.GameDataPath ?? FindDefaultGameDataPath();
         var questDataPath = snapshot?.QuestDataPath ?? options.QuestDataPath ?? _installation.QuestDataFile;
         GameDataCatalog catalog;
+        var sharedData = options.Shared ?? (accounts != null ? new SharedRunData() : null);
         try
         {
-            catalog = options.Shared?.Catalog(gameDataPath, questDataPath, includeContributions: snapshot == null)
+            catalog = sharedData?.Catalog(gameDataPath, questDataPath, includeContributions: snapshot == null)
                       ?? GameDataCatalog.Load(gameDataPath, questDataPath, includeContributions: snapshot == null);
         }
         catch (GameDataUnavailableException ex)
@@ -310,27 +347,120 @@ public sealed class SimulationRunner
             };
         }
 
-        // Load compiled assemblies into an isolated per-run AssemblyLoadContext so static singletons
-        // (such as CoreBots.Instance) start completely fresh on every simulation run.
-        var loadContext = new SimScriptLoadContext();
-        var mainAssembly = LoadUnitsIntoContext(compileResult.Units, compileResult.Main, loadContext);
-
         var dataInfo = snapshot != null
             ? $"snapshot {snapshot.Describe()}"
             : $"live {catalog.CapturedPath ?? "(no gamedata.json)"}" + (catalog.Contributions.Count(c => c.Status == "merged") is var n and > 0 ? $" + {n} shared file(s)" : "");
 
         // The only wall-clock read that can shape a run: the opt-in "start at the PC's current time". It happens once,
         // before the run, and the resolved start is reported so the run stays reproducible with an explicit startDate.
-        var patience = Math.Max(1, options.RealTimePatience);
-        var clock = new SimClock(scenario.ResolveStartUtc())
-        {
-            RealTimePatience = patience,
-            MaxVirtualMs = scenario.Limits.MaxVirtualMinutes <= 0
-                ? 0
-                : (long)Math.Min(long.MaxValue / 2.0, scenario.Limits.MaxVirtualMinutes * 60_000.0)
-        };
+        var startUtc = scenario.ResolveStartUtc();
+        var inputs = new RunInputs(options, sharedData, scriptFullPath, seed, compileResult, snapshot, catalog, dataInfo);
+        return accounts == null
+            ? ExecuteAccount(inputs, new AccountInputs(scenario, NewClock(startUtc, scenario, options, new SimTimeline(), 0)) { TracePath = options.TraceOutputPath }, session, slot)
+            : ExecuteAccounts(inputs, accounts, startUtc, session);
+    }
 
-        using var trace = new SimulationTrace(options.TraceOutputPath, () => clock.NowMs, ms => clock.Format(ms));
+    private static SimClock NewClock(DateTime startUtc, Scenario scenario, SimulationRunOptions options, SimTimeline timeline, long startMs) => new(startUtc, timeline, startMs)
+    {
+        RealTimePatience = Math.Max(1, options.RealTimePatience),
+        MaxVirtualMs = scenario.Limits.MaxVirtualMinutes <= 0
+            ? 0
+            : (long)Math.Min(long.MaxValue / 2.0, scenario.Limits.MaxVirtualMinutes * 60_000.0)
+    };
+
+    /// <summary>
+    /// A run with several accounts: each one is a run of its own (script copy, world, luck, outcome) on its own threads, and
+    /// <see cref="SimTimeline"/> lets one of them work at a time. The result is the main account's report with the others in it.
+    /// </summary>
+    private SimulationReport ExecuteAccounts(RunInputs run, List<Scenario> scenarios, DateTime startUtc, SimulationSession session)
+    {
+        var options = run.Options;
+        var setup = options.Scenario;
+        var names = scenarios.Select(s => s.Player.Username).ToList();
+        var timeline = new SimTimeline();
+        using var folders = new ScriptFolders(_installation.UserDataDirectory, _installation.ScriptsDirectory);
+        using var file = options.TimelineOutputPath is { Length: > 0 } path
+            ? new TimelineWriter(path, Header(run, setup, startUtc) with { Accounts = scenarios.Count }, options.TimelineMaxEvents)
+            : null;
+        var accounts = scenarios.Select((s, i) => new AccountInputs(s, NewClock(startUtc, setup, options, timeline, i == 0 ? 0 : (long)Math.Round(setup.Accounts![i - 1].StartDelaySeconds * 1000)))
+        {
+            Number = i + 1, Names = names, Folders = folders, Timeline = file, TracePath = TracePathOf(options.TraceOutputPath, i + 1)
+        }).ToList();
+
+        var reports = new SimulationReport[accounts.Count];
+        void Work(int i)
+        {
+            var account = accounts[i];
+            var slot = SkuaSim.Runtime.SimHooks.BeginRun();
+            SimulationReport Ended(SimulationOutcome outcome, string reason, string? exception = null) => new()
+            {
+                ScriptPath = run.ScriptPath, ScenarioName = setup.Name, Seed = run.Seed, Outcome = outcome, StopReason = reason, ExceptionText = exception,
+                CompileDuration = run.Compiled.Elapsed, RealDuration = session.CurrentActiveRealDuration(null), DataInfo = run.DataInfo, StartUtc = startUtc
+            };
+            try
+            {
+                var clock = account.Clock;
+                clock.AwaitTurn();
+                if (clock.MaxVirtualMs > 0 && clock.StartMs >= clock.MaxVirtualMs)
+                    reports[i] = Ended(SimulationOutcome.LimitReached, "the run's virtual time ends before this account starts");
+                else
+                {
+                    clock.ComeToStart();
+                    reports[i] = session.StopRequested
+                        ? Ended(SimulationOutcome.LimitReached, session.RequestedStopReason ?? "stopped by user before execution")
+                        : ExecuteAccount(run, account, session, slot);
+                }
+            }
+            catch (Exception ex)
+            {
+                reports[i] = Ended(SimulationOutcome.ScriptException, "simulator coordinator error", ex.ToString());
+            }
+            finally
+            {
+                account.Clock.Leave();
+                SkuaSim.Runtime.SimHooks.EndRun(slot);
+            }
+        }
+
+        var threads = accounts.Select((a, i) => new Thread(() => Work(i)) { Name = $"SkuaSim Account {a.Number}", IsBackground = true }).ToList();
+        timeline.Begin();
+        threads.ForEach(t => t.Start());
+        threads.ForEach(t => t.Join());
+
+        var main = reports[0];
+        main.Accounts = [.. accounts.Skip(1).Select((a, i) => new AccountReport(a.Number, names[i + 1], a.Clock.StartMs / 1000.0, reports[i + 1]))];
+        main.AccountsCutByRealTime = [.. reports.Select((r, i) => (i + 1, r.CutByRealTime!)).Where(c => c.Item2 != null)];
+        if (main.CutByRealTime == null && main.AccountsCutByRealTime.Count > 0)
+            main.CutByRealTime = $"account {main.AccountsCutByRealTime[0].Account}: {main.AccountsCutByRealTime[0].Why}";
+        if (file != null)
+            (main.TimelineEvents, main.TimelineCut) = (file.Events, file.Cut);
+        if (main.EndScenario is { } end && reports.All(r => r.EndScenario != null))
+            end.Accounts = [.. reports.Skip(1).Select(r => AccountSetup.From(r.EndScenario!))];
+        return main;
+    }
+
+    /// <summary>"trace.jsonl" for the main account, "trace.account2.jsonl" for the second.</summary>
+    private static string? TracePathOf(string? path, int account) => string.IsNullOrEmpty(path) || account == RunEvent.FirstActor
+        ? path
+        : Path.ChangeExtension(path, $"account{account.ToString(System.Globalization.CultureInfo.InvariantCulture)}{Path.GetExtension(path)}");
+
+    private static TimelineHeader Header(RunInputs run, Scenario scenario, DateTime startUtc) => new(Path.GetFileName(run.ScriptPath), scenario.Name, run.Seed,
+        scenario.StartAtCurrentTime ? null : startUtc, // the PC's clock is nothing two runs share
+        run.Snapshot != null ? $"snapshot {run.Snapshot.Name}" : "live gamedata.json" + (run.Catalog.Contributions.Count(c => c.Status == "merged") is var shared and > 0 ? $" + {shared} shared file(s)" : ""));
+
+    /// <summary>Runs one account from its first field initializer to its report. In a run with several it only works while it has the turn.</summary>
+    private SimulationReport ExecuteAccount(RunInputs run, AccountInputs account, SimulationSession session, SkuaSim.Runtime.SimHooks.RunSlot slot)
+    {
+        var (options, sharedData, scriptFullPath, seed, compileResult, snapshot, catalog, dataInfo) = run;
+        var (scenario, clock) = account;
+        var patience = clock.RealTimePatience;
+
+        // Load compiled assemblies into an isolated AssemblyLoadContext per run and account so static singletons
+        // (such as CoreBots.Instance) start completely fresh and are not shared.
+        var loadContext = new SimScriptLoadContext();
+        var mainAssembly = LoadUnitsIntoContext(compileResult.Units, compileResult.Main!, loadContext);
+
+        using var trace = new SimulationTrace(account.TracePath, () => clock.NowMs, ms => clock.Format(ms));
         SimServiceProvider.Install();
         slot.Trace = trace;
         trace.Info($"Seed {seed}.");
@@ -343,16 +473,15 @@ public sealed class SimulationRunner
         foreach (var c in catalog.Contributions)
             trace.Info($"Shared data {c.FileName}: {c.Status}" + (c.Status == "merged" ? $" ({c.Kills:N0} kills, {c.Maps:N0} maps, exported {c.ExportedUtc:yyyy-MM-dd})." : "."));
 
-        var ctx = new SimContext(scenario, catalog, clock, trace, seed, _installation.Flavor)
+        var ctx = new SimContext(scenario, catalog, clock, trace, seed, _installation.Flavor, account.Number, account.Names)
         {
             LoadedScriptPath = scriptFullPath
         };
         using var record = new RecordFile(ctx.Record);
-        if (options.TimelineOutputPath is { Length: > 0 } timelinePath)
-            ctx.Record.Open(timelinePath, new TimelineHeader(Path.GetFileName(scriptFullPath), scenario.Name, seed,
-                scenario.StartAtCurrentTime ? null : clock.Epoch, // the PC's clock is nothing two runs share
-                snapshot != null ? $"snapshot {snapshot.Name}" : "live gamedata.json" + (catalog.Contributions.Count(c => c.Status == "merged") is var shared and > 0 ? $" + {shared} shared file(s)" : "")),
-                options.TimelineMaxEvents);
+        if (account.Timeline is { } sharedFile)
+            ctx.Record.Open(sharedFile);
+        else if (options.TimelineOutputPath is { Length: > 0 } timelinePath)
+            ctx.Record.Open(timelinePath, Header(run, scenario, clock.Epoch), options.TimelineMaxEvents);
         if (scenario.Boosts.AeCalendarServerBoosts)
         {
             var calendarPath = snapshot?.CalendarPath ?? options.CalendarPath ?? FindDefaultCalendarPath();
@@ -364,18 +493,18 @@ public sealed class SimulationRunner
 
         // Skill rotations: the snapshot's copies (never the live files), else the Skua data folder's.
         var advancedSkillsPaths = snapshot?.AdvancedSkillsPaths ?? options.AdvancedSkillsPaths ?? DefaultAdvancedSkillsPaths(_installation);
-        ctx.AdvancedSkills = options.Shared?.AdvancedSkills(advancedSkillsPaths, trace.Warn) ?? World.AdvancedSkillSets.Load(advancedSkillsPaths, trace.Warn);
+        ctx.AdvancedSkills = sharedData?.AdvancedSkills(advancedSkillsPaths, trace.Warn) ?? World.AdvancedSkillSets.Load(advancedSkillsPaths, trace.Warn);
 
         // Class mechanics specs (B3): the snapshot's copy (never the live file), else the given path, else data\.
         var classSpecsPath = snapshot?.ClassSpecsPath ?? options.ClassSpecsPath ??
                              Path.Combine(Path.GetDirectoryName(FindDefaultCalendarPath())!, Data.ClassSpecsFile.DefaultFileName);
-        ctx.ClassSpecs = options.Shared != null ? options.Shared.ClassSpecs(classSpecsPath) : Data.ClassSpecsFile.TryLoad(classSpecsPath);
+        ctx.ClassSpecs = sharedData != null ? sharedData.ClassSpecs(classSpecsPath) : Data.ClassSpecsFile.TryLoad(classSpecsPath);
         // Class categories for the client stat model: the AQW Wiki catalog's "Stat Model" (snapshot copy, else the given
         // path, else data\aqw_classes.json). Missing: categories come from captured stats or the archetype table.
         var classCatalogPath = snapshot?.ClassCatalogPath ?? options.ClassCatalogPath ??
                                Path.Combine(Path.GetDirectoryName(FindDefaultCalendarPath())!, Data.AqwClassCatalog.DefaultFileName);
-        (ctx.ClassCatalog, ctx.ClassCategories) = options.Shared?.ClassCatalog(classCatalogPath) ?? SharedRunData.LoadClasses(classCatalogPath);
-        ctx.CapturePing = options.CapturePing ?? options.Shared?.Ping(catalog) ?? new World.CapturePing(catalog.Captured);
+        (ctx.ClassCatalog, ctx.ClassCategories) = sharedData?.ClassCatalog(classCatalogPath) ?? SharedRunData.LoadClasses(classCatalogPath);
+        ctx.CapturePing = options.CapturePing ?? sharedData?.Ping(catalog) ?? new World.CapturePing(catalog.Captured);
         ctx.PingAtCapture = options.PingAtCapture;
         ctx.RoomPingMs = options.RoomPingMs;
         ctx.World.ReloadClassMechanics();
@@ -438,11 +567,14 @@ public sealed class SimulationRunner
         // first, so field initializers use the run's hooks: "private Random _r = new()" gets a seed from the run seed
         // (the first script seeds, in creation order) and DateTime.Now/Stopwatch fields read virtual time.
         // The run's private stand-in for %APPDATA%, with its CBO file when the scenario gives CoreBots settings. Set before
-        // the script's first field initializer; it flows into the script thread and its flows.
-        using var folders = new ScriptFolders(_installation.UserDataDirectory, _installation.ScriptsDirectory);
+        // the script's first field initializer; it flows into the script thread and its flows. The accounts of a run share it, as
+        // the clients on one PC do.
+        using var ownFolders = account.Folders == null ? new ScriptFolders(_installation.UserDataDirectory, _installation.ScriptsDirectory) : null;
+        var folders = account.Folders ?? ownFolders!;
         trace.PrivateFolder = folders.AppData;
         folders.Sandbox.Protect(options.ProtectedDirectories.ToArray());
-        folders.Sandbox.OnBlocked = call => trace.World($"Blocked network call: {call}");
+        if (account.IsMain)
+            folders.Sandbox.OnBlocked = call => (SkuaSim.Runtime.SimHooks.Current?.Trace ?? trace).World($"Blocked network call: {call}");
         var previousAppData = SkuaSim.Runtime.SimHooks.PrivateAppData;
         SkuaSim.Runtime.SimHooks.PrivateAppData = folders.AppData;
         WriteCboFile(ctx, folders);
@@ -462,7 +594,10 @@ public sealed class SimulationRunner
             throw;
         }
 
-        session.AttachRuntime(ctx, clock, trace);
+        if (account.IsMain)
+            session.AttachRuntime(ctx, clock, trace);
+        else
+            session.AttachAccount(ctx, clock);
 
         var outcome = SimulationOutcome.Completed;
         string? exceptionText = null;
@@ -497,7 +632,8 @@ public sealed class SimulationRunner
             IsBackground = true
         };
 
-        session.MarkExecutionStarted(clock);
+        if (account.IsMain)
+            session.MarkExecutionStarted(clock);
         scriptThread.Start();
 
         var maxRealMs = scenario.Limits.MaxRealSeconds <= 0
@@ -525,8 +661,10 @@ public sealed class SimulationRunner
                 break;
             }
 
+            // An account that waits for its turn calls nothing, and is not stalled. Asked first: getting the turn counts as activity.
+            var hasTurn = clock.HasTurn;
             var idleMs = (DateTime.UtcNow - ctx.LastApiActivityUtc).TotalMilliseconds;
-            if (idleMs >= stallRealMs)
+            if (hasTurn && idleMs >= stallRealMs)
             {
                 cutByRealTime = "the script called no Skua API for a long real time";
                 ctx.RequestStop($"script stalled without calling any Skua API for {scenario.Limits.StallRealSeconds:F1}s");
@@ -535,8 +673,9 @@ public sealed class SimulationRunner
         }
 
         // Give the script thread a short grace window to unwind after StopRequested.
-        if (!scriptDone.Wait((int)(1500 * patience)))
+        if (!WaitForEnd(scriptDone, 1500 * patience, clock))
             cutByRealTime ??= "the script did not end after its stop";
+        clock.Close();
         // The script is over: background tasks still waiting for a turn are cancelled (as when Skua stops a bot),
         // and cleanup code (ScriptStopping handlers) may start new ones that simply run free.
         clock.EndFlows();
@@ -594,13 +733,13 @@ public sealed class SimulationRunner
             ExceptionText = exceptionText,
             CompileDuration = compileResult.Elapsed,
             RealDuration = session.CurrentActiveRealDuration(clock),
-            VirtualDuration = TimeSpan.FromMilliseconds(clock.NowMs),
+            VirtualDuration = TimeSpan.FromMilliseconds(clock.NowMs - clock.StartMs),
             Time = time,
             RestsOn = ctx.World.RestsOn.Report(ctx.World.Deaths > 0),
             Fought = [.. ctx.World.Fought.OrderBy(f => f.Map, StringComparer.Ordinal).ThenBy(f => f.Monster, StringComparer.Ordinal)],
             ShopsOpened = [.. ctx.World.ShopsOpened.Order()],
             LedToIt = ctx.Record.Incidents,
-            TimelineFilePath = options.TimelineOutputPath,
+            TimelineFilePath = account.IsMain ? options.TimelineOutputPath : null,
             TimelineEvents = ctx.Record.FileEvents,
             TimelineCut = ctx.Record.FileCut,
             NeverEnds = outcome == SimulationOutcome.Stalled ? ctx.NeverEnds : null,
@@ -609,6 +748,7 @@ public sealed class SimulationRunner
             CutByRealTime = cutByRealTime ?? clock.CutByRealTime,
             TotalApiCalls = trace.TotalApiCalls,
             Kills = ctx.World.Kills,
+            XpGained = ctx.World.XpGained,
             Deaths = ctx.World.Deaths,
             PvpMatchesWon = ctx.World.PvpMatchesWon,
             PvpRewardsGiven = ctx.World.PvpRewardsGiven,
@@ -629,13 +769,13 @@ public sealed class SimulationRunner
             MissingUnlockItems = ctx.World.MissingUnlockItems(),
             EndScenario = ctx.World.ExportScenario(Path.GetFileNameWithoutExtension(scriptFullPath)),
             SynthesizedData = trace.Synthesized.Values.OrderBy(s => s.FirstVirtualMs).ToList(),
-            BlockedNetworkCalls = folders.Sandbox.BlockedCalls.ToList(),
+            BlockedNetworkCalls = folders.Sandbox.BlockedCallsOf(slot),
             UnimplementedCalls = trace.Unimplemented.ToDictionary(k => k.Key, k => k.Value),
             TopApiCalls = trace.CallCounts.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Take(25).ToDictionary(k => k.Key, k => k.Value),
             ScriptLogs = trace.ScriptLog.ToList(),
             Warnings = trace.Warnings.ToList(),
             RecentTimeline = trace.RecentTimeline.ToList(),
-            TraceFilePath = options.TraceOutputPath,
+            TraceFilePath = account.TracePath,
             DataInfo = dataInfo,
             CboInfo = ctx.World.CboSummary(),
             ScenarioProblems = [.. ctx.ScenarioProblems],
@@ -653,6 +793,22 @@ public sealed class SimulationRunner
             MonsterData = [.. ctx.World.MonsterDataLog.Select(kv => new MonsterDataLine(kv.Key.Quantity, kv.Key.Source, [.. kv.Value]))],
             ServersInfo = ctx.ServersUsed ? ctx.ServersInfo : null
         };
+    }
+
+    /// <summary>Waits for the script thread to end, for at most <paramref name="graceMs"/> of real time in which its account has the turn.</summary>
+    private static bool WaitForEnd(ManualResetEventSlim done, double graceMs, SimClock clock)
+    {
+        if (!clock.Timeline.Shared)
+            return done.Wait((int)graceMs);
+        for (var waitedMs = 0.0; waitedMs < graceMs;)
+        {
+            var start = Stopwatch.GetTimestamp();
+            if (done.Wait(20))
+                return true;
+            if (clock.HasTurn)
+                waitedMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+        return false;
     }
 
     /// <summary>Closes the timeline file on every way out of a run.</summary>
