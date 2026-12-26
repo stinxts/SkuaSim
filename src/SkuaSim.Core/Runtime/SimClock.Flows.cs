@@ -122,6 +122,16 @@ public sealed partial class SimClock
             _cleanupTasks++;
     }
 
+    /// <summary>
+    /// The report counts what the tasks of the cleanup do too (CoreBots.StopBot starts one and does not wait for it), so they end first;
+    /// one that sleeps is not waited for.
+    /// </summary>
+    internal void WaitForCleanup()
+    {
+        lock (_gate)
+            WaitInCleanupLocked();
+    }
+
     private void CountCleanupTask(int change)
     {
         lock (_gate)

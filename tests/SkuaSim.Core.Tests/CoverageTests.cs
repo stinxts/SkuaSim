@@ -378,6 +378,34 @@ internal static class CoverageTests
                 }
             }
             """);
+        // CoreBots.StopBot starts a task in the cleanup and does not wait for it: its calls are in the count, however busy the PC is.
+        var stops = Path.Combine(dir, "CovStops.cs");
+        File.WriteAllText(stops, """
+            using System;
+            using System.Threading.Tasks;
+            using Skua.Core.Interfaces;
+
+            public class CovStops
+            {
+                public void ScriptMain(IScriptInterface bot)
+                {
+                    bot.Events.ScriptStopping += e =>
+                    {
+                        Task.Run(() =>
+                        {
+                            var sum = 0.0;
+                            for (var i = 0; i < 20_000_000; i++)
+                                sum += Math.Sqrt(i);
+                            for (var i = 0; i < 100; i++)
+                                bot.Inventory.Contains("Cov Nothing");
+                        });
+                        return true;
+                    };
+                }
+            }
+            """);
+        Assert(Go(stops).TotalApiCalls >= 100, "The calls of a task the cleanup started are counted");
+
         Assert(SkuaSim.Core.Experiments.ExperimentRun.CauseOf(Go(waits)) is var cause && cause.StartsWith("stuck: the script waits for item [Cov Nothing]"), cause);
         Console.WriteLine("   OK: quests on a map nobody captured can be done, and a stuck run says what it waits for");
     }

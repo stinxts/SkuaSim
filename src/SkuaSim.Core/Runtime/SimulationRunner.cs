@@ -524,6 +524,7 @@ public sealed class SimulationRunner
         {
             ctx.CleanupPhase = true;
             ctx.RaiseEvent("ScriptStopping", threadEx is SimulationStopException ? null : threadEx);
+            clock.WaitForCleanup();
         }
         catch { }
         finally
@@ -608,7 +609,7 @@ public sealed class SimulationRunner
             SynthesizedData = trace.Synthesized.Values.OrderBy(s => s.FirstVirtualMs).ToList(),
             BlockedNetworkCalls = folders.Sandbox.BlockedCalls.ToList(),
             UnimplementedCalls = trace.Unimplemented.ToDictionary(k => k.Key, k => k.Value),
-            TopApiCalls = trace.CallCounts.OrderByDescending(kv => kv.Value).Take(25).ToDictionary(k => k.Key, k => k.Value),
+            TopApiCalls = trace.CallCounts.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Take(25).ToDictionary(k => k.Key, k => k.Value),
             ScriptLogs = trace.ScriptLog.ToList(),
             Warnings = trace.Warnings.ToList(),
             RecentTimeline = trace.RecentTimeline.ToList(),
