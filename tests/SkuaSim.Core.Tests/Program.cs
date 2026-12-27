@@ -39,6 +39,10 @@ if (args.Length >= 2 && args[0] == ConsumableTests.ChildArg)
 if (args.Length >= 2 && args[0] == MonsterEffectTests.ChildArg)
     return MonsterEffectTests.RunChild(installation, args[1]);
 
+// Child-process mode used by the determinism test of the effects between players.
+if (args.Length >= 2 && args[0] == PlayerEffectTests.ChildArg)
+    return PlayerEffectTests.RunChild(installation, args[1]);
+
 // The tests compare with report texts, which are in English on every PC (tests 116 and 124 set other languages themselves).
 System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 return CoreTests.RunAll(installation);

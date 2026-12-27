@@ -34,7 +34,14 @@ Facts with their evidence: [ROOM_RULES.md](ROOM_RULES.md).
 - Effects between players (stage 5, `Data/GameDataCatalog.SharedAuras.cs`, `World/SimWorld.PlayerEffects.cs`, Core test 128), one rule for every class:
   - A buff for allies reaches the living players in the caster's cell, up to the skill's captured target count. Which aura and how often come from the packets of the casts, what it does from the
     packets of those who got it, else from the skill's text. It counts for them like a consumable; the same aura from two players counts once (proven for auras on players).
-  - A debuff on a monster counts for everybody who fights it, never twice for its caster. Packets carry no stats of a monster, so its size is read from texts ("Defense -10 %" = 10 % more damage taken: assumed).
+  - A debuff on a monster counts for everybody who fights it, never twice for its caster. Packets carry no stats of a monster, so its size is read from texts:
+    "Defense -10 %" per stack = 10 % more damage taken per stack. Supported by packets, not proven: with the same sampler weapon ArchPaladin's average auto attack is 473 and 479 without an aura on the
+    monster (icestormunder, trygve), 508 and 513 with `Commandment` in short fights, 725 in the long solo fight with `Broken Seal`; StoneCrusher's 202 without, 211 with `Bruised`, 299 in the long fight.
+    Rooms and monsters differ and the data does not tell the stacks. Its hits stay "weak" in the confidence.
+  - The game adds damage bonuses (`$cao` 1.2 > 1.4), so one from an ally, a potion or a monster is added to the class's captured own `$cao`: x (own + bonus) / own. A captured stat snapshot is simply the last
+    packet with that gear, so some hold timed auras; the most common value without the gear's part is taken, which matches the passives in the class texts. Timed damage buffs of the class are therefore not in
+    it (an ally's bonus is a little too strong while one runs). `$cmo` also holds the attributes' part, so the class's own magical bonus is not known apart: magical and physical bonuses keep the old rule.
+    Without a captured `$cao` the bonus counts in full (the report says so for allies).
   - A captured heal of a friendly skill heals each player it reaches. Heals over time for allies, stuns and less crit chance of a monster have no usable source: reported, not simulated.
 
 ### 4. Random numbers

@@ -66,9 +66,9 @@ public sealed partial class GameDataCatalog
     public IReadOnlyList<SharedAura> SharedAurasOf(CapturedClassProfile captured, ClassSpec? wiki) =>
         _sharedAuras.GetOrAdd((captured, wiki), key => ReadSharedAuras(key.Item1, key.Item2));
 
-    /// <summary>The class gives this aura to itself (<paramref name="on"/> "self") or puts it on monsters ("monster") with its own skills, so its captured averages hold it.</summary>
-    public static bool HoldsOwn(CapturedClassProfile captured, string aura, string on) => Applications(captured)
-        .Any(a => a.On == on && a.Share >= LeastAuraShare && string.Equals(a.Name, aura, StringComparison.OrdinalIgnoreCase));
+    /// <summary>The auras the class gives to itself (<paramref name="on"/> "self") or puts on monsters ("monster") with its own skills, so its captured averages hold them.</summary>
+    public static IReadOnlySet<string> OwnAuras(CapturedClassProfile captured, string on) => Applications(captured)
+        .Where(a => a.On == on && a.Share >= LeastAuraShare).Select(a => a.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static IEnumerable<(string Ref, string Name, string On, long Count, int MaxStacks, double Share)> Applications(CapturedClassProfile captured)
     {

@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using Newtonsoft.Json;
 using SkuaSim.Collector.Models;
@@ -13,6 +16,8 @@ using SkuaSim.Core.World;
 /// </summary>
 internal static class PlayerEffectTests
 {
+    public const string ChildArg = "--player-effects-fingerprint";
+
     private const string Giver = "Share Giver", Taker = "Share Taker", Plain = "Zz Share Class";
 
     private static void Assert(bool condition, string message)
@@ -31,16 +36,19 @@ internal static class PlayerEffectTests
         TestAuraState();
         var runner = new SimulationRunner(installation);
         TestBuff(runner, dir);
+        TestOwnDamageBonus(runner, dir);
         TestWhoGetsIt(runner, dir);
         TestLimit(runner, dir);
         TestSameAura(runner, dir);
         TestDebuff(runner, dir);
         TestMonsterDebuffs(runner, dir);
+        TestSlowEnds(runner, dir);
         TestSpecClass(runner, dir);
         TestHeal(runner, dir);
         TestOwnerAndRepeat(runner, dir);
         TestAlone(runner, dir);
-        Console.WriteLine("   OK: read by one rule, buffs for the living in the cell up to the limit and for their time, the same one once, debuffs help the others once, heals, the caster's own fight unchanged, runs repeat");
+        TestCrossProcess(dir);
+        Console.WriteLine("   OK: read by one rule, buffs for the living in the cell up to the limit and for their time, the same one once, debuffs help the others once, heals, the caster's own fight unchanged, runs repeat, the same in two processes");
     }
 
     // ---------------------------------------------------------------- the rule
@@ -222,6 +230,44 @@ internal static class PlayerEffectTests
         }
     }
 
+    /// <summary>
+    /// The game adds damage bonuses: with a captured $cao of 1.2 at rest, 30 % more is 1.5 / 1.2. The snapshots of a timed buff and of the cape do not count as the class's own, a worn Vainglory does.
+    /// </summary>
+    private static void TestOwnDamageBonus(SimulationRunner runner, string dir)
+    {
+        static void Shows(GameDatabase db)
+        {
+            var stats = db.Classes[Taker].StatsByProfile;
+            var plain = stats.Values.Single();
+            plain.Modifiers = new() { ["cao"] = 1.2, ["cmo"] = 1.4 };
+            CapturedLevelStatSnapshot With(double cao, double cape) => new()
+            {
+                Level = 100, Strength = 300, Endurance = 200, Dexterity = 200, Intellect = 100, Wisdom = 100, Luck = 300, AttackPower = 800, SpellPower = 300, Modifiers = new() { ["cao"] = cao },
+                ItemStats = new() { ["ba"] = new() { ["$cao"] = cape } }
+            };
+            stats["100|R10|W9:100|C9:100|H9:100|K24:100"] = With(1.35, 0.15);
+            stats["100|R10|W9:100|C9:100|H9:100|K10:100"] = With(1.5, 0);
+            stats["100|R2|W9:100|C9:100|H9:100|K9:100"] = With(1, 0);
+        }
+        var db = Database();
+        Shows(db);
+        Assert(MeasuredClassDamage.RestingDamageDone(db.Classes[Taker], 10) == 1.2 && MeasuredClassDamage.RestingDamageDone(db.Classes[Taker], 1) == 1 && MeasuredClassDamage.RestingDamageDone(db.Classes[Giver], 10) == null,
+            "The most common state without the gear, by rank");
+        foreach (var (cape, own) in new[] { (9, 1.2), (24, 1.35) })
+        {
+            var all = Fight(runner, dir, "OwnBonus" + cape, [Giver, Taker], """
+                if (me == "Aaone") { bot.Sleep(20_000); bot.Combat.Attack(1); bot.Skills.UseSkill(3); bot.Sleep(30_000); }
+                else Hit(50, 1);
+                """, out var events, s => s.Accounts![0].Inventory!.Find(i => i.Name == "Cloak")!.EnhancementPatternID = cape, Shows);
+            var on = On(events, 2, "Depravity").Single().T;
+            var hits = Hits(events, 2);
+            double Level(IEnumerable<Seen> some) { var l = some.ToList(); return Mean(l.Where(h => h.Amount < 1.4 * l.Min(x => x.Amount))); }
+            var more = Level(hits.Where(h => h.T > on && h.T < on + 12_000)) / Level(hits.Where(h => h.T < on || h.T > on + 12_000));
+            Assert(Near(more, (own + 0.3) / own, 0.015), $"Own bonus {own}: +30 % of all damage is x{(own + 0.3) / own:0.000}, got x{more:0.000}");
+            Assert(all[0].RoomAssumptions!.Any(a => a.Contains("at rest")) && !all[0].RoomAssumptions!.Any(a => a.Contains("was not captured")), "The report says what it counts with");
+        }
+    }
+
     /// <summary>Not in another cell or room, not the dead.</summary>
     private static void TestWhoGetsIt(SimulationRunner runner, string dir)
     {
@@ -322,6 +368,30 @@ internal static class PlayerEffectTests
         Assert(Near(slow.Pace, plain.Pace, 0.01), $"Never slower than for the caster himself: {slow.Pace:0} ms against {plain.Pace:0} ms");
     }
 
+    /// <summary>
+    /// A slowed monster is slow as long as the debuff lasts by the time of its attack. Its target sleeps through the fight, so his own clock is behind; casts and attacks are on whole seconds, so some
+    /// attacks come in the very ms the debuff ends.
+    /// </summary>
+    private static void TestSlowEnds(SimulationRunner runner, string dir)
+    {
+        var all = Fight(runner, dir, "SlowEnds", [Giver, Taker], """
+            bot.Sleep(1000);
+            bot.Combat.Attack(1);
+            if (me == "Bbtwo") bot.Sleep(600_000);
+            else for (var i = 0; i < 40; i++) { bot.Skills.UseSkill(1); bot.Sleep(15_000); }
+            """, out var events, data: db => db.Classes[Giver].Skills.Find(s => s.Slot == 1)!.Description = "Applies Bruised to the target, reducing Haste by 50% for 8 seconds.");
+        var casts = events.Where(e => e is { Kind: "skill", Actor: 1, Skill: 1 }).Select(e => e.T).ToList();
+        var attacks = events.Where(e => e.Target == "player" && e.Kind is "hit" or "miss").Where(e => e.Target == "player").OrderBy(e => e.T).ToList();
+        var gaps = attacks.Zip(attacks.Skip(1), (a, b) => (a.T, a.Actor, Gap: b.T - a.T)).ToList();
+        var normal = gaps.Min(g => g.Gap);
+        // At the very ms of a cast either may come first; the caster's own attacks are never slowed by him.
+        var others = gaps.Where(g => g.Actor == 2 && !casts.Contains(g.T)).ToList();
+        Assert(casts.Count == 40 && others.Count(g => g.Gap > normal) > 20 && others.Count(g => g.Gap == normal) > 20, $"{casts.Count} casts, slowed and not: {string.Join(" ", others.Select(g => g.Gap).Distinct())}");
+        var wrong = others.Where(g => casts.Any(c => g.T > c && g.T < c + 8000) != g.Gap > normal).ToList();
+        Assert(wrong.Count == 0, $"Slow only while it is on: {string.Join("; ", wrong.Select(g => $"{g.T} ({g.T - casts.Last(c => c < g.T)} ms after the cast) {g.Gap}"))}");
+        Assert(all.All(a => a.FinalState.TotalDamageDealt > 0), "Both fight");
+    }
+
     /// <summary>A class nobody captured gives what its wiki spec says: a buff for the party and a debuff on the target, each once.</summary>
     private static void TestSpecClass(SimulationRunner runner, string dir)
     {
@@ -385,6 +455,51 @@ internal static class PlayerEffectTests
             return string.Join("\n", File.ReadAllLines(Path.Combine(dir, "Alone.jsonl")).Skip(1).Where(l => !l.Contains("\"kind\":\"time\"")));
         }
         Assert(Go(null) == Go(db => db.Classes[Giver].Pairing = new()), "One account fights as before");
+    }
+
+    // ---------------------------------------------------------------- two processes
+
+    private static void TestCrossProcess(string dir)
+    {
+        string Child(string folder)
+        {
+            Directory.CreateDirectory(Path.Combine(dir, folder));
+            var processPath = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the test executable.");
+            var psi = new ProcessStartInfo(processPath) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            if (string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase))
+                psi.ArgumentList.Add(typeof(PlayerEffectTests).Assembly.Location);
+            psi.ArgumentList.Add(ChildArg);
+            psi.ArgumentList.Add(Path.Combine(dir, folder));
+            using var process = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start the child process.");
+            var stderr = process.StandardError.ReadToEndAsync();
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            if (!process.WaitForExit(120_000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                throw new Exception("Player effects child process timed out.");
+            }
+            var line = stdout.Result.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("FINGERPRINT ", StringComparison.Ordinal));
+            Assert(process.ExitCode == 0 && line != null, $"Player effects child failed (exit {process.ExitCode}): {stdout.Result}\n{stderr.Result}");
+            return line!;
+        }
+        var (first, second) = (Child("one"), Child("two"));
+        Assert(first == second, $"Cross-process results differ:\n  {first}\n  {second}");
+        Console.WriteLine($"   OK: identical in 2 processes ({first})");
+    }
+
+    /// <summary>Four accounts with every kind of effect: buffs that reach only some, two casters, debuffs, a slowed area attacker and heals.</summary>
+    public static int RunChild(SkuaInstallation installation, string dir)
+    {
+        var all = Fight(new SimulationRunner(installation), dir, "Twin", [Giver, Taker, Giver, Plain], """
+            bot.Sleep(1000);
+            if (me == "Aaone" || me == "Cc3") Hit(90, 1, 2, 3, 4); else Hit(90, 1);
+            """, out var events, s => { s.World.PingMs = 200; s.World.AreaAttackMonsters = ["Quiet Slime"]; },
+            db => db.Classes[Giver].Skills.Find(s => s.Slot == 1)!.Description += " Applies Bruised to the target, reducing Haste by 20% for 8 seconds.");
+        var effects = all.SelectMany(a => a.FinalState.PlayerEffects).ToList();
+        Assert(new[] { "Bruised", "Shielded", "Depravity", "Hymn of Light" }.All(n => effects.Any(e => e.Effect == n)), "Every effect ran");
+        var text = string.Join("\n", events.Select(e => e.ToString())) + "\n" + string.Join("\n", effects.Select(e => e.ToString())) + "\n" + string.Join("\n", all[0].RoomAssumptions!);
+        Console.WriteLine($"FINGERPRINT {string.Join("/", all.Select(a => a.FinalState.TotalDamageDealt))} {effects.Sum(e => e.Times)} {Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16]}");
+        return 0;
     }
 
     // ---------------------------------------------------------------- data

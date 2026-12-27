@@ -234,21 +234,39 @@ public sealed partial class MeasuredClassDamage
     /// </summary>
     public static double? RestingDamageTaken(CapturedClassProfile? captured, int rank)
     {
-        var counts = new SortedDictionary<double, int>();
-        foreach (var (key, stats) in captured?.StatsByProfile ?? [])
-        {
-            var parts = key.Split('|');
-            if (parts.Length < 3 || !int.TryParse(parts[1].AsSpan(1), out var capturedRank) || !RanksCompatible(capturedRank, rank) ||
-                stats.Modifiers?.TryGetValue("cai", out var taken) != true)
-                continue;
-            var cape = parts[^1].StartsWith('K') && int.TryParse(parts[^1].AsSpan(1, Math.Max(0, parts[^1].IndexOf(':') - 1)), out var pattern) ? pattern : 0;
-            var own = Math.Round(taken - StatEngine.CapeDamageTaken(cape), 2);
-            counts[own] = counts.GetValueOrDefault(own) + 1;
-        }
+        var counts = OwnModifiers(captured, rank, "cai", (_, cape) => StatEngine.CapeDamageTaken(cape));
         if (counts.Count == 0)
             return null;
         var total = counts.Values.Sum();
         var resting = counts.Where(c => c.Key <= 1 && c.Value * 3 >= total).Select(c => (double?)c.Key).LastOrDefault();
         return resting ?? counts.OrderByDescending(c => c.Value).ThenByDescending(c => c.Key).First().Key;
+    }
+
+    /// <summary>
+    /// The class's own all-damage multiplier (<c>$cao</c>) with its passives and without buffs, the items' part taken off; null when it was not captured at a compatible rank. A snapshot is the
+    /// last stat packet with that gear, whatever was on at that moment, so some hold a timed buff or a potion. The most common value is the one at rest: for the classes checked it is what
+    /// their passives say (ArchPaladin 1.2 in 313 of 335, Blaze Binder 1.1, Yami no Ronin 1.35). With a tie the lowest.
+    /// </summary>
+    public static double? RestingDamageDone(CapturedClassProfile? captured, int rank)
+    {
+        var counts = OwnModifiers(captured, rank, "cao", (stats, cape) => stats.ItemStats?.Values.Sum(i => i.GetValueOrDefault("$cao")) ?? StatEngine.CapeDamageDone(cape));
+        return counts.Count == 0 ? null : counts.OrderByDescending(c => c.Value).ThenBy(c => c.Key).First().Key;
+    }
+
+    /// <summary>How many captured states of a compatible rank show each value of a "$" total without the part of the gear, by value.</summary>
+    private static SortedDictionary<double, int> OwnModifiers(CapturedClassProfile? captured, int rank, string stat, Func<CapturedLevelStatSnapshot, int, double> gearPart)
+    {
+        var counts = new SortedDictionary<double, int>();
+        foreach (var (key, stats) in captured?.StatsByProfile ?? [])
+        {
+            var parts = key.Split('|');
+            if (parts.Length < 3 || !int.TryParse(parts[1].AsSpan(1), out var capturedRank) || !RanksCompatible(capturedRank, rank) ||
+                stats.Modifiers?.TryGetValue(stat, out var total) != true)
+                continue;
+            var cape = parts[^1].StartsWith('K') && int.TryParse(parts[^1].AsSpan(1, Math.Max(0, parts[^1].IndexOf(':') - 1)), out var pattern) ? pattern : 0;
+            var own = Math.Round(total - gearPart(stats, cape), 2);
+            counts[own] = counts.GetValueOrDefault(own) + 1;
+        }
+        return counts;
     }
 }

@@ -59,8 +59,19 @@ public sealed partial class SimWorld
     }
 
     /// <summary>The class's captured averages already hold this aura of its own skills.</summary>
-    private bool AveragesHold(string aura, string on) =>
-        _ctx.Scenario.Player.DamagePerSecond == null && CombatProfile?.MeasuredDamage != null && Shared.Captured is { } captured && GameDataCatalog.HoldsOwn(captured, aura, on);
+    private bool AveragesHold(string aura) =>
+        MeasuredWithOwnAuras is { } captured && GameDataCatalog.OwnAuras(captured, "self").Contains(aura);
+
+    private CapturedClassProfile? MeasuredWithOwnAuras => _ctx.Scenario.Player.DamagePerSecond == null && CombatProfile?.MeasuredDamage != null ? Shared.Captured : null;
+
+    /// <summary>The debuffs on monsters his captured averages hold. Only the account itself sets it, with its stats, and never changes the set: the room's host may read it for a monster's attack.</summary>
+    private IReadOnlySet<string> _heldOnMonsters = new HashSet<string>();
+
+    private void NoteHeldDebuffs()
+    {
+        if (_ctx.Rooms.Several)
+            _heldOnMonsters = MeasuredWithOwnAuras is { } captured ? GameDataCatalog.OwnAuras(captured, "monster") : new HashSet<string>();
+    }
 
     // ---------------------------------------------------------------- buffs and heals
 
@@ -114,7 +125,7 @@ public sealed partial class SimWorld
     /// <summary>Another player's aura comes on this one.</summary>
     private void TakeAllyAura(int caster, string from, string name, int durationMs, int maxStacks, Func<int, IReadOnlyList<StatMod>> stats, string source, IReadOnlyList<string> unknown)
     {
-        var held = AveragesHold(name, "self");
+        var held = AveragesHold(name);
         AuraInstance aura;
         var isNew = false;
         if (SelfAuras.Find(name, Now, Account) is { Permanent: false, Consumable: null } own)
@@ -143,7 +154,11 @@ public sealed partial class SimWorld
         BookPlayerEffect(from, name, "the player", held ? "nothing more: the player's own class gives it too" : EffectText(ForPlayer(name, stats(maxStacks)), maxStacks, source), string.Join("; ", unknown));
         if (unknown.Count > 0)
             NotePlayerEffect($"{name}:ally", $"'{name}' from {from}: {string.Join("; ", unknown)}. Not simulated.");
-        _ctx.Rooms.Assume("ally-buffs", "An aura from another player adds to the character's own numbers like a consumable does. The game adds damage bonuses to those of the class, so for a class with a large one of its own an ally's is a little too strong here.");
+        _ctx.Rooms.Assume("ally-buffs", "An aura from another player adds to the character's own numbers like a consumable does.");
+        if (stats(maxStacks).Any(m => m.Stat == SpecStat.DamageOut))
+            _ctx.Rooms.Assume(CombatProfile?.OwnDamageOut == null ? "ally-damage:unknown" : "ally-damage", CombatProfile?.OwnDamageOut == null
+                ? "The game adds damage bonuses to those of the class. Where the class's own one was not captured, an ally's is a little too strong here if the class has one."
+                : "A damage bonus from an ally adds to the captured one of the class at rest (its passives). Timed damage buffs of the class itself are not in that, so while one runs an ally's is a little too strong here.");
         SendAllyAura(caster, name, durationMs, aura, isNew);
     }
 
@@ -251,8 +266,8 @@ public sealed partial class SimWorld
     {
         _ctx.Rooms.Assume("debuff-stacks", "The same debuff from two players counts once, with the most stacks, and debuffs with different names add up. For auras on players the first is measured, for those on monsters neither.");
         if (mods.Any(m => m.Stat is SpecStat.AllResist or SpecStat.PhysicalResist or SpecStat.MagicalResist))
-            _ctx.Rooms.Assume("debuff-resist", "\"Reduces Defense (or Damage Resistance) by 10 %\" on a monster makes the others' hits on it 10 % stronger: read like the same words about a player, where packets show it. " +
-                "No packet carries a monster's stats; the same player's hits with and without an ally's debuff would settle it.");
+            _ctx.Rooms.Assume("debuff-resist", "\"Reduces Defense (or Damage Resistance) by 10 %\" on a monster makes the others' hits on it 10 % stronger per stack: supported by packets, not proven. " +
+                "The same words about a player do that, and classes with such a debuff hit harder while it is on (ArchPaladin's auto attack 473-479 without, 508-513 in short fights with it, 725 in a long one), but in other rooms and with unknown stacks.");
         if (mods.Any(m => m.Stat == SpecStat.Haste))
             _ctx.Rooms.Assume("debuff-haste", "Less haste makes a monster's attack interval longer by the client's cooldown rule for players: never measured.");
         if (mods.Any(m => !MonsterStats.Contains(m.Stat)))
@@ -274,35 +289,44 @@ public sealed partial class SimWorld
         private const double LeastLeft = 0.1;
     }
 
+    /// <summary>The active debuffs on the monster that count for one account: its own, and those of the others which its averages do not hold.</summary>
+    private static (List<AuraInstance> Own, List<AuraInstance> Others) DebuffsFor(SimMonster monster, long now, int account, IReadOnlySet<string> held)
+    {
+        var active = monster.Auras.Active(now).Where(a => a.Consumable == null && a.StatMods.Count > 0).ToList();
+        var own = active.Where(a => a.Caster == account).ToList();
+        return (own, active.Where(a => a.Caster > 0 && a.Caster != account && a.Share != AuraShare.OwnOnly && !own.Any(o => Eq(o.Name, a.Name)) && !held.Contains(a.Name))
+            .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.OrderByDescending(a => a.Stacks).ThenBy(a => a.Caster).First()).ToList());
+    }
+
+    private static double SumOf(IEnumerable<AuraInstance> auras, string stat) =>
+        auras.SelectMany(a => a.StatMods.Where(m => m.Stat == stat && m.Amount.Value != null).Select(m => m.Amount.Value!.Value * (m.PerStack ? a.Stacks : 1))).Sum();
+
     /// <summary>The debuffs other players have on the monster, as this one sees them; null without any.</summary>
     private Debuffs? OthersDebuffs(SimMonster? monster)
     {
         if (monster == null || Room is not { Shared: true } || !monster.Auras.AnyOfOthers(Account, Now))
             return null;
-        double Sum(IEnumerable<AuraInstance> auras, string stat) => auras.SelectMany(a => a.StatMods.Where(m => m.Stat == stat && m.Amount.Value != null).Select(m => m.Amount.Value!.Value * (m.PerStack ? a.Stacks : 1))).Sum();
-        var active = monster.Auras.Active(Now).Where(a => a.Consumable == null && a.StatMods.Count > 0).ToList();
-        var own = active.Where(a => a.Caster == Account).ToList();
-        var others = active.Where(a => a.Caster > 0 && a.Caster != Account && a.Share != AuraShare.OwnOnly && !own.Any(o => Eq(o.Name, a.Name)) && !AveragesHold(a.Name, "monster"))
-            .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.OrderByDescending(a => a.Stacks).ThenBy(a => a.Caster).First()).ToList();
+        var (own, others) = DebuffsFor(monster, Now, Account, _heldOnMonsters);
         if (others.Count == 0)
             return null;
         own.RemoveAll(a => a.Share != AuraShare.ForOthers); // an uncaptured class reckons its own ones itself
         // Which attacks of a monster are physical is not known: only what lowers both counts.
-        double Out(List<AuraInstance> auras) => Sum(auras, SpecStat.DamageOut) + Math.Min(0, Math.Max(Sum(auras, SpecStat.PhysicalDamageOut), Sum(auras, SpecStat.MagicalDamageOut)));
-        return new(Sum(others, SpecStat.DamageIn) - Sum(others, SpecStat.AllResist), -Sum(others, SpecStat.PhysicalResist), -Sum(others, SpecStat.MagicalResist),
-            Sum(others, SpecStat.Dodge), Out(others), Sum(others, SpecStat.Hit), Sum(others, SpecStat.Haste),
-            Sum(own, SpecStat.DamageIn) - Sum(own, SpecStat.AllResist), -Sum(own, SpecStat.PhysicalResist), -Sum(own, SpecStat.MagicalResist), Out(own));
+        double Out(List<AuraInstance> auras) => SumOf(auras, SpecStat.DamageOut) + Math.Min(0, Math.Max(SumOf(auras, SpecStat.PhysicalDamageOut), SumOf(auras, SpecStat.MagicalDamageOut)));
+        return new(SumOf(others, SpecStat.DamageIn) - SumOf(others, SpecStat.AllResist), -SumOf(others, SpecStat.PhysicalResist), -SumOf(others, SpecStat.MagicalResist),
+            SumOf(others, SpecStat.Dodge), Out(others), SumOf(others, SpecStat.Hit), SumOf(others, SpecStat.Haste),
+            SumOf(own, SpecStat.DamageIn) - SumOf(own, SpecStat.AllResist), -SumOf(own, SpecStat.PhysicalResist), -SumOf(own, SpecStat.MagicalResist), Out(own));
     }
 
     /// <summary>
     /// The time to the monster's next attack when debuffs of others slow it: by the target it slows least, since a caster's own debuffs count as part of the measured interval.
+    /// Runs on the room's host with his time: a target's own clock may be behind.
     /// </summary>
-    private static int SlowedInterval(SimMonster monster, List<SimWorld> targets, int interval)
+    private int SlowedInterval(SimMonster monster, List<SimWorld> targets, int interval)
     {
-        if (targets.Count == 0)
+        if (targets.Count == 0 || Room is not { Shared: true })
             return interval;
-        var haste = targets.Max(t => Math.Min(0, t.OthersDebuffs(monster)?.Haste ?? 0));
-        return haste == 0 ? interval : (int)Math.Round(interval * CoreStatRatings.HasteCooldownCoefficient(haste / 100));
+        var haste = targets.Max(t => SumOf(DebuffsFor(monster, Now, t.Account, t._heldOnMonsters).Others, SpecStat.Haste));
+        return haste >= 0 ? interval : (int)Math.Round(interval * CoreStatRatings.HasteCooldownCoefficient(haste / 100));
     }
 
     // ---------------------------------------------------------------- report

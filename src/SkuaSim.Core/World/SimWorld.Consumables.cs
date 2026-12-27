@@ -226,7 +226,9 @@ public sealed partial class SimWorld
             return ItemBuff.None;
         var profile = CombatProfile!;
         var physical = PhysicalShare(slot);
-        var dealt = OutsidePercent(SpecStat.DamageOut) + physical * OutsidePercent(SpecStat.PhysicalDamageOut) + (1 - physical) * OutsidePercent(SpecStat.MagicalDamageOut);
+        // The game adds all-damage bonuses to the class's own ($cao 1.2 to 1.4), and its measured hits hold that one. $cmo also carries the attributes, so what the class adds to magical (or physical) damage
+        // itself is not known apart: those bonuses count as if it had none.
+        var dealt = OutsidePercent(SpecStat.DamageOut) / Math.Max(0.1, profile.OwnDamageOut ?? 1) + physical * OutsidePercent(SpecStat.PhysicalDamageOut) + (1 - physical) * OutsidePercent(SpecStat.MagicalDamageOut);
         var taken = onMonster ? monster!.Auras.StatPercent(SpecStat.DamageIn, Now, outside: true) : 0;
         var critShift = MonsterEffectPercent(SpecStat.CritDamage) / 100.0;
         var critDamage = OutsidePercent(SpecStat.CritDamage) / 100.0 - critShift;
