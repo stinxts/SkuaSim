@@ -73,7 +73,10 @@ as `CoreBots.KillEscherion` does. "Same loop" uses the real choice, the same `Eq
 | Escherion, 4 accounts | 190-191 (rounds 1 and 2) | 273-275 | 207-211 (two seeds) |
 | Escherion, 1 account (Dragon of Time) | 88-107 | 203-205 | 135-136 |
 
-- Hydra was about 19 % slow with the real loop because effects between players were missing. With them (2026-12-27, not calibrated) it is @@HYDRA@@
+- Hydra was about 19 % slow with the real loop because effects between players were missing. With them (2026-12-27, not calibrated) it is about 30 % fast: 158-160 kills
+  against 98 before (seeds 42, 1, 2) and 118-124 in the game. Seed 42 without one of them: 124 without StoneCrusher's `Resonance` (haste and crit +30 points, seen in packets), 139 without ArchPaladin's
+  debuffs (`Commandment`, `Eminent`, `Divine`, the seals), 152 without `Shielded`, `Hymn of Light` and `Magnitude Mana`; only buffs 133, only debuffs 123. What makes the real group slower is open. The
+  Dragon of Time alone is too fast at Escherion as well (table), and four of the six are of that class.
 - Escherion casts `Inverted` on the player (4 s, about every 22 s, seen 1,027 times): crit chance +0.25, crit multiplier -3.0, so for most classes a crit
   heals him. Wiki and captured `StatChanges` agree. Simulated since 2026-12-26 (Core test 127).
 - It does not explain the difference: fights of 4-9 s end before the first cast, in the game too (18,741 deaths, 26 casts on the collectors' characters). Kills are the same with

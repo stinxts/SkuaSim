@@ -36,6 +36,7 @@ internal static class PlayerEffectTests
         TestSameAura(runner, dir);
         TestDebuff(runner, dir);
         TestMonsterDebuffs(runner, dir);
+        TestSpecClass(runner, dir);
         TestHeal(runner, dir);
         TestOwnerAndRepeat(runner, dir);
         TestAlone(runner, dir);
@@ -136,7 +137,7 @@ internal static class PlayerEffectTests
     private static List<ItemSetup> Gear(string cls) => [Worn(cls, "Class"), Worn("Blade", "Sword", 991), Worn("Hat", "Helm"), Worn("Cloak", "Cape")];
 
     /// <summary>The main account is "Aaone"; <paramref name="classes"/> are the classes of all. They stand in r1 of /share-1 with a monster that never dies.</summary>
-    private static List<SimulationReport> Fight(SimulationRunner runner, string dir, string name, string[] classes, string body, out List<Seen> events, Action<Scenario>? change = null, Action<GameDatabase>? data = null, int seed = 5)
+    private static List<SimulationReport> Fight(SimulationRunner runner, string dir, string name, string[] classes, string body, out List<Seen> events, Action<Scenario>? change = null, Action<GameDatabase>? data = null, ClassSpecsFile? specs = null)
     {
         var script = Path.Combine(dir, name + ".cs");
         File.WriteAllText(script, $$"""
@@ -169,6 +170,8 @@ internal static class PlayerEffectTests
         var db = Database();
         data?.Invoke(db);
         File.WriteAllText(file, JsonConvert.SerializeObject(db));
+        if (specs != null)
+            File.WriteAllText(Path.Combine(dir, name + ".specs.json"), System.Text.Json.JsonSerializer.Serialize(specs, ClassSpecsFile.JsonOptions));
         string[] names = ["Aaone", "Bbtwo", "Cc3", "Ddfour", "Eefive"];
         var scenario = new Scenario
         {
@@ -183,7 +186,7 @@ internal static class PlayerEffectTests
         };
         change?.Invoke(scenario);
         var timeline = Path.Combine(dir, name + ".jsonl");
-        var r = runner.Run(new SimulationRunOptions { ScriptPath = script, GameDataPath = file, SeedOverride = seed, ClassSpecsPath = Path.Combine(dir, "none.json"), TimelineOutputPath = timeline, Scenario = scenario });
+        var r = runner.Run(new SimulationRunOptions { ScriptPath = script, GameDataPath = file, SeedOverride = 5, ClassSpecsPath = Path.Combine(dir, name + ".specs.json"), TimelineOutputPath = timeline, Scenario = scenario });
         var all = r.Accounts == null ? [r] : ArmyTests.All(r);
         Assert(all.All(a => a.Outcome == SimulationOutcome.Completed), $"{name} must complete: {ArmyTests.Logs(r)}");
         events = File.ReadAllLines(timeline).Skip(1).Where(l => !l.Contains("\"kind\":\"time\"")).Select(l => JsonNode.Parse(l)!).Select(n => new Seen((long)n["t"]!, (string)n["kind"]!, (int?)n["actor"] ?? 1,
@@ -317,6 +320,26 @@ internal static class PlayerEffectTests
         // An area attack also hits its caster, whose measured data hold his own debuff: the target slowed least sets the pace.
         slow = Taken("SlowedArea", "Haste by 50%", [Giver, Taker]);
         Assert(Near(slow.Pace, plain.Pace, 0.01), $"Never slower than for the caster himself: {slow.Pace:0} ms against {plain.Pace:0} ms");
+    }
+
+    /// <summary>A class nobody captured gives what its wiki spec says: a buff for the party and a debuff on the target, each once.</summary>
+    private static void TestSpecClass(SimulationRunner runner, string dir)
+    {
+        static Magnitude Of(double value, string unit) => new() { Value = value, Unit = unit, Source = SpecSource.Wiki };
+        ApplyAura Aura(string name, string target, string stat, double percent) => new() { Name = name, Target = target, Duration = Of(10, "s"), StatMods = [new() { Stat = stat, Amount = Of(percent, "%") }] };
+        var specs = new ClassSpecsFile
+        {
+            Specs = [new() { Id = "zz", Name = Plain, Skills = [new() { Name = "Rally", Slot = 1, Kind = "active", Effects = [Aura("Rally", SpecTarget.Party, SpecStat.DamageOut, 50), Aura("Weak", SpecTarget.Target, SpecStat.AllResist, -20)] }] }]
+        };
+        var all = Fight(runner, dir, "Spec", [Plain, Taker], """
+            if (me == "Aaone") { bot.Sleep(20_000); bot.Combat.Attack(1); bot.Skills.UseSkill(1); bot.Sleep(30_000); }
+            else Hit(45);
+            """, out var events, specs: specs);
+        var on = On(events, 2, "Rally").Single().T;
+        var hits = Hits(events, 2);
+        var more = Mean(hits.Where(h => h.T > on && h.T < on + 10_000)) / Mean(hits.Where(h => h.T < on || h.T > on + 10_000));
+        Assert(Near(more, 1.5 * 1.2, 0.02), $"+50 % damage and 20 % less resistance: x{more:0.000}");
+        Assert(all[1].FinalState.PlayerEffects.Single().Does.Contains("AQW Wiki") && events.Count(e => e.Kind == "auraOn" && e.Name == "Weak") == 1, "From the wiki, and the debuff is there once");
     }
 
     /// <summary>The captured heal goes to everybody it reaches, never above the maximum.</summary>
