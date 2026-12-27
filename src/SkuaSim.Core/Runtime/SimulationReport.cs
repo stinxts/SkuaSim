@@ -283,6 +283,16 @@ public sealed partial class SimulationReport
             sb.AppendLine();
         }
 
+        if (FinalState.MonsterEffects.Count > 0)
+        {
+            sb.AppendLine("## Effects of Monsters on the Player");
+            sb.AppendLine("| Monster | Effect | Times | Simulated effect | Not known, not simulated |");
+            sb.AppendLine("|---|---|---|---|---|");
+            foreach (var effect in FinalState.MonsterEffects)
+                sb.AppendLine($"| {effect.Monster} | {effect.Effect} | {effect.Casts:N0} | {(effect.Does.Length > 0 ? effect.Does : "none")} | {(effect.Unknown.Length > 0 ? effect.Unknown : "-")} |");
+            sb.AppendLine();
+        }
+
         if (MissingUnlockItems.Count > 0)
         {
             sb.AppendLine("## Paths That Depend on Items the Character Does Not Own");

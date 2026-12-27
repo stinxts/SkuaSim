@@ -425,6 +425,8 @@ public sealed class WorldSetup
     public List<string> MemberOnlyMaps { get; set; } = new();
     /// <summary>Seasonal maps closed at the scenario's date: a join gets the server's "is not available." warning.</summary>
     public List<string> UnavailableMaps { get; set; } = new();
+    /// <summary>Maps that let nobody in by goto: the server's "Locked zone" warning. Which maps do is not in the collected data.</summary>
+    public List<string> LockedZoneMaps { get; set; } = new();
 
     /// <summary>Monsters whose attacks hit everybody who fights them (runs with several accounts). The collected data does not tell yet.</summary>
     public List<string> AreaAttackMonsters { get; set; } = new();

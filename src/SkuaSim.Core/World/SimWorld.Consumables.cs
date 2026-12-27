@@ -4,7 +4,7 @@ using SkuaSim.Core.Data;
 
 namespace SkuaSim.Core.World;
 
-/// <summary>What attributes raised by consumables change for a captured class: the ratio of each damage power and the gains of the chances.</summary>
+/// <summary>What attributes changed from outside (consumables, monsters) change for a captured class: the ratio of each damage power and the gains of the chances.</summary>
 public sealed record AttributeBuff(MeasuredClassDamage.DamagePower Power, double CritGain, double CritMultiplierRatio, double HasteGain, double HitGain)
 {
     internal static AttributeBuff Of(MeasuredClassDamage.DamagePower plain, MeasuredClassDamage.DamagePower raised, DerivedStats plainStats, DerivedStats raisedStats, double critMultiplierRatio) =>
@@ -93,7 +93,7 @@ public sealed partial class SimWorld
     {
         lock (Sync)
         {
-            if (!Alive || !LoggedIn || _itemSent || Now < _itemLockedUntilMs || Now < SkillReadyAtMs(ItemSlot))
+            if (!Alive || !LoggedIn || CannotAct || _itemSent || Now < _itemLockedUntilMs || Now < SkillReadyAtMs(ItemSlot))
                 return false;
             if (ItemInSlot is not { } item)
             {
@@ -185,13 +185,13 @@ public sealed partial class SimWorld
         RefreshAttributeBuff();
     }
 
-    /// <summary>Recalculates the character when the attribute percentages of the active consumables changed.</summary>
+    /// <summary>Recalculates the character when the attribute percentages of the active consumables and monster effects changed.</summary>
     private void RefreshAttributeBuff()
     {
         PrimaryStats? now = null;
-        if (SelfAuras.AnyConsumable(Now))
+        if (SelfAuras.AnyOutside(Now))
         {
-            var p = AttributeStats.Select(ConsumablePercent).ToArray();
+            var p = AttributeStats.Select(OutsidePercent).ToArray();
             if (p.Any(v => v != 0))
                 now = new(p[0], p[1], p[2], p[3], p[4], p[5]);
         }
@@ -203,36 +203,37 @@ public sealed partial class SimWorld
 
     // ---------------------------------------------------------------- effect on the fight
 
-    /// <summary>A stat's total from the player's active consumables, in percent points; 0 without any.</summary>
-    private double ConsumablePercent(string stat) => SelfAuras.AnyConsumable(Now) ? SelfAuras.StatPercent(stat, Now, consumables: true) : 0;
+    /// <summary>A stat's total from the player's active consumables and monster effects, in percent points; 0 without any.</summary>
+    private double OutsidePercent(string stat) => SelfAuras.AnyOutside(Now) ? SelfAuras.StatPercent(stat, Now, outside: true) : 0;
 
     /// <summary>Haste a captured class gets on top of its measured one.</summary>
-    private double ConsumableHaste => ConsumablePercent(SpecStat.Haste) / 100.0 + (CombatProfile?.Attributes?.HasteGain ?? 0);
+    private double OutsideHaste => OutsidePercent(SpecStat.Haste) / 100.0 + (CombatProfile?.Attributes?.HasteGain ?? 0);
 
     /// <summary>
-    /// What the consumables change for one source of a captured class. <see cref="None"/> leaves every number exactly as it is.
+    /// What the consumables and the monsters' effects (SimWorld.MonsterEffects.cs) change for one source of a captured class. <see cref="None"/> leaves every number exactly as it is.
     /// </summary>
-    private readonly record struct ItemBuff(double Damage, double CritMean, double CritChance, double Hit)
+    private readonly record struct ItemBuff(double Damage, double CritMean, double CritChance, double Hit, double CritShift = 0)
     {
         public static readonly ItemBuff None = new(1, 1, 0, 0);
     }
 
     /// <summary>The buff of a slot's damage; slot -1 = weapon procs and DoT ticks, which use the power of the class.</summary>
-    private ItemBuff ConsumableBuff(int slot, SimMonster? monster)
+    private ItemBuff OutsideBuff(int slot, SimMonster? monster)
     {
-        var onMonster = monster != null && monster.Auras.AnyConsumable(Now);
-        if (!onMonster && CombatProfile?.Attributes == null && !SelfAuras.AnyConsumable(Now))
+        var onMonster = monster != null && monster.Auras.AnyOutside(Now);
+        if (!onMonster && CombatProfile?.Attributes == null && !SelfAuras.AnyOutside(Now))
             return ItemBuff.None;
         var profile = CombatProfile!;
         var physical = PhysicalShare(slot);
-        var dealt = ConsumablePercent(SpecStat.DamageOut) + physical * ConsumablePercent(SpecStat.PhysicalDamageOut) + (1 - physical) * ConsumablePercent(SpecStat.MagicalDamageOut);
-        var taken = onMonster ? monster!.Auras.StatPercent(SpecStat.DamageIn, Now, consumables: true) : 0;
-        var critDamage = ConsumablePercent(SpecStat.CritDamage) / 100.0;
+        var dealt = OutsidePercent(SpecStat.DamageOut) + physical * OutsidePercent(SpecStat.PhysicalDamageOut) + (1 - physical) * OutsidePercent(SpecStat.MagicalDamageOut);
+        var taken = onMonster ? monster!.Auras.StatPercent(SpecStat.DamageIn, Now, outside: true) : 0;
+        var critShift = MonsterEffectPercent(SpecStat.CritDamage) / 100.0;
+        var critDamage = OutsidePercent(SpecStat.CritDamage) / 100.0 - critShift;
         var multiplier = Math.Max(1.0, profile.Stats.CriticalMultiplier);
         return new(Math.Max(0, 1 + dealt / 100.0) * Math.Max(0, 1 + taken / 100.0) * AttributePower(slot),
             (profile.Attributes?.CritMultiplierRatio ?? 1) * Math.Max(1, multiplier + critDamage) / multiplier,
-            ConsumablePercent(SpecStat.Crit) / 100.0 + (profile.Attributes?.CritGain ?? 0),
-            ConsumablePercent(SpecStat.Hit) / 100.0 + (profile.Attributes?.HitGain ?? 0));
+            OutsidePercent(SpecStat.Crit) / 100.0 + (profile.Attributes?.CritGain ?? 0),
+            (OutsidePercent(SpecStat.Hit) - MonsterEffectPercent(SpecStat.Hit)) / 100.0 + (profile.Attributes?.HitGain ?? 0) - MonsterMissGain, critShift);
     }
 
     /// <summary>How much more a slot does (damage or healing) with the attributes raised by consumables.</summary>
@@ -260,7 +261,7 @@ public sealed partial class SimWorld
     }
 
     /// <summary>What consumables do to the heals of the class's own skills.</summary>
-    private double ConsumableHealing(int slot) => (1 + ConsumablePercent(SpecStat.HealOut) / 100.0) * AttributePower(slot);
+    private double OutsideHealing(int slot) => (1 + OutsidePercent(SpecStat.HealOut) / 100.0) * AttributePower(slot);
 
     // ---------------------------------------------------------------- report
 

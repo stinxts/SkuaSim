@@ -288,10 +288,10 @@ public sealed partial class SimWorld
 
     /// <summary><see cref="AuraState.Apply"/> with its event.</summary>
     private (AuraInstance Aura, bool IsNew) PutAura(AuraState on, string name, long? durationMs, int? maxStacks, int stacks,
-        IReadOnlyList<Data.StatMod> statMods, string source, bool permanent = false, string? consumable = null, bool persist = false)
+        IReadOnlyList<Data.StatMod> statMods, string source, bool permanent = false, string? consumable = null, bool persist = false, int? caster = null)
     {
-        var before = on.Stacks(name, Now, Account);
-        var put = on.Apply(name, Now, durationMs, maxStacks, stacks, statMods, source, permanent, consumable, persist, Account);
+        var before = on.Stacks(name, Now, caster ?? Account);
+        var put = on.Apply(name, Now, durationMs, maxStacks, stacks, statMods, source, permanent, consumable, persist, caster ?? Account);
         var monster = ReferenceEquals(on, SelfAuras) ? null : Map?.Monsters.FirstOrDefault(m => ReferenceEquals(m.Auras, on));
         Record.AuraOn(on, put.Aura, put.IsNew, before, monster?.Name ?? RunEvent.Player, monster?.MapID ?? 0);
         return put;

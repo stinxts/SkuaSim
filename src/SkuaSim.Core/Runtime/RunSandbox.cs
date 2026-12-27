@@ -17,7 +17,7 @@ namespace SkuaSim.Runtime;
 /// Writes under a protected root go to a private overlay; a path the run wrote or deleted is read from the overlay from
 /// then on, every other path from the real folder.
 /// </summary>
-public sealed class RunSandbox
+public sealed partial class RunSandbox
 {
     private readonly object _gate = new();
     private readonly string _overlay;
@@ -203,10 +203,16 @@ public sealed class RunSandbox
 }
 
 /// <summary>Path redirection for the file APIs of compiled scripts.</summary>
-public static class SimFiles
+public static partial class SimFiles
 {
     public static string Read(string path) => Web(path) ?? SimHooks.Sandbox?.Read(path) ?? path;
-    public static string Write(string path) => Web(path) ?? SimHooks.Sandbox?.Write(path) ?? path;
+    public static string Write(string path)
+    {
+        var at = Change(path);
+        SimHooks.Sandbox?.NoteWritten(at);
+        return at;
+    }
+
     public static string CreateDirectory(string path) => SimHooks.Sandbox?.CreateDirectory(path) ?? path;
     public static string DeleteDirectory(string path) => SimHooks.Sandbox?.DeleteDirectory(path) ?? path;
     public static string MoveDirectory(string path) => SimHooks.Sandbox?.Refuse(path) ?? path;
@@ -220,6 +226,15 @@ public static class SimFiles
             return (T)(object)new FileInfo(sandbox.Write(entry.FullName));
         sandbox.Refuse(entry.FullName);
         return info;
+    }
+
+    /// <summary>A FileInfo whose content is about to be written.</summary>
+    public static T Written<T>(T info) where T : class
+    {
+        var at = Writable(info);
+        if (at is FileInfo file)
+            SimHooks.Sandbox?.NoteWritten(file.FullName);
+        return at;
     }
 
     // XML and similar APIs take an address where a path is expected.

@@ -363,7 +363,7 @@ internal static class RoomTests
             else bot.Map.Join("armya-9");
             """, 2);
         var (one, two) = (All(r)[0], All(r)[1]);
-        Assert(Said(one, "names") == "Aaone,Bbtwo" && Said(two, "names") == "Aaone,Bbtwo" && Said(one, "exists") == "True,False", Logs(r));
+        Assert(Said(one, "names") == "Aaone,bbtwo" && Said(two, "names") == "aaone,Bbtwo" && Said(one, "exists") == "True,False", Logs(r));
         Assert(Said(one, "other") == "Bbtwo r2 1000000/1000000 50" && Said(two, "other") == "Aaone Enter 1000000/1000000 50", "The others with their cell, HP and level:\n" + Logs(r));
         Assert(Said(one, "cell") == "Aaone" && Said(two, "cell") == "Bbtwo", "Players of the own cell:\n" + Logs(r));
         Assert(Said(one, "enter") == "Bbtwo" && Said(one, "exit") == "Bbtwo" && Said(one, "after") == "1", "The server tells who comes and goes:\n" + Logs(r));

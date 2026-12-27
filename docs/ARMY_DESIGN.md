@@ -58,20 +58,40 @@ and monster streams, so what one account does outside the room does not change t
 Check against reality: the Relic of Chaos army test (7 clients, rooms of 3, 4 and 6, three rounds). It is the only real army data. It is
 used to check the result, not to calibrate it, and solo data stays free of it.
 
-### A2 against the Relic test (2026-12-26, three seeds, not calibrated)
+### A2 against the Relic test (2026-12-26, not calibrated)
 
-Kills in 10 minutes; the simulated script only copies the test's fighting, and the classes and rooms are those of the test.
+Kills in 10 minutes. The first comparison was wrong: its script attacked every 200 ms, the staff first, while the real test looks every 500 ms and chooses
+as `CoreBots.KillEscherion` does. "Same loop" uses the real choice, the same `EquipClass` with skills in Base mode, and `AggroMonsters` only at Escherion.
 
-| Room | Real | Simulated |
+| Room | Real | First script | Same loop |
+|---|---|---|---|
+| Hydra, 6 accounts | 118-124 | 94-97 | 97-99 (three seeds) |
+| Escherion, 4 accounts | 190-191 (rounds 1 and 2) | 273-275 | 207-211 (two seeds) |
+| Escherion, 1 account (Dragon of Time) | 88-107 | 203-205 | 135-136 |
+
+- Hydra stays about 19 % slow with the real loop, so the script is not the cause. Its players deal too little together: effects on allies and debuffs of one
+  player that help the others are not simulated. Measured on allies so far: `Shielded` (damage taken -50 points) and `Magnitude Mana` (mana cost -20 points).
+  Strongest candidate, not tested: ArchPaladin's `Commandment` (wiki: enemy defense -10 % per stack, up to 6, 10 s) raises everybody's damage in the game; here only his own.
+- Escherion casts `Inverted` on the player (4 s, about every 22 s, seen 1,027 times): crit chance +0.25, crit multiplier -3.0, so for most classes a crit
+  heals him. Wiki and captured `StatChanges` agree. Simulated since 2026-12-26 (Core test 127).
+- It does not explain the difference: fights of 4-9 s end before the first cast, in the game too (18,741 deaths, 26 casts on the collectors' characters). Kills are the same with
+  it (solo 136 / 135, four accounts 207 / 211). The cause is open.
+- Credit in the room of 4 is still uneven (207 / 187 / 167 / 115; in the game practically all get every kill).
+
+### A3 with real scripts (2026-12-26)
+
+Small goals, ArchPaladin and Blaze Binder; virtual time to the end, and real time with about 20 s of compiling.
+
+| Script | 2 accounts | 4 accounts |
 |---|---|---|
-| Hydra, 6 accounts | 118-124 | 94-97 |
-| Escherion, 4 accounts | 190-191 (rounds 1 and 2) | 273-275 |
-| Escherion, 1 account | 88-107 | 203-205 |
+| `ArmyLeveling` (level 99 to 100) | completed, 26:02 (81 s) | completed, 15:42 (82 s) |
+| `ArmySpiritOrbs` (100 orbs, `/necroproject` planted) | completed, 1:58 (37 s) | completed, 1:20 (36 s) |
+| `ArmyFarmVoidAuras` (90 of 100 essences each, Evil rank 10) | completed, 15:02 (34 s) | three completed, the fourth stalled (41 s) |
 
-- Hydra is about 20 % slow. Buffs between players are missing (stage 5); that this is the whole cause is not confirmed.
-- Escherion is too fast, with one account too, so shared rooms are not the main cause. The cause is open.
-- In the game all 4 accounts got practically every Escherion kill; here the first gets about 225 and the last about 80, because the boss dies before
-  all have hit it. Suspected: the test ran with `AggroMonsters`, which puts a player among the fighters without a hit. To check in A3.
+- `ArmySpiritOrbs` stands still without a planted map because `/necroproject` was never captured: its monsters are invented and drop nothing.
+- The stall is a race in the script. Who turns in first asks for the others before they have reported their Void Auras, goes back to the first
+  essence, and the others end within 2 s. From then on it waits for an army that is gone.
+- Files, mutexes and `Butler` belong to the run; what the client's list `Bot.Map.PlayerNames` holds is lower case (World.as `manageAreaUser`), and Butler relies on it.
 
 ## Risks
 - The room split (A2) touches combat. `class-accuracy` single and farm must stay byte-identical after every stage.

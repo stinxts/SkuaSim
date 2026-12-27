@@ -313,7 +313,11 @@ change the result, and is byte-identical for the same script, scenario, seed and
 - **One monster for all:** its HP, auras, respawn and one attack chain. Each attack hits one fighter at random, an area attack all of them, and the aura `Focus` draws it to its
   caster. The collected data does not tell area attacks yet: name such monsters in the scenario's `world.areaAttackMonsters`. When the last fighter leaves, it is back at full HP.
 - **One kill for all who fought:** full gold, XP, class points, reputation and quest progress for each, and one drop roll for the room; then each account's own quests and stacks decide.
-- **Not simulated yet:** goto, party, aggro packets to other cells, and buffs or heals for other players (they act on their owner only).
+- **Meeting works:** `Bot.Player.Goto` and the goto and join packets lead to the other account's room and cell, or answer with the server's refusal (a full room, a PvP map, a map in the
+  scenario's `world.lockedZoneMaps`). Groups hold up to 5 and change nothing about kills or drops. The `aggroMon` packet draws the named monsters of any cell onto the account that sent it.
+- **Waiting for each other works:** `WaitForParty` with Butler, `WaitForArmy`, `CheckArmyProgress` and the like. Files the accounts write have the run's virtual time, and named mutexes, events and
+  semaphores belong to the run, so nothing carries over to the next one or to a Skua that is open.
+- **Not simulated yet:** buffs or heals for other players (they act on their owner only).
 - The run ends when all accounts have ended. An account that fails, stalls or stops does not end the others.
 - The report starts with a table of the accounts, one of the rooms (accounts, kills, KPM, drops) and what had to be assumed about them ([docs/ROOM_RULES.md](docs/ROOM_RULES.md)), then the main account's report, then a short section for each other account.
 - Exit code: `0` only when no account ended with a script exception or a stall; else that of the first account that did, and the report names all of them. Asserts decide
@@ -377,6 +381,13 @@ own cooldown, the aura shows up in `Bot.Self.Auras` / `Bot.Target.Auras` and cha
 collected packets, sizes from the item's text. What no source tells (e.g. "restores a significant amount of health") is not simulated:
 the report's `Consumables` section lists the uses and the unknown effects.
 
+### Effects of monsters on the player
+
+A monster puts the auras on the player that the collected data shows of it, at their measured interval, the first one interval after the fight starts, and for
+their measured time: stat changes (a mana cost of 51 times its size when silenced, 25 % more damage taken per stack of Melting), crits that heal the monster, no
+action while stunned or turned to stone. `Bot.Self.Auras` and `ExtensionPacketReceived` show them. An effect whose meaning was never measured is there
+too, but changes nothing: the report's `Effects of Monsters on the Player` section lists the uses and what is not known.
+
 ### No network, no changes to your Skua files
 
 A simulated script cannot reach the network: web requests, sockets, DNS, ping and mail fail at once, as on a PC without internet. No program or link is opened (`Process.Start` returns null or false, without an error). The report lists all of these under "Blocked network calls" (API and host only). Files it writes, moves or deletes in the Skua/VibeSkua folders go to a temporary copy of that run; the real files are still read. Not covered: reflection, `dynamic` objects, native code and third-party DLLs a script references, so this protects against ordinary scripts, not against hostile ones.
@@ -398,7 +409,7 @@ The suite scenarios name `"dataSnapshot": "2026-11-24"`; on another machine crea
 
 ## Known Limitations
 
-- **Armies are half done.** A run can have [several accounts](#several-accounts-in-one-run) that share rooms and monsters, but `Bot.Player.Goto`, party, party buffs and army sync are not simulated yet.
+- **Armies are half done.** A run can have [several accounts](#several-accounts-in-one-run) that share rooms and monsters, find each other and wait for each other, but buffs and heals for other players are not simulated yet.
 - **Fidelity follows the data.** Script logic bugs (loops, conditions, inventory/bank/quest accounting, purchase math) reproduce very well; anything not yet captured is synthesized and flagged. Exact server timing, Ultra boss choreography and Flash client quirks need later phases.
 - **Still estimated:** the XP/gold of monsters never measured (rule by level), quest reputation for quests never turned in while collecting, and the gold returned when selling (25 % of the shop price, flagged; AC items return nothing yet). AE resource boosts (Legion Token, Void Aura, Blood Gems…) are listed in the calendar but not simulated. Consumables (potions/elixirs/tonics/scrolls) are not captured.
 - **House items** are set in the scenario JSON (`"house": [...]`), like inventory and bank; the editor has no item lists yet.

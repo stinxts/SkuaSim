@@ -120,23 +120,25 @@ public sealed partial class SimWorld
         var (name, room) = ParseMapRequest(mapRequest);
         if (string.IsNullOrEmpty(name))
             return;
-        AnswerLater("join", () =>
+        AnswerLater("join", () => Enter(name, room, cell, pad, JoinRefusal(name)));
+    }
+
+    /// <summary>The server's answer to a join or a goto. Faults and refusals apply to these, not to the start position or the relogin join.</summary>
+    private void Enter(string name, int? room, string? cell, string? pad, string? refused)
+    {
+        if (FaultRefuses("join", name))
         {
-            // Faults and server refusals apply to the script's joins, not to the start position or the relogin join.
-            if (FaultRefuses("join", name))
-            {
-                Record.Add(new RunEvent(RunEventKind.JoinRefused) { Map = name, Reason = "scenario fault" });
-                return;
-            }
-            if ((JoinRefusal(name) ?? RoomRefusal(name, room)) is { } refusal)
-            {
-                // The server refuses the join: the character stays where it is and the client gets the warning.
-                SendServerString("warning", refusal);
-                Record.Add(new RunEvent(RunEventKind.JoinRefused) { Map = name, Reason = refusal });
-                return;
-            }
-            EnterMap(name, room, cell, pad, MapLoadMs, raiseEvents: true);
-        });
+            Record.Add(new RunEvent(RunEventKind.JoinRefused) { Map = name, Reason = "scenario fault" });
+            return;
+        }
+        if ((refused ?? RoomRefusal(name, room)) is { } refusal)
+        {
+            // The server refuses the join: the character stays where it is and the client gets the warning.
+            SendServerString("warning", refusal);
+            Record.Add(new RunEvent(RunEventKind.JoinRefused) { Map = name, Reason = refusal });
+            return;
+        }
+        EnterMap(name, room, cell, pad, MapLoadMs, raiseEvents: true);
     }
 
     /// <summary>The client's <c>reloadCurrentMap</c>: only the map files are loaded again, without the server.</summary>

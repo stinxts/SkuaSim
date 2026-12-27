@@ -210,6 +210,53 @@ public sealed class SimRooms(int seed, bool several = false)
         return room;
     }
 
+    /// <summary>The character of this name that is online, in whatever room.</summary>
+    internal SimWorld? FindPlayer(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? null : _rooms.SelectMany(r => r.Listed).FirstOrDefault(p => SimWorld.Eq(p.Username, name.Trim()));
+
+    // ---------------------------------------------------------------- groups (SimWorld.Players.cs)
+
+    private readonly List<SimParty> _parties = [];
+    private readonly List<(SimParty Party, SimWorld From, SimWorld To)> _invitations = [];
+    private int _partyIds;
+
+    /// <summary>The character's group; one that only has its founder waits for the first answer and is none yet.</summary>
+    internal SimParty? PartyOf(SimWorld who) => _parties.Find(p => p.Members.Count > 1 && p.Members.Contains(who));
+
+    internal SimParty Invite(SimWorld from, SimWorld to)
+    {
+        var party = PartyOf(from) ?? _parties.Find(p => p.Owner == from);
+        if (party == null)
+            _parties.Add(party = new SimParty(++_partyIds, from));
+        _invitations.RemoveAll(i => i.Party == party && i.To == to);
+        _invitations.Add((party, from, to));
+        return party;
+    }
+
+    /// <summary>The invitation the character answers, which is then used up; nulls when there is none.</summary>
+    internal (SimParty? Party, SimWorld? From) TakeInvitation(SimWorld who, string? partyId)
+    {
+        var at = _invitations.FindIndex(i => i.To == who && i.Party.Owner.Listed && int.TryParse(partyId, out var id) && i.Party.Id == id);
+        if (at < 0)
+            return default;
+        var (party, from, _) = _invitations[at];
+        _invitations.RemoveAt(at);
+        return (party, from);
+    }
+
+    /// <summary>He joins another group: nobody can accept his own invitations any more.</summary>
+    internal void DropOwnEmpty(SimWorld who)
+    {
+        foreach (var party in _parties.Where(p => p.Owner == who && p.Members.Count == 1).ToList())
+            Drop(party);
+    }
+
+    internal void Drop(SimParty party)
+    {
+        _parties.Remove(party);
+        _invitations.RemoveAll(i => i.Party == party);
+    }
+
     /// <summary>Called on every change of who is where.</summary>
     internal void Count(SimRoom room)
     {

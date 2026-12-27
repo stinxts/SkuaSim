@@ -89,14 +89,23 @@ public sealed partial class SimClock
     /// <summary>The script has ended: pending flows are cancelled and new ones run outside the turn order.</summary>
     public void EndFlows()
     {
+        List<Thread> threads;
         lock (_gate)
         {
+            threads = [.. _flowThreads];
             _flowsEnded = true;
             _pendingFlows.Clear();
             _turn = null;
             Monitor.PulseAll(_gate);
         }
+        // What a cancelled task still lets go of (a mutex, a file) must be free before another account looks.
+        var until = DateTime.UtcNow.AddSeconds(FlowDetachRealSeconds);
+        foreach (var thread in threads)
+            if (until - DateTime.UtcNow is var left && left > TimeSpan.Zero)
+                thread.Join(left);
     }
+
+    private readonly List<Thread> _flowThreads = []; // several accounts only
 
     private bool _flowsEnded;
     /// <summary>Tasks the script's cleanup started that are at work, not waiting (under <see cref="_gate"/>).</summary>
@@ -182,7 +191,15 @@ public sealed partial class SimClock
             IsBackground = true,
             Name = $"SkuaSim {flow.Name}"
         };
-        thread.Start();
+        if (Timeline.Shared)
+            lock (_gate)
+            {
+                _flowThreads.RemoveAll(t => !t.IsAlive);
+                _flowThreads.Add(thread);
+                thread.Start();
+            }
+        else
+            thread.Start();
     }
 
     private void FlowThreadMain(ManagedFlow flow, Func<Task?> body, Action<Exception> fail, Action cancel, Action<Task?> done)
@@ -341,10 +358,22 @@ public sealed partial class SimClock
     /// Task.WaitAll/WaitAny on a script thread: let virtual time pass in 50 ms steps (running the flows being waited for)
     /// until <paramref name="done"/> or <paramref name="timeoutMs"/> of virtual time. Unmanaged threads just poll.
     /// </summary>
-    public bool PumpUntil(Func<bool> done, long timeoutMs)
+    public bool PumpUntil(Func<bool> done, long timeoutMs) => PumpUntil(done, timeoutMs, 50, "waiting for a background task");
+
+    public bool WaitForHandle(Func<bool> taken, long timeoutMs)
     {
-        const int step = 50;
-        var outer = IsMainThread ? Context?.Record.Enter(null, "waiting for a background task") : null;
+        if (!_flowsEnded)
+            return PumpUntil(taken, timeoutMs, SkuaSim.Runtime.SimSync.LookEveryMs, "waiting for another account or task");
+        // The script's cleanup: time stands still for it, so only a task of its own that is just ending can still let go.
+        for (var start = DateTime.UtcNow; !taken(); Thread.Sleep(5))
+            if ((DateTime.UtcNow - start).TotalSeconds > FlowDetachRealSeconds)
+                return false;
+        return true;
+    }
+
+    private bool PumpUntil(Func<bool> done, long timeoutMs, int step, string what)
+    {
+        var outer = IsMainThread ? Context?.Record.Enter(null, what) : null;
         try
         {
             return Pump(done, timeoutMs, step);
