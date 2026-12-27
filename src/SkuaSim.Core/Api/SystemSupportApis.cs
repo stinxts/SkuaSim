@@ -850,7 +850,7 @@ public sealed class AurasApi : ApiBase
         lock (World.Sync)
         {
             var now = Ctx.Clock.NowMs;
-            return _self ? World.SelfAuras.Active(now) : World.Target?.Auras.Active(now) ?? [];
+            return _self ? World.SelfAuras.Active(now) : World.Target?.Auras.SeenBy(Ctx.Account, now) ?? [];
         }
     }
 
@@ -897,12 +897,12 @@ public sealed class AurasApi : ApiBase
     public string GetMonsterAura(string monsterName)
     {
         lock (World.Sync)
-            return JsonConvert.SerializeObject(World.FindMonster(monsterName, currentCellOnly: false)?.Auras.Active(Ctx.Clock.NowMs).Select(ToAura).ToList() ?? []);
+            return JsonConvert.SerializeObject(World.FindMonster(monsterName, currentCellOnly: false)?.Auras.SeenBy(Ctx.Account, Ctx.Clock.NowMs).Select(ToAura).ToList() ?? []);
     }
     public string GetMonsterAura(int monID)
     {
         lock (World.Sync)
-            return JsonConvert.SerializeObject(World.FindMonster(null, monID, currentCellOnly: false)?.Auras.Active(Ctx.Clock.NowMs).Select(ToAura).ToList() ?? []);
+            return JsonConvert.SerializeObject(World.FindMonster(null, monID, currentCellOnly: false)?.Auras.SeenBy(Ctx.Account, Ctx.Clock.NowMs).Select(ToAura).ToList() ?? []);
     }
 }
 

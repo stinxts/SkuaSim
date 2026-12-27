@@ -32,6 +32,7 @@ public sealed partial class SimWorld
         public const long PlayerUpkeep = 1_000_000;
         public const long MonsterAttack = 2_000_000; // + MapID
         public const long MonsterEffect = 2_500_000; // + MapID, after the monster's attack
+        public const long PlayerEffect = 2_900_000; // + the caster's account: another player's buff or heal
         // The server's answer to an action (SimWorld.Latency.cs): before Skua's poll of the same millisecond, which already sees it.
         public const long ServerAnswer = 2_998_000;
         public const long PlayerSource = 3_000_000;  // + slot (0 = the auto attack timer, 5 = the class-level block)
@@ -171,6 +172,7 @@ public sealed partial class SimWorld
                 OnMonsterDeath(target);
                 return false;
             }
+            ShareDebuffs(slot, target);
             return true;
         }
     }
@@ -216,7 +218,11 @@ public sealed partial class SimWorld
 
         AddAggro(target);
         if (source.Expected <= 0)
+        {
+            if (IsOffensiveSkill(slot))
+                ShareDebuffs(slot, target);
             return true; // captured, and it never deals damage itself
+        }
 
         var targets = sentTo ?? TargetsOf(slot, target);
         SkillTargets[slot] += targets.Count;
@@ -233,7 +239,7 @@ public sealed partial class SimWorld
         foreach (var monster in targets)
         {
             var buff = OutsideBuff(slot, monster);
-            var avoided = _ctx.CombatRng.NextDouble() < source.AvoidChance - buff.Hit;
+            var avoided = _ctx.CombatRng.NextDouble() < source.AvoidChance - buff.Hit - (OthersDebuffs(monster) is { Dodge: < 0 and var dodge } ? Math.Min(source.DodgeChance, -dodge / 100) : 0);
             var isCrit = _ctx.CombatRng.NextDouble() < (source.CritChance > 0 ? source.CritChance + buff.CritChance : 0);
             var spread = CoreStatRatings.RangeFactor(WeaponRangePercent, _ctx.CombatRng.NextDouble());
             if (monster != target)
@@ -260,6 +266,7 @@ public sealed partial class SimWorld
                 if (slot > 0)
                     ApplyMeasuredDot(measured, monster);
             }
+            ApplyHitDot(measured, monster);
             if (BossMechanics.ProtectorFor(MapName, monster, Map?.Monsters) is { } protector)
             {
                 damage = 0;
@@ -278,6 +285,7 @@ public sealed partial class SimWorld
             _kpm.RecordHit(monster, damage, Now);
             monster.HP = Math.Max(0, monster.HP - damage);
             RecordHit(slot, monster, damage, isCrit);
+            ShareDebuffs(slot, monster);
             ApplyCombatSustain(damage, perSecondHeal: false);
         }
 
@@ -347,6 +355,7 @@ public sealed partial class SimWorld
             var targets = ChooseTargets(monster);
             var hitsMe = targets.Contains(this);
             var (avgDamage, interval) = MonsterAttackProfile(monster, note: hitsMe);
+            interval = SlowedInterval(monster, targets, interval);
             monster.NextAttackMs = Now + interval;
             foreach (var other in targets.Where(t => t != this))
                 other.Post("combat:monster:" + monster.Name, () => other.TakePostedAttack(monster), MonsterAttackKey(monster));

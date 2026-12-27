@@ -31,7 +31,18 @@ Facts with their evidence: [ROOM_RULES.md](ROOM_RULES.md).
 - Rooms have the captured player limit; a full room refuses the join with the server's text, the player stays.
 - Assumed and said in the report until a recording shows it: a player who died or left the cell before the kill gets nothing; a player who only
   stands in the cell is neither paid nor attacked; an area attack has no target limit; `aggroMon` works for the monsters it names in any cell.
-- Buffs and heals for other players come with stage 5 (effects); until then a party skill acts on its owner only and is reported.
+- Effects between players (stage 5, `Data/GameDataCatalog.SharedAuras.cs`, `World/SimWorld.PlayerEffects.cs`, Core test 128), one rule for every class:
+  - A buff for allies reaches the living players in the caster's cell, up to the skill's captured target count. Which aura and how often come from the packets of the casts, what it does from the
+    packets of those who got it, else from the skill's text. It counts for them like a consumable; the same aura from two players counts once (proven for auras on players).
+  - A debuff on a monster counts for everybody who fights it, never twice for its caster. Packets carry no stats of a monster, so its size is read from texts:
+    "Defense -10 %" per stack = 10 % more damage taken per stack. Supported by packets, not proven: with the same sampler weapon ArchPaladin's average auto attack is 473 and 479 without an aura on the
+    monster (icestormunder, trygve), 508 and 513 with `Commandment` in short fights, 725 in the long solo fight with `Broken Seal`; StoneCrusher's 202 without, 211 with `Bruised`, 299 in the long fight.
+    Rooms and monsters differ and the data does not tell the stacks. Its hits stay "weak" in the confidence.
+  - The game adds damage bonuses (`$cao` 1.2 > 1.4), so one from an ally, a potion or a monster is added to the class's captured own `$cao`: x (own + bonus) / own. A captured stat snapshot is simply the last
+    packet with that gear, so some hold timed auras; the most common value without the gear's part is taken, which matches the passives in the class texts. Timed damage buffs of the class are therefore not in
+    it (an ally's bonus is a little too strong while one runs). `$cmo` also holds the attributes' part, so the class's own magical bonus is not known apart: magical and physical bonuses keep the old rule.
+    Without a captured `$cao` the bonus counts in full (the report says so for allies).
+  - A captured heal of a friendly skill heals each player it reaches. Heals over time for allies, stuns and less crit chance of a monster have no usable source: reported, not simulated.
 
 ### 4. Random numbers
 Each account has its own streams, seeded from seed + account number + domain. Account 1 uses today's seeds. A room has its own drop
@@ -69,9 +80,13 @@ as `CoreBots.KillEscherion` does. "Same loop" uses the real choice, the same `Eq
 | Escherion, 4 accounts | 190-191 (rounds 1 and 2) | 273-275 | 207-211 (two seeds) |
 | Escherion, 1 account (Dragon of Time) | 88-107 | 203-205 | 135-136 |
 
-- Hydra stays about 19 % slow with the real loop, so the script is not the cause. Its players deal too little together: effects on allies and debuffs of one
-  player that help the others are not simulated. Measured on allies so far: `Shielded` (damage taken -50 points) and `Magnitude Mana` (mana cost -20 points).
-  Strongest candidate, not tested: ArchPaladin's `Commandment` (wiki: enemy defense -10 % per stack, up to 6, 10 s) raises everybody's damage in the game; here only his own.
+- Hydra was about 19 % slow with the real loop because effects between players were missing. With them (2026-12-27, not calibrated) it is about 30 % fast: 158-160 kills
+  against 98 before (seeds 42, 1, 2) and 118-124 in the game. Seed 42 without one of them: 124 without StoneCrusher's `Resonance` (haste and crit +30 points, seen in packets), 139 without ArchPaladin's
+  debuffs (`Commandment`, `Eminent`, `Divine`, the seals), 152 without `Shielded`, `Hymn of Light` and `Magnitude Mana`; only buffs 133, only debuffs 123. What makes the real group slower is open. The
+  Dragon of Time alone is too fast at Escherion as well (table), and four of the six are of that class.
+- Part of both was the DoT: where monsters die, the class's average DoT damage came with every hit at once. Since 2026-12-27 every hit leaves ticks that end with the monster
+  (`MeasuredClassDamage.HitDot`, Core test 129), sized by the solo sampler data only. Hydra 131 / 130 / 130 (seeds 42, 1, 2; 158 / 157 / 158 without it), Escherion alone 103 / 101 / 101 (seeds 1, 2, 3; 136 / 135 / 133),
+  against 118-124 and 88-107 in the game. Escherion with 4 accounts was not measured again.
 - Escherion casts `Inverted` on the player (4 s, about every 22 s, seen 1,027 times): crit chance +0.25, crit multiplier -3.0, so for most classes a crit
   heals him. Wiki and captured `StatChanges` agree. Simulated since 2026-12-26 (Core test 127).
 - It does not explain the difference: fights of 4-9 s end before the first cast, in the game too (18,741 deaths, 26 casts on the collectors' characters). Kills are the same with

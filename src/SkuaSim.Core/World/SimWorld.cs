@@ -62,8 +62,12 @@ public sealed class SimMonster
         public long UntilMs { get; set; } = -1;
         public long Chain { get; set; }
 
+        /// <summary>The damage of the coming rounds, the next one first (<see cref="MeasuredClassDamage.HitDot"/>).</summary>
+        public List<double> Coming { get; } = [];
+
         public void Clear()
         {
+            Coming.Clear();
             UntilMs = -1;
             Chain++;
         }
@@ -2766,6 +2770,7 @@ public sealed partial class SimWorld
                 SkillsRefusedForMana = SkillsRefusedForMana,
                 ConsumablesUsed = ConsumablesUsed,
                 MonsterEffects = MonsterEffects,
+                PlayerEffects = PlayerEffects,
                 RestRequests = RestRequests,
                 RestCallsIgnored = RestCallsIgnored,
                 AuraTicks = AuraTicks,
@@ -2872,6 +2877,8 @@ public sealed class WorldSnapshot
     public IReadOnlyList<ConsumableUse> ConsumablesUsed { get; init; } = [];
     /// <summary>The auras monsters put on the player, in the order of the first one.</summary>
     public IReadOnlyList<MonsterEffectUse> MonsterEffects { get; init; } = [];
+    /// <summary>The buffs and heals the player got from other accounts and his debuffs that count for them, in the order of the first one.</summary>
+    public IReadOnlyList<PlayerEffectUse> PlayerEffects { get; init; } = [];
     /// <summary>Rest requests sent and Rest calls the client ignored (in combat, or within 2 s of the last request).</summary>
     public long RestRequests { get; init; }
     public long RestCallsIgnored { get; init; }

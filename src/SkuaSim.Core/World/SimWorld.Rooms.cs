@@ -197,7 +197,9 @@ public sealed partial class SimWorld
     {
         if (_ctx.Scenario.Player.Invulnerable)
             return;
-        ApplyMonsterRetaliationDamage(monster, avgDamage, MonsterMissChance(monster));
+        var debuffs = OthersDebuffs(monster);
+        ApplyMonsterRetaliationDamage(monster, debuffs is { } d ? (int)Math.Round(avgDamage * d.OutFactor) : avgDamage,
+            debuffs is { Hit: < 0 and var hit } ? Math.Min(1, MonsterMissChance(monster) - hit / 100) : MonsterMissChance(monster));
         if (Health <= 0)
             OnPlayerDeath(monster);
     }
@@ -276,10 +278,10 @@ public sealed partial class SimWorld
         Record.Add(new RunEvent(RunEventKind.Respawn) { Target = monster.Name, TargetId = monster.MapID, Cell = monster.Cell });
     }
 
-    /// <summary>A party skill or a buff for allies was used with others in the room.</summary>
+    /// <summary>A part of a skill for allies that is not an aura or a captured heal was used with others in the room.</summary>
     private void NotePartyEffect()
     {
         if (Room is { Shared: true } room && room.Others(this).Any())
-            _ctx.Rooms.Assume("party-effects", "Buffs, heals and auras for other players act on their owner only, and a debuff on a monster only raises the damage of who put it there.");
+            _ctx.Rooms.Assume("party-effects", "Heals over time for other players, and what takes an aura off them, act on their owner only: no source gives their size.");
     }
 }

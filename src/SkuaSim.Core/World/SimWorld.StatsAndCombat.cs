@@ -135,6 +135,7 @@ public sealed partial class SimWorld
         Skills = CombatProfile.Skills.ToArray();
         ShowItemSlot();
         RefreshClassPassives();
+        NoteHeldDebuffs();
         ReportInventedArchetype(className, CombatProfile);
         NoteClassBasis(className);
         if (CombatProfile.CapturedDataFromClone is { } cloneName)

@@ -39,6 +39,10 @@ if (args.Length >= 2 && args[0] == ConsumableTests.ChildArg)
 if (args.Length >= 2 && args[0] == MonsterEffectTests.ChildArg)
     return MonsterEffectTests.RunChild(installation, args[1]);
 
+// Child-process mode used by the determinism test of the effects between players.
+if (args.Length >= 2 && args[0] == PlayerEffectTests.ChildArg)
+    return PlayerEffectTests.RunChild(installation, args[1]);
+
 // The tests compare with report texts, which are in English on every PC (tests 116 and 124 set other languages themselves).
 System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 return CoreTests.RunAll(installation);
@@ -179,6 +183,18 @@ internal static class CoreTests
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "monstereffects") // the effects of monsters on the player only (127)
             {
                 MonsterEffectTests.Run(installation, tempDir);
+                return 0;
+            }
+
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "playereffects") // the effects between players only (128)
+            {
+                PlayerEffectTests.Run(installation, tempDir);
+                return 0;
+            }
+
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "hitdot") // the DoT of phases with kills only (129)
+            {
+                HitDotTests.Run(installation, tempDir);
                 return 0;
             }
 
@@ -378,6 +394,8 @@ internal static class CoreTests
             LiveFileTests.Run(runner, tempDir);
             ArmyTests.Run(installation, tempDir);
             MonsterEffectTests.Run(installation, tempDir);
+            PlayerEffectTests.Run(installation, tempDir);
+            HitDotTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");

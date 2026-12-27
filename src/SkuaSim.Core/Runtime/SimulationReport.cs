@@ -293,6 +293,16 @@ public sealed partial class SimulationReport
             sb.AppendLine();
         }
 
+        if (FinalState.PlayerEffects.Count > 0)
+        {
+            sb.AppendLine("## Effects Between Players");
+            sb.AppendLine("| From | Effect | On | Times | Simulated effect | Not known, not simulated |");
+            sb.AppendLine("|---|---|---|---|---|---|");
+            foreach (var effect in FinalState.PlayerEffects)
+                sb.AppendLine($"| {effect.From} | {effect.Effect} | {effect.On} | {effect.Times:N0} | {(effect.Does.Length > 0 ? effect.Does : "none")} | {(effect.Unknown.Length > 0 ? effect.Unknown : "-")} |");
+            sb.AppendLine();
+        }
+
         if (MissingUnlockItems.Count > 0)
         {
             sb.AppendLine("## Paths That Depend on Items the Character Does Not Own");

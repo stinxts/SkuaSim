@@ -203,7 +203,7 @@ public sealed partial class SimWorld
 
     // ---------------------------------------------------------------- effect on the fight
 
-    /// <summary>A stat's total from the player's active consumables and monster effects, in percent points; 0 without any.</summary>
+    /// <summary>A stat's total from the player's active consumables, monster effects and other players' auras, in percent points; 0 without any.</summary>
     private double OutsidePercent(string stat) => SelfAuras.AnyOutside(Now) ? SelfAuras.StatPercent(stat, Now, outside: true) : 0;
 
     /// <summary>Haste a captured class gets on top of its measured one.</summary>
@@ -221,16 +221,19 @@ public sealed partial class SimWorld
     private ItemBuff OutsideBuff(int slot, SimMonster? monster)
     {
         var onMonster = monster != null && monster.Auras.AnyOutside(Now);
-        if (!onMonster && CombatProfile?.Attributes == null && !SelfAuras.AnyOutside(Now))
+        var others = OthersDebuffs(monster);
+        if (!onMonster && others == null && CombatProfile?.Attributes == null && !SelfAuras.AnyOutside(Now))
             return ItemBuff.None;
         var profile = CombatProfile!;
         var physical = PhysicalShare(slot);
-        var dealt = OutsidePercent(SpecStat.DamageOut) + physical * OutsidePercent(SpecStat.PhysicalDamageOut) + (1 - physical) * OutsidePercent(SpecStat.MagicalDamageOut);
+        // The game adds all-damage bonuses to the class's own ($cao 1.2 to 1.4), and its measured hits hold that one. $cmo also carries the attributes, so what the class adds to magical (or physical) damage
+        // itself is not known apart: those bonuses count as if it had none.
+        var dealt = OutsidePercent(SpecStat.DamageOut) / Math.Max(0.1, profile.OwnDamageOut ?? 1) + physical * OutsidePercent(SpecStat.PhysicalDamageOut) + (1 - physical) * OutsidePercent(SpecStat.MagicalDamageOut);
         var taken = onMonster ? monster!.Auras.StatPercent(SpecStat.DamageIn, Now, outside: true) : 0;
         var critShift = MonsterEffectPercent(SpecStat.CritDamage) / 100.0;
         var critDamage = OutsidePercent(SpecStat.CritDamage) / 100.0 - critShift;
         var multiplier = Math.Max(1.0, profile.Stats.CriticalMultiplier);
-        return new(Math.Max(0, 1 + dealt / 100.0) * Math.Max(0, 1 + taken / 100.0) * AttributePower(slot),
+        return new(Math.Max(0, 1 + dealt / 100.0) * Math.Max(0, 1 + taken / 100.0) * (others?.TakenFactor(physical) ?? 1) * AttributePower(slot),
             (profile.Attributes?.CritMultiplierRatio ?? 1) * Math.Max(1, multiplier + critDamage) / multiplier,
             OutsidePercent(SpecStat.Crit) / 100.0 + (profile.Attributes?.CritGain ?? 0),
             (OutsidePercent(SpecStat.Hit) - MonsterEffectPercent(SpecStat.Hit)) / 100.0 + (profile.Attributes?.HitGain ?? 0) - MonsterMissGain, critShift);

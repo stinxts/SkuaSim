@@ -104,6 +104,8 @@ public sealed class ComputedCombatProfile
     public MeasuredClassDefense? Defense { get; init; }
     /// <summary>True when <see cref="DamageReduction"/> was captured with the class passives on, so they must not count again.</summary>
     public bool ReductionIncludesPassives { get; init; }
+    /// <summary>The character's all-damage multiplier (<c>$cao</c>) without buffs: the class's captured one and the worn cape's; null when it was not captured.</summary>
+    public double? OwnDamageOut { get; init; }
     /// <summary>HP per captured Health Vamp proc; 0 without the proc on the weapon.</summary>
     public double HealthVampHeal { get; init; }
     public required double IncomingDamageMultiplier { get; init; }
@@ -190,6 +192,9 @@ public static class StatEngine
 
     /// <summary>What a cape enhancement adds to the share of damage taken (Penitence −25 %, Avarice +35 %), also as the server sends it.</summary>
     internal static double CapeDamageTaken(int pattern) => pattern switch { 29 => -0.25, 12 => 0.35, _ => 0 };
+
+    /// <summary>What a cape enhancement adds to the character's all-damage multiplier (Vainglory +15 %), also as the server sends it (<c>$cao</c>).</summary>
+    internal static double CapeDamageDone(int pattern) => pattern == 24 ? 0.15 : 0;
 
     /// <summary>What a weapon with Lacerate (proc 7) does to the monsters' attacks: their hit chance, and their haste as less damage.</summary>
     internal const double LacerateDodge = 0.10, LacerateDamageTaken = 1.0 / 1.10;
@@ -581,6 +586,7 @@ public static class StatEngine
             DamageReduction = totalDr,
             ReductionIncludesPassives = restingTaken != null || defense?.DamageTaken != null,
             Defense = defense,
+            OwnDamageOut = MeasuredClassDamage.RestingDamageDone(classData, rank) + CapeDamageDone(cape?.EnhancementLevel > 0 ? cape.EnhancementPatternID : 0),
             HealthVampHeal = healthVampHeal,
             IncomingDamageMultiplier = incomingDamageMultiplier,
             StatModel = CoreStatRatings.ToStatModel(category.Category),

@@ -12,6 +12,60 @@ public sealed partial class MeasuredClassDamage
     public sealed record Proc(string Id, double PerHit, Slot? Damage);
 
     /// <summary>
+    /// The DoT where monsters die. Every landed hit leaves <paramref name="PerHit"/> damage on its monster, in <paramref name="Ticks"/> equal ticks, one per round of 2 s; ticks of several hits add up, so
+    /// the DoT builds up until as many hits run out as come in (the stacks), and what is left when the monster dies is lost.
+    /// <para>
+    /// The size comes from the phase itself: its DoT damage per landed hit divided by the share of the ticks that its own fights lived to see (<see cref="Delivered"/>). The fight without kills
+    /// loses nothing, so its DoT damage per hit is the same number, measured apart. In the sampler data of 2026-12-24 (31 classes whose DoT is over 10 % of the damage against the dummy, 133 phases)
+    /// the two agree with a median ratio of 0.75, though the share alone runs from 0.03 to 0.98. That number is also the limit: ticks that would need more came earlier than the rule says, and that rest
+    /// (<paramref name="Rest"/>, a share of the phase's DoT damage) stays with the hits.
+    /// </para>
+    /// Assumed: every damaging hit of the class leaves the same (the ticks do not name their skill), and all its DoTs last as long as the longest one.
+    /// A hit on a protected monster leaves ticks too: they deal nothing while its protector lives, and hurt it if the protector dies before they run out.
+    /// </summary>
+    public sealed record HitDot(double PerHit, int Ticks, double Rest, bool DurationKnown)
+    {
+        internal static HitDot? Find(CapturedClassProfile captured, List<(CapturedSkillCombat Combat, double Power)> set, List<(CapturedSkillCombat Combat, double Power)> killFree,
+            IReadOnlyList<Slot?> slots, double characterPower)
+        {
+            // On every target, as the ticks are counted.
+            double PerLanded(List<(CapturedSkillCombat Combat, double Power)> of) =>
+                of.Sum(c => c.Combat.DotTicks.Sum / c.Power) * characterPower /
+                Math.Max(1, of.Sum(c => Enumerable.Range(0, Slots).Where(i => slots[i] is { Expected: > 0 }).Sum(i => c.Combat.ByActRef.GetValueOrDefault(Ref(i)) is { } s ? Landed(s) : 0)));
+            var duration = MeasuredDot.CapturedDurationMs(captured);
+            var ticks = Math.Max(1, (duration > 0 ? duration : MeasuredDot.AssumedDurationMs) / MeasuredDot.RoundMs);
+            var lengths = new SortedDictionary<int, long>();
+            foreach (var (bin, fights) in set.SelectMany(c => c.Combat.Fights?.DurationHistogram ?? []))
+                lengths[bin] = lengths.GetValueOrDefault(bin) + fights;
+            var measured = PerLanded(set);
+            var full = PerLanded(killFree.Where(c => WithoutKills(c.Combat)).ToList());
+            var delivered = Delivered(lengths, ticks);
+            if (delivered <= 0 || measured <= 0 || full <= 0)
+                return null;
+            var perHit = Math.Min(measured / delivered, full);
+            return new(perHit, ticks, Math.Max(0, 1 - perHit * delivered / measured), duration > 0);
+        }
+
+        /// <summary>
+        /// The share of the ticks that come before the monster dies, over the fights of a phase (length bin of the Collector and how many): hits come evenly over a fight, and the rounds count
+        /// from its first one, as in the simulator.
+        /// </summary>
+        public static double Delivered(IReadOnlyDictionary<int, long> fights, int ticks)
+        {
+            double came = 0, all = 0;
+            foreach (var (bin, count) in fights)
+            {
+                var length = bin + (bin < 10_000 ? 125 : bin < 60_000 ? 500 : 5000); // the middle of the bin
+                var last = length / MeasuredDot.RoundMs;
+                for (var round = 0; round <= last; round++) // the hits of one round see the same ticks
+                    came += count * (double)Math.Min(MeasuredDot.RoundMs, length - round * MeasuredDot.RoundMs) * Math.Min(ticks, last - round) / ticks;
+                all += count * (double)length;
+            }
+            return all > 0 ? came / all : 0;
+        }
+    }
+
+    /// <summary>
     /// The class's DoT ticks on a monster. In the 2026-12-13 data (42 classes with ticks) the rate gathers around 5, 10 and 15
     /// ticks per 10 seconds: one tick every 2 seconds for each DoT that is on. A round is those 2 seconds.
     /// Ticks name neither their skill nor their aura when several auras are on, so all DoTs of the class run as one, put on and
@@ -24,6 +78,13 @@ public sealed partial class MeasuredClassDamage
         /// <summary>SkuaSim's own duration for a DoT whose aura could not be told apart (reported): the usual one of the captured ones.</summary>
         public const int AssumedDurationMs = 8000;
 
+        /// <summary>An aura that was alone on the monster when a tick came is a DoT of the class: the longest captured duration of them; 0 without any.</summary>
+        internal static int CapturedDurationMs(CapturedClassProfile captured) => (captured.SkillCombat?.DotTicksByAura ?? [])
+            .Where(kv => kv.Value.Ticks > 0)
+            .Select(kv => captured.Auras.GetValueOrDefault(kv.Key) ?? captured.Auras.Values.FirstOrDefault(a => a.Name == kv.Key))
+            .Where(a => a is { TargetScope: "monster", DurationSeconds: > 0 })
+            .Select(a => a!.DurationSeconds * 1000).DefaultIfEmpty(0).Max();
+
         /// <summary>
         /// The rate needs buckets whose time is known and in which no monster died: the fitting ones, else any gear of the class.
         /// Null when there are none.
@@ -31,13 +92,7 @@ public sealed partial class MeasuredClassDamage
         internal static MeasuredDot? Find(CapturedClassProfile captured, List<(CapturedSkillCombat Combat, double Power)> set,
             List<(CapturedSkillCombat Combat, double Power)> all, double characterPower)
         {
-            // An aura that was alone on the monster when a tick came is a DoT of the class; its captured duration counts.
-            var duration = (captured.SkillCombat?.DotTicksByAura ?? [])
-                .Where(kv => kv.Value.Ticks > 0)
-                .Select(kv => captured.Auras.GetValueOrDefault(kv.Key) ?? captured.Auras.Values.FirstOrDefault(a => a.Name == kv.Key))
-                .Where(a => a is { TargetScope: "monster", DurationSeconds: > 0 })
-                .Select(a => a!.DurationSeconds * 1000).DefaultIfEmpty(0).Max();
-
+            var duration = CapturedDurationMs(captured);
             var timed = set.Where(c => WithoutKills(c.Combat) && WindowsCoverBucket(c.Combat)).ToList();
             if (timed.Sum(c => c.Combat.Fights!.Windows) < MinHasteWindows)
                 timed = all.Where(c => WithoutKills(c.Combat) && WindowsCoverBucket(c.Combat)).ToList();
