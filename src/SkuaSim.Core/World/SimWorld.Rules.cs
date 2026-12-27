@@ -243,7 +243,7 @@ public sealed partial class SimWorld
     {
         var self = check.AuraTarget.Equals("self", StringComparison.OrdinalIgnoreCase);
         float stacks = self ? SelfAuras.Stacks(check.AuraName, Now)
-            : check.AuraTarget.Equals("target", StringComparison.OrdinalIgnoreCase) && Target != null ? Target.Auras.Stacks(check.AuraName, Now)
+            : check.AuraTarget.Equals("target", StringComparison.OrdinalIgnoreCase) && Target != null ? Target.Auras.SeenBy(Account, Now).FirstOrDefault(a => Eq(a.Name, check.AuraName?.Trim()))?.Stacks ?? 0
             : 0;
         if (!SpecCanApplyAura(check.AuraName))
         {

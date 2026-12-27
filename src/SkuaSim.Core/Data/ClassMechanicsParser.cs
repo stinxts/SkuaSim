@@ -108,7 +108,7 @@ public static partial class ClassMechanicsParser
         ("damage", SpecStat.DamageOut), ("overall damage", SpecStat.DamageOut), ("all outgoing damage", SpecStat.DamageOut),
         ("damage taken", SpecStat.DamageIn), ("incoming damage", SpecStat.DamageIn), ("all incoming damage", SpecStat.DamageIn), ("all damage taken", SpecStat.DamageIn),
         ("damage received", SpecStat.DamageIn),
-        ("damage resistance", SpecStat.AllResist), ("all resistance", SpecStat.AllResist), ("all resistances", SpecStat.AllResist),
+        ("damage resistance", SpecStat.AllResist), ("defense", SpecStat.AllResist), ("all resistance", SpecStat.AllResist), ("all resistances", SpecStat.AllResist),
         ("physical resistance", SpecStat.PhysicalResist), ("physical damage resistance", SpecStat.PhysicalResist),
         ("magical resistance", SpecStat.MagicalResist), ("magic resistance", SpecStat.MagicalResist),
         ("magical damage resistance", SpecStat.MagicalResist),
@@ -145,7 +145,7 @@ public static partial class ClassMechanicsParser
 
     private const string Who =
         @"(?<who>your\s+own\s+|the\s+caster'?s\s+|caster'?s\s+|your\s+target'?s\s+|the\s+target'?s\s+|target'?s\s+|the\s+enemy'?s\s+|enemy\s+|the\s+enemies'\s+|enemies'\s+|" +
-        @"your\s+(?:opponent|foe)'?s\s+|the\s+(?:opponent|foe)'?s\s+|their\s+|its\s+|your\s+allies'\s+|all\s+allies'\s+|allies'\s+|your\s+)";
+        @"(?:(?:your|the)\s+)?(?:opponent|foe)'?s\s+|their\s+|its\s+|(?:you\s+and\s+)?(?:all\s+)?your\s+allies'\s+|all\s+allies'\s+|allies'\s+|your\s+)";
 
     private const string Tail =
         @"(?<tail>(?:\s+(?:for\s+\d+(?:\.\d+)?\s+seconds?|per\s+stack|for\s+each\s+stack|for\s+you\s+and\s+(?:all\s+)?(?:your\s+)?allies|" +
@@ -162,7 +162,7 @@ public static partial class ClassMechanicsParser
 
     private static readonly Regex StatVerb = new(
         @"^(?:also\s+)?(?:which\s+|that\s+)?(?<verb>increas(?:e|es|ing)|rais(?:e|es|ing)|boost(?:s|ing)?|improv(?:e|es|ing)|reduc(?:e|es|ing)|decreas(?:e|es|ing)|lower(?:s|ing)?)\s+" +
-        Who + "?" + StatList + @"\s+by\s+-?" + Num + "%" + Tail + "$", Rx);
+        Who + "?" + StatList + By + Tail + "$", Rx);
 
     private static readonly Regex StatPassive = new(
         "^" + Who + "?" + StatList + @"\s+(?:(?:is|are)\s+)?(?<verb>increased|reduced|decreased|lowered|raised|boosted|improved)\s+(?:by\s+)?" + Num + "%" + Tail + "$", Rx);
@@ -192,7 +192,7 @@ public static partial class ClassMechanicsParser
         @"\s+(?:for|over|that\s+lasts(?:\s+for)?|lasting(?:\s+for)?)\s+" + Dur + @"\s+seconds?|\s+(?:to|on)\s+" + To + ")*$", Rx);
 
     /// <summary>A stat change whose verb is carried over from the clause before ("…by 10% and Crit Damage by 15%").</summary>
-    private static readonly Regex StatElided = new("^" + Who + "?" + StatList + @"\s+by\s+" + Num + "%" + Tail + "$", Rx);
+    private static readonly Regex StatElided = new("^" + Who + "?" + StatList + By + Tail + "$", Rx);
 
     /// <summary>"Physical and Magical Resistance" = "Physical Resistance and Magical Resistance" (classification only; quotes keep the text).</summary>
     private static readonly Regex SharedHead = new(@"\b(physical|magical|magic)\s+and\s+(physical|magical|magic)\s+(resistance|damage)\b", Rx);
@@ -734,6 +734,7 @@ public static partial class ClassMechanicsParser
             AuraDraft? current = null;
             string? lastTarget = null;
             var lastSign = 0;
+            var listStart = 0; // the first stat of the verb that is being read
             var merged = false;
 
             AuraDraft NewDraft(string name, string? target, bool named)
@@ -776,6 +777,12 @@ public static partial class ClassMechanicsParser
                             d.Duration ??= ctx.M(sec, "s");
                             d.Flags.Remove(FlagPermanent); // a timed effect of a passive is triggered, not always on
                         }
+                        // "reducing A by 5%, and B by 10% per stack": one list of one aura, so its end counts for all of it.
+                        if (st is { Elided: true, PerStack: true })
+                            for (var i = Math.Min(listStart, d.Mods.Count); i < d.Mods.Count; i++)
+                                d.Mods[i] = d.Mods[i] with { PerStack = true };
+                        else if (!st.Elided)
+                            listStart = d.Mods.Count;
                         foreach (var (stat, value) in st.Mods)
                             d.Mods.Add(new StatMod { Stat = stat, Amount = ctx.M(st.Elided ? lastSign * value : value, "%"), PerStack = st.PerStack });
                         if (!st.Elided && st.Mods.Count > 0) lastSign = Math.Sign(st.Mods[0].Value);

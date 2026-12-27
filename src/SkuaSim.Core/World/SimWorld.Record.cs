@@ -256,7 +256,7 @@ public sealed partial class SimWorld
     /// <summary>The player's damage, after it was taken off the monster. <paramref name="slot"/> -1: an effect, named by <paramref name="effect"/>.</summary>
     private void RecordHit(int slot, SimMonster monster, int damage, bool crit, string? effect = null)
     {
-        RestsOn.Add(ConfidencePart.DamageDealt, _classBasis, damage);
+        RestsOn.Add(ConfidencePart.DamageDealt, HitBasis(monster), damage);
         if ((monster.HitBy & 1 << Account) == 0)
         {
             monster.HitBy |= 1 << Account;
@@ -288,10 +288,12 @@ public sealed partial class SimWorld
 
     /// <summary><see cref="AuraState.Apply"/> with its event.</summary>
     private (AuraInstance Aura, bool IsNew) PutAura(AuraState on, string name, long? durationMs, int? maxStacks, int stacks,
-        IReadOnlyList<Data.StatMod> statMods, string source, bool permanent = false, string? consumable = null, bool persist = false, int? caster = null)
+        IReadOnlyList<Data.StatMod> statMods, string source, bool permanent = false, string? consumable = null, bool persist = false, int? caster = null, AuraShare share = AuraShare.None)
     {
-        var before = on.Stacks(name, Now, caster ?? Account);
-        var put = on.Apply(name, Now, durationMs, maxStacks, stacks, statMods, source, permanent, consumable, persist, caster ?? Account);
+        var before = on.Find(name, Now, caster ?? Account, share)?.Stacks ?? 0;
+        var put = on.Apply(name, Now, durationMs, maxStacks, stacks, statMods, source, permanent, consumable, persist, caster ?? Account, share);
+        if (share == AuraShare.None && caster == null && ReferenceEquals(on, SelfAuras) && on.RemoveFromAllies(name))
+            Record.AurasRemoved(on);
         var monster = ReferenceEquals(on, SelfAuras) ? null : Map?.Monsters.FirstOrDefault(m => ReferenceEquals(m.Auras, on));
         Record.AuraOn(on, put.Aura, put.IsNew, before, monster?.Name ?? RunEvent.Player, monster?.MapID ?? 0);
         return put;

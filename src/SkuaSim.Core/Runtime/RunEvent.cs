@@ -75,7 +75,7 @@ public struct RunEvent
             RunEventKind.Miss => $"{Source} misses {Target}{(SkillName != null ? $" with {skill}" : "")}",
             RunEventKind.Heal => $"{Target} heals {amount}{why}{left}",
             RunEventKind.HpCost => $"{Source} pays {amount} HP for {skill}{left}",
-            RunEventKind.AuraOn => $"aura '{SkillName}' on {Target}{(Quantity > 1 ? $" x{Quantity}" : "")}",
+            RunEventKind.AuraOn => $"aura '{SkillName}' on {Target}{(Quantity > 1 ? $" x{Quantity}" : "")}{why}",
             RunEventKind.AuraOff => $"aura '{SkillName}' off {Target}{why}",
             RunEventKind.MonsterDeath => $"{Target} dies{(Cell != null ? $" in {Cell}" : "")}",
             RunEventKind.Respawn => $"{Target} respawns{(Cell != null ? $" in {Cell}" : "")}",

@@ -36,6 +36,9 @@ public sealed partial class MeasuredClassDamage
     {
         public double Expected => (1 - AvoidChance) * (HitMean * (1 - CritChance) + CritMean * CritChance);
 
+        /// <summary>The part of <see cref="AvoidChance"/> the monster dodges; the rest are misses.</summary>
+        public double DodgeChance { get; init; }
+
         /// <summary>How the hits build up at the start of a fight and differ later; null when nothing was seen beyond the weapon's range.</summary>
         public HitVariation? Variation { get; init; }
 
@@ -508,7 +511,7 @@ public sealed partial class MeasuredClassDamage
     private static Slot? Measure(IEnumerable<(int Tier, CapturedSkillCombat Combat, DamagePower Power)> set, string actRef,
         DamagePower character, Func<DamagePower, double> powerOf, double critMultiplier, int minUses = MinSlotUses)
     {
-        long uses = 0, hits = 0, crits = 0, avoided = 0;
+        long uses = 0, hits = 0, crits = 0, avoided = 0, dodged = 0;
         double hitSum = 0, critSum = 0;
         foreach (var (_, combat, power) in set)
         {
@@ -519,6 +522,7 @@ public sealed partial class MeasuredClassDamage
             hits += s.Hits;
             crits += s.Crits;
             avoided += s.Misses + s.Dodges;
+            dodged += s.Dodges;
             hitSum += s.HitDamageSum / unit;
             critSum += s.CritDamageSum / unit;
         }
@@ -530,7 +534,7 @@ public sealed partial class MeasuredClassDamage
         var hit = hits > 0 ? hitSum / hits : critSum / crits / critMultiplier;
         var crit = crits > 0 ? critSum / crits : hit * critMultiplier;
         var characterPower = powerOf(character);
-        return new Slot(hit * characterPower, crit * characterPower, crits / (double)landed, avoided / (double)(landed + avoided), uses, true);
+        return new Slot(hit * characterPower, crit * characterPower, crits / (double)landed, avoided / (double)(landed + avoided), uses, true) { DodgeChance = dodged / (double)(landed + avoided) };
     }
 
     /// <summary>An uncaptured slot: its sAct damage coefficient times what the class's measured skills deal per coefficient.</summary>

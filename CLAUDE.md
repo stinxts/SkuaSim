@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|coverage|livefile|army|rooms|meeting|monstereffects|samplerclients runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|coverage|livefile|army|rooms|meeting|monstereffects|playereffects|samplerclients runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -84,6 +84,8 @@ dotnet run --project src\SkuaSim.UI
   - Consumables: `Data/UsableItems.cs` (what an item does, by rules, never a list of names) and `World/SimWorld.Consumables.cs` (slot 5). An unknown effect is reported, never guessed.
   - Effects of monsters on players: `Data/GameDataCatalog.MonsterEffects.cs` (one rule over captured auras and stat changes, never a name) and `World/SimWorld.MonsterEffects.cs` (own event chain, first cast one interval
     after the fight starts; unknown effects are shown and reported). Core test 127. No monster of the sampler rooms has one, so `class-accuracy` must stay identical.
+  - Effects between players (several accounts only): `Data/GameDataCatalog.SharedAuras.cs` (which aura a skill gives allies or a monster, from captured pairings, stat changes and texts, never a name) and
+    `World/SimWorld.PlayerEffects.cs` (buffs and heals through `Post`, debuffs as `AuraShare.ForOthers` copies, rolls on `AllyRng`). Own averages already hold own auras: never count one twice. Core test 128.
   - `Scenarios/` — scenario JSON model + real AQW boost-gear and enhancement-unlock catalogs.
 - `src/SkuaSim.Cli`, `src/SkuaSim.UI` (Avalonia 12 + CommunityToolkit.Mvvm) — thin front-ends over Core.
 - `tools/skua/` — Skua scripts the user runs in Skua/VibeSkua (`SkuaSim_Diagnostic.cs`, `SkuaSim_SkillRange.cs` measures each skill's real range); `docs/` — bug report template, tester guide.

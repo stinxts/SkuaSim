@@ -143,10 +143,11 @@ public sealed partial class SimWorld
         else
             pct += (OutsidePercent(SpecStat.PhysicalDamageOut) + OutsidePercent(SpecStat.MagicalDamageOut)) / 2;
         var taken = target != null ? StatPercentOf(target.Auras, SpecStat.DamageIn) : 0;
+        var others = OthersDebuffs(target)?.TakenFactor(kind == ClassDamageKind.Physical ? 1 : kind == ClassDamageKind.Magic ? 0 : 0.5) ?? 1;
         if (pct == 0 && taken == 0)
-            return 1.0;
+            return others;
         ReportBelowDisplayCap("all-out", 1 + pct / 100.0, CoreStatRatings.DisplayAllOutFloor, "all-out damage", "0.1 all-out floor");
-        return Math.Max(0, 1 + pct / 100.0) * Math.Max(0, 1 + taken / 100.0);
+        return Math.Max(0, 1 + pct / 100.0) * Math.Max(0, 1 + taken / 100.0) * others;
     }
 
     /// <summary>An uncaptured class deals a fixed DPS however fast it attacks: haste from outside (consumables, monsters) changes it.</summary>
@@ -161,6 +162,7 @@ public sealed partial class SimWorld
     /// <summary>Runs the spec effects of a skill that has just fired (after its hit).</summary>
     private void OnSkillFired(int slot, SimMonster target)
     {
+        ShareWithAllies(slot);
         FollowAreaRemoval(slot); // after the hits: the skill that starts or ends it still hits as before
         if (SpecForSlot(slot) is not { } skill || skill.Effects.Count == 0)
             return;
@@ -291,7 +293,9 @@ public sealed partial class SimWorld
     private void ApplyAuraEffect(ApplyAura a, EffectContext ctx)
     {
         var name = a.Name.Length > 0 ? a.Name : ctx.SkillName;
-        if (AurasFor(a.Target, ctx) is not { } on)
+        if (a.Target is SpecTarget.Party or SpecTarget.Allies)
+            ShareSpecAura(a, name);
+        if ((a.Target == SpecTarget.Party ? SelfAuras : a.Target == SpecTarget.Allies ? null : AurasFor(a.Target, ctx)) is not { } on)
             return;
         var duration = Ms(a.Duration);
         if (duration == null)
@@ -300,7 +304,7 @@ public sealed partial class SimWorld
             ReportUnknown(ctx, $"aura '{name}'", "its max stacks (it keeps 1 stack)");
         var stacks = a.StacksPerApplication?.Value is { } s ? Math.Max(1, (int)Math.Round(s)) : 1;
         var (aura, isNew) = PutAura(on, name, duration, a.MaxStacks?.Value is { } max ? (int)max : null, stacks, a.StatMods,
-            $"class '{ctx.ClassName}'/skill '{ctx.SkillName}'");
+            $"class '{ctx.ClassName}'/skill '{ctx.SkillName}'", share: !ReferenceEquals(on, SelfAuras) && Shared.Captured != null ? AuraShare.OwnOnly : AuraShare.None);
         foreach (var mod in a.StatMods.Where(m => !SimulatedStats.Contains(m.Stat)))
             Trace.Synthesize($"aura-stat:{mod.Stat}",
                 $"Aura '{name}' ({aura.Source}) changes '{mod.Stat}', which the simulator does not apply yet.");

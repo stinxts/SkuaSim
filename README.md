@@ -388,6 +388,12 @@ their measured time: stat changes (a mana cost of 51 times its size when silence
 action while stunned or turned to stone. `Bot.Self.Auras` and `ExtensionPacketReceived` show them. An effect whose meaning was never measured is there
 too, but changes nothing: the report's `Effects of Monsters on the Player` section lists the uses and what is not known.
 
+### Effects between players
+
+With several accounts in one room, a skill for allies (Shielded, Depravity, Clarity...) reaches the living players in the cell, up to its captured target count, a healing skill heals them, and
+one player's debuff on a monster (less defense, less damage) counts for everybody who fights it. What an aura does comes from the packets of players who got it, else from the skill's text. The
+report's `Effects Between Players` section lists who got what from whom and what is not known.
+
 ### No network, no changes to your Skua files
 
 A simulated script cannot reach the network: web requests, sockets, DNS, ping and mail fail at once, as on a PC without internet. No program or link is opened (`Process.Start` returns null or false, without an error). The report lists all of these under "Blocked network calls" (API and host only). Files it writes, moves or deletes in the Skua/VibeSkua folders go to a temporary copy of that run; the real files are still read. Not covered: reflection, `dynamic` objects, native code and third-party DLLs a script references, so this protects against ordinary scripts, not against hostile ones.

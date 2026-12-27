@@ -101,7 +101,7 @@ public sealed partial class GameDataCatalog
     private MonsterEffect EffectOf(CapturedMonster monster, CapturedAuraStat aura)
     {
         var detail = Captured.CombatWorld?.Auras.GetValueOrDefault(aura.Name + "@monster");
-        var steps = _effectSteps.GetOrAdd(aura.Name, StepsOf);
+        var steps = StepsOf(aura.Name, "monster");
         var most = aura.IsStacking ? Math.Max(1, aura.MaxStacksObserved) : 1;
         // An aura that never came without a stack count starts with the lowest one seen (100 at once, for one).
         var first = 1;
@@ -197,7 +197,10 @@ public sealed partial class GameDataCatalog
         }
     }
 
-    private EffectSteps StepsOf(string aura)
+    /// <summary><paramref name="caster"/>: who put it on the player, as the collector names it ("self", "ally", "monster").</summary>
+    private EffectSteps StepsOf(string aura, string caster) => _effectSteps.GetOrAdd($"{aura}@{caster}", ReadSteps);
+
+    private EffectSteps ReadSteps(string aura)
     {
         var result = new EffectSteps();
         var rows = new SortedDictionary<(string Kind, int Stacks), AuraStatChange>();
@@ -205,7 +208,7 @@ public sealed partial class GameDataCatalog
             foreach (var (key, change) in world.StatChanges)
             {
                 var parts = key.Split('|');
-                if (parts.Length != 3 || !string.Equals(parts[0], aura + "@monster", StringComparison.OrdinalIgnoreCase) || parts[1] is not ("apply" or "stack") ||
+                if (parts.Length != 3 || !string.Equals(parts[0], aura, StringComparison.OrdinalIgnoreCase) || parts[1] is not ("apply" or "stack") ||
                     !int.TryParse(parts[2], out var stacks))
                     continue;
                 if (!rows.TryGetValue((parts[1], stacks), out var row))

@@ -32,6 +32,7 @@ public sealed class SimContext
         QuestRng = Stream(RngDomains.Quests);
         RoomRng = Stream(RngDomains.Rooms);
         ProcRng = Stream(RngDomains.Procs);
+        AllyRng = Stream(RngDomains.Allies);
         SkuaFlavor = skuaFlavor;
         clock.Context = this;
         Record = new RunRecorder(this);
@@ -71,6 +72,8 @@ public sealed class SimContext
     public Random RoomRng { get; }
     /// <summary>Class effect proc chances (spec <c>ProcChance</c> predicates), so procs never shift the combat rolls.</summary>
     public Random ProcRng { get; }
+    /// <summary>What the player's skills give other accounts and put on a monster for them, so his own luck never depends on company.</summary>
+    public Random AllyRng { get; }
     /// <summary>Class mechanics specs (data\aqw_class_specs.json or the snapshot copy); null when none is available.</summary>
     public SkuaSim.Core.Data.ClassSpecsFile? ClassSpecs { get; set; }
     /// <summary>Class name → category from the AQW Wiki class catalog (data\aqw_classes.json or the snapshot copy); null when none is available.</summary>
@@ -391,6 +394,8 @@ public static class RngDomains
     public const string Rooms = "rooms";
     /// <summary>Class effect procs (spec <c>ProcChance</c>), Phase 1 stage B3.</summary>
     public const string Procs = "procs";
+    /// <summary>Effects between players (World/SimWorld.PlayerEffects.cs).</summary>
+    public const string Allies = "allies";
     /// <summary>The script's own randomness: <c>Bot.Random</c> and each <c>new Random()</c> (suffixed with its creation number).</summary>
     public const string Script = "script";
 

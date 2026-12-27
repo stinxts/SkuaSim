@@ -134,7 +134,8 @@ public sealed partial class RunRecorder
     internal void AuraOn(AuraState on, AuraInstance aura, bool isNew, int stacksBefore, string owner, int ownerId)
     {
         if (isNew || aura.Stacks != stacksBefore)
-            Add(new RunEvent(RunEventKind.AuraOn) { Target = owner, TargetId = ownerId, SkillName = aura.Name, Quantity = aura.Stacks, UntilMs = aura.ExpiresMs ?? -1 });
+            Add(new RunEvent(RunEventKind.AuraOn) { Target = owner, TargetId = ownerId, SkillName = aura.Name, Quantity = aura.Stacks, UntilMs = aura.ExpiresMs ?? -1,
+                Reason = aura.Share switch { AuraShare.FromAlly => "from " + aura.Source, AuraShare.ForOthers => "for the other players", _ => null } });
         if (isNew)
             _auras.Add((on, aura, owner, ownerId));
         NextAuraEnd();
