@@ -415,7 +415,7 @@ The suite scenarios name `"dataSnapshot": "2026-11-24"`; on another machine crea
 
 ## Known Limitations
 
-- **Armies are half done.** A run can have [several accounts](#several-accounts-in-one-run) that share rooms and monsters, find each other and wait for each other, but buffs and heals for other players are not simulated yet.
+- **Armies are half done.** A run can have [several accounts](#several-accounts-in-one-run) that share rooms and monsters, find each other, wait for each other, and count each other's buffs, heals and debuffs. Heals over time for allies and stuns on monsters are not simulated yet.
 - **Fidelity follows the data.** Script logic bugs (loops, conditions, inventory/bank/quest accounting, purchase math) reproduce very well; anything not yet captured is synthesized and flagged. Exact server timing, Ultra boss choreography and Flash client quirks need later phases.
 - **Still estimated:** the XP/gold of monsters never measured (rule by level), quest reputation for quests never turned in while collecting, and the gold returned when selling (25 % of the shop price, flagged; AC items return nothing yet). AE resource boosts (Legion Token, Void Aura, Blood Gems…) are listed in the calendar but not simulated. Consumables (potions/elixirs/tonics/scrolls) are not captured.
 - **House items** are set in the scenario JSON (`"house": [...]`), like inventory and bank; the editor has no item lists yet.

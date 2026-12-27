@@ -21,6 +21,7 @@ public sealed partial class MeasuredClassDamage
     /// (<paramref name="Rest"/>, a share of the phase's DoT damage) stays with the hits.
     /// </para>
     /// Assumed: every damaging hit of the class leaves the same (the ticks do not name their skill), and all its DoTs last as long as the longest one.
+    /// A hit on a protected monster leaves ticks too: they deal nothing while its protector lives, and hurt it if the protector dies before they run out.
     /// </summary>
     public sealed record HitDot(double PerHit, int Ticks, double Rest, bool DurationKnown)
     {

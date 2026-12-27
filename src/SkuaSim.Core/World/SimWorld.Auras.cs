@@ -281,7 +281,7 @@ public sealed partial class SimWorld
                 Trace.Synthesize($"aura-aoe:{ctx.ClassName.ToLowerInvariant()}:{ctx.SkillName.ToLowerInvariant()}",
                     $"Class '{ctx.ClassName}', skill '{ctx.SkillName}': an effect on every enemy hit lands on the current target only (other monsters are not modelled as hit).");
                 return ctx.Target is { Alive: true } e ? e.Auras : null;
-            default: // allies: effects on other players are not simulated
+            default: // allies: SimWorld.PlayerEffects.cs brings them what the packets show
                 NotePartyEffect();
                 return null;
         }

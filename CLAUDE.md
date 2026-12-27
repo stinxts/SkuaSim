@@ -37,7 +37,7 @@ dotnet run --project src\SkuaSim.UI
   `skuasim class-kpm` prints the captured KPM and DPS per class (`Runtime/ClassKpmTable.cs`; shared kills left out). `skuasim class-accuracy --farm`
   compares the sampler's farm rooms with the simulator in KPM (`Runtime/ClassAccuracy.Farm.cs`), `--farm --hard` the hard boss. **Judge by `--own-healing`** (the class heals itself and can die,
   as in the real KPM; without it the room heals 100 % HP per second): farm 6.6 % median and 9.7 % mean error, 193 of 454 rooms too fast, 252 simulated deaths against about 235; hard 14.3 / 22.3 %.
-  `--out-of-sample` hides the compared room: farm 8.6 / 12.2 %, hard 15.4 / 27.2 %. Without `--own-healing` (before the healing stage, not measured again): 7.0 / 16.7 % and 14.3 / 23.2 % (data `data\reports\frozen-2026-12-24-solo`; deaths per 180 s,
+  `--out-of-sample` hides the compared room: farm 7.8 / 11.5 %, hard 15.5 / 27.0 %. Without `--own-healing` (before the healing stage, not measured again): 7.0 / 16.7 % and 14.3 / 23.2 % (data `data\reports\frozen-2026-12-24-solo`; deaths per 180 s,
   the real ones counted from the sampler's progress file because Collector 1.16.0 counted none).
   The kill delay (`World/SimWorld.KillDelay.cs`, 200 ms, on by default; `world.killDelayMs`, `--kill-delay`) is calibrated on these farm rooms with the solo respawn of 2.15 s: attacks and cooldowns stand still after the target dies. Recheck it after any change to pace or respawn.
   The solo part of SkuaSim is based on solo data, monsters included (user decision 2026-12-24): never calibrate it on totals that hold army fights.

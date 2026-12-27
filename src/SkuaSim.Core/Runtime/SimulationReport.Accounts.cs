@@ -60,7 +60,7 @@ public sealed partial class SimulationReport
         var sb = new StringBuilder();
         sb.AppendLine($"# SkuaSim Accounts: {Accounts!.Count + 1} accounts, `{Path.GetFileName(ScriptPath)}`");
         sb.AppendLine();
-        sb.AppendLine("> Every account runs its own copy of the script, on one clock. Accounts in the same room share its monsters and kills. Buffs or heals for other players are not simulated yet.");
+        sb.AppendLine("> Every account runs its own copy of the script, on one clock. Accounts in the same room share its monsters and kills. Buffs, heals and debuffs of one account count for the others; heals over time for allies and stuns on monsters are not simulated.");
         sb.AppendLine();
         sb.AppendLine("| # | Account | Class | Outcome | Time | Kills | KPM | Gold | XP | Deaths | Confidence |");
         sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|");
