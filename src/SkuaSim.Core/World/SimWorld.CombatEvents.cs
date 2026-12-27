@@ -266,6 +266,7 @@ public sealed partial class SimWorld
                 if (slot > 0)
                     ApplyMeasuredDot(measured, monster);
             }
+            ApplyHitDot(measured, monster);
             if (BossMechanics.ProtectorFor(MapName, monster, Map?.Monsters) is { } protector)
             {
                 damage = 0;

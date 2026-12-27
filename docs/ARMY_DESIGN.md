@@ -84,6 +84,9 @@ as `CoreBots.KillEscherion` does. "Same loop" uses the real choice, the same `Eq
   against 98 before (seeds 42, 1, 2) and 118-124 in the game. Seed 42 without one of them: 124 without StoneCrusher's `Resonance` (haste and crit +30 points, seen in packets), 139 without ArchPaladin's
   debuffs (`Commandment`, `Eminent`, `Divine`, the seals), 152 without `Shielded`, `Hymn of Light` and `Magnitude Mana`; only buffs 133, only debuffs 123. What makes the real group slower is open. The
   Dragon of Time alone is too fast at Escherion as well (table), and four of the six are of that class.
+- Part of both was the DoT: where monsters die, the class's average DoT damage came with every hit at once. Since 2026-12-27 every hit leaves ticks that end with the monster
+  (`MeasuredClassDamage.HitDot`, Core test 129), sized by the solo sampler data only. Hydra 131 / 130 / 130 (seeds 42, 1, 2; 158 / 157 / 158 without it), Escherion alone 103 / 101 / 101 (seeds 1, 2, 3; 136 / 135 / 133),
+  against 118-124 and 88-107 in the game. Escherion with 4 accounts was not measured again.
 - Escherion casts `Inverted` on the player (4 s, about every 22 s, seen 1,027 times): crit chance +0.25, crit multiplier -3.0, so for most classes a crit
   heals him. Wiki and captured `StatChanges` agree. Simulated since 2026-12-26 (Core test 127).
 - It does not explain the difference: fights of 4-9 s end before the first cast, in the game too (18,741 deaths, 26 casts on the collectors' characters). Kills are the same with

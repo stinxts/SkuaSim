@@ -82,6 +82,50 @@ public sealed partial class SimWorld
             "dot:" + monster.Name, () => MeasuredDotEvent(monster, dot, chain, map), CombatEventOrder.AuraTick + Math.Max(0, monster.MapID));
     }
 
+    /// <summary>A landed hit leaves its ticks on the monster; the first one starts the rounds.</summary>
+    private void ApplyHitDot(MeasuredClassDamage measured, SimMonster monster)
+    {
+        if (measured.HitTicks is not { } dot || !monster.Alive)
+            return;
+        var name = CurrentClass?.Name;
+        Trace.Synthesize($"dot-per-hit:{name?.ToLowerInvariant()}", $"Class '{name}': the captured ticks do not name their skill, so every landed hit leaves the same DoT, " +
+            $"{dot.Ticks} ticks in {dot.Ticks * MeasuredClassDamage.MeasuredDot.RoundMs / 1000} s{(dot.DurationKnown ? "" : " (assumed: no source tells how long it lasts)")}.");
+        var mine = monster.DotOf(Account);
+        var running = mine.Coming.Count > 0;
+        for (var i = 0; i < dot.Ticks; i++)
+        {
+            if (i == mine.Coming.Count)
+                mine.Coming.Add(0);
+            mine.Coming[i] += dot.PerHit / dot.Ticks;
+        }
+        if (running)
+            return;
+        var chain = ++mine.Chain;
+        var map = Map;
+        _ctx.Clock.Scheduler.ScheduleRecurring(Now + MeasuredClassDamage.MeasuredDot.RoundMs, MeasuredClassDamage.MeasuredDot.RoundMs,
+            "dot:" + monster.Name, () => HitDotEvent(monster, chain, map), CombatEventOrder.AuraTick + Math.Max(0, monster.MapID));
+    }
+
+    private bool HitDotEvent(SimMonster monster, long chain, SimMap? map)
+    {
+        lock (Sync)
+        {
+            var mine = monster.DotOf(Account);
+            if (chain != mine.Chain)
+                return false;
+            if (!monster.Alive || !Alive || Map != map || mine.Coming.Count == 0)
+            {
+                mine.Clear();
+                return false;
+            }
+            var damage = mine.Coming[0];
+            mine.Coming.RemoveAt(0);
+            AuraTicks++;
+            DealEffectDamage(monster, (int)Math.Round(damage * (CombatProfile?.GearBoosts.GetRaceMultiplier(monster.Race) ?? 1) * OutsideBuff(-1, monster).Damage));
+            return monster.Alive && chain == mine.Chain && mine.Coming.Count > 0;
+        }
+    }
+
     private bool MeasuredDotEvent(SimMonster monster, MeasuredClassDamage.MeasuredDot dot, long chain, SimMap? map)
     {
         lock (Sync)

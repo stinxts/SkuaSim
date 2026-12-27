@@ -112,7 +112,7 @@ public sealed partial class MeasuredClassDamage
 
     /// <summary>
     /// Weapon proc and DoT damage per direct use that deals damage to its target, for the DPS estimate only: the fight deals
-    /// <see cref="Procs"/> and <see cref="Dot"/> as events of their own.
+    /// <see cref="Procs"/> and <see cref="Dot"/> or <see cref="HitTicks"/> as events of their own.
     /// </summary>
     public required double ExtraPerHit { get; init; }
 
@@ -122,7 +122,10 @@ public sealed partial class MeasuredClassDamage
     /// <summary>The DoT ticks over time; null when the class has none or no bucket tells their rate.</summary>
     public required MeasuredDot? Dot { get; init; }
 
-    /// <summary>DoT damage per landed use while its rate is unknown (<see cref="Dot"/> null); 0 otherwise.</summary>
+    /// <summary>The DoT of a sampler phase with kills: every landed hit leaves ticks on its monster; null otherwise.</summary>
+    public required HitDot? HitTicks { get; init; }
+
+    /// <summary>DoT damage per landed use that no ticks over time explain (<see cref="Dot"/> null, and what <see cref="HitTicks"/> leaves over); 0 otherwise.</summary>
     public required double UntimedTicksPerHit { get; init; }
 
     /// <summary>
@@ -316,18 +319,21 @@ public sealed partial class MeasuredClassDamage
                 .Select(id => new Proc(id, set.Sum(c => c.Combat.ByActRef.GetValueOrDefault(id)?.Uses ?? 0) / landed,
                     Measure(set, id, characterPower, p => p.For(null, magic), critMultiplier, minUses: 1)))
                 .Where(p => p.PerHit > 0).ToList();
-            // A sampler phase with kills has its ticks per landed hit: how long its monsters lived is in them already. With the rate of
-            // the fight without kills the mean DPS error of the farm rooms was 22 instead of 15 % (96 rooms, 2026-12-23).
+            // A sampler phase with kills has its ticks per landed hit, which lack what deaths cut off: HitDot adds that back. With the rate of
+            // the fight without kills, at full strength from the start, the mean DPS error of the farm rooms was 22 instead of 15 % (96 rooms, 2026-12-23).
             var dot = ticks <= 0 || steady != null && !set.Any(c => WithoutKills(c.Combat)) ? null : MeasuredDot.Find(wider,
                 set.Select(c => (c.Combat, c.Power.For(null, magic))).ToList(),
                 killFree.Select(c => (c.Combat, c.Power.For(null, magic))).ToList(), characterPower.For(null, magic));
+            var hitTicks = dot != null || ticks <= 0 || steady == null ? null : HitDot.Find(wider,
+                set.Select(c => (c.Combat, c.Power.For(null, magic))).ToList(), killFree.Select(c => (c.Combat, c.Power.For(null, magic))).ToList(), slots, characterPower.For(null, magic));
             return new MeasuredClassDamage
             {
                 BySlot = slots,
                 ExtraPerHit = ticksPerHit + procs.Sum(p => p.PerHit * (p.Damage?.Expected ?? 0)),
                 Procs = procs,
                 Dot = dot,
-                UntimedTicksPerHit = dot == null ? ticksPerHit : 0,
+                HitTicks = hitTicks,
+                UntimedTicksPerHit = dot == null ? ticksPerHit * (hitTicks?.Rest ?? 1) : 0,
                 Sustain = ClassSustain.Find(captured, set, candidates, killFree, tier, characterPower, Source, magic, sampler),
                 // The haste is read from the same cooldown, so a wrong cooldown makes it wrong too.
                 Haste = autoInterval == null ? MeasureHaste(wider, hasteSources, tier, gearHaste, skills, paceSources) : null,

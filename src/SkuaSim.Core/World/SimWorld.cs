@@ -62,8 +62,12 @@ public sealed class SimMonster
         public long UntilMs { get; set; } = -1;
         public long Chain { get; set; }
 
+        /// <summary>The damage of the coming rounds, the next one first (<see cref="MeasuredClassDamage.HitDot"/>).</summary>
+        public List<double> Coming { get; } = [];
+
         public void Clear()
         {
+            Coming.Clear();
             UntilMs = -1;
             Chain++;
         }

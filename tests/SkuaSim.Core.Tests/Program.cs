@@ -192,6 +192,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "hitdot") // the DoT of phases with kills only (129)
+            {
+                HitDotTests.Run(installation, tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "killdelay") // the calibrated delay after a kill only (108)
             {
                 KillDelayTests.Run(installation, tempDir);
@@ -389,6 +395,7 @@ internal static class CoreTests
             ArmyTests.Run(installation, tempDir);
             MonsterEffectTests.Run(installation, tempDir);
             PlayerEffectTests.Run(installation, tempDir);
+            HitDotTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
