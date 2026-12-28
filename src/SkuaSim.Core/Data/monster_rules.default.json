@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "source": "Known without a recording; each rule names its source.",
+  "rules": [
+    {
+      "kind": "protected",
+      "map": "escherion",
+      "monster": "Escherion",
+      "protectors": [ "Staff of Inversion" ],
+      "damagePerHit": 0,
+      "source": "AQW boss mechanic: CoreBots.KillEscherion switches to the staff (MonMapID 2) while Escherion (MonMapID 3) is in combat"
+    }
+  ]
+}

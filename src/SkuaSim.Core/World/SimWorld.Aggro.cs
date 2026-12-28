@@ -36,12 +36,15 @@ public sealed partial class SimWorld
     {
         if (!Alive || !monster.Alive || _aggro.Contains(monster))
             return;
+        var starts = monster.Fighters.Count == 0;
         _aggro.Add(monster);
         SimRoom.Insert(monster.Fighters, this);
         monster.Engaged = true;
         _resting = false;
         UpdateCombatClock();
         StartMonsterAttacks(monster);
+        if (starts)
+            StartMonsterAuras(monster);
     }
 
     private void DropAggro(SimMonster monster)
@@ -80,6 +83,7 @@ public sealed partial class SimWorld
     {
         monster.ClearEffects();
         Record.AurasRemoved(monster.Auras);
+        TellAurasRemoved(monster);
     }
 
     /// <summary>The player moves away (cell, map) or logs out: no target, no auto attack, no aggro.</summary>

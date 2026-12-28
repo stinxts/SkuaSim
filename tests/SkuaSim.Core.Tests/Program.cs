@@ -43,6 +43,10 @@ if (args.Length >= 2 && args[0] == MonsterEffectTests.ChildArg)
 if (args.Length >= 2 && args[0] == PlayerEffectTests.ChildArg)
     return PlayerEffectTests.RunChild(installation, args[1]);
 
+// Child-process mode used by the determinism test of the monsters' own rules.
+if (args.Length >= 2 && args[0] == MonsterRuleTests.ChildArg)
+    return MonsterRuleTests.RunChild(installation, args[1]);
+
 // The tests compare with report texts, which are in English on every PC (tests 116 and 124 set other languages themselves).
 System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 return CoreTests.RunAll(installation);
@@ -195,6 +199,12 @@ internal static class CoreTests
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "hitdot") // the DoT of phases with kills only (129)
             {
                 HitDotTests.Run(installation, tempDir);
+                return 0;
+            }
+
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "monsterrules") // what monsters do for themselves only (130)
+            {
+                MonsterRuleTests.Run(installation, tempDir);
                 return 0;
             }
 
@@ -396,6 +406,7 @@ internal static class CoreTests
             MonsterEffectTests.Run(installation, tempDir);
             PlayerEffectTests.Run(installation, tempDir);
             HitDotTests.Run(installation, tempDir);
+            MonsterRuleTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");
@@ -4148,11 +4159,11 @@ internal static class CoreTests
         // Boss mechanic: Escherion takes no damage while the Staff of Inversion lives; a fought monster reports state 2.
         var staff = new SimMonster { MapID = 2, Name = "Staff of Inversion", Cell = "Boss", MaxHP = 1000, HP = 1000 };
         var escherion = new SimMonster { MapID = 3, Name = "Escherion", Cell = "Boss", MaxHP = 6000, HP = 6000, Engaged = true };
-        Assert(BossMechanics.ProtectorFor("escherion", escherion, new[] { staff, escherion }) == staff && escherion.State == 2,
+        var chaosLord = MonsterRuleCatalog.Default.Of("escherion", "Escherion");
+        Assert(chaosLord.ProtectorOf(escherion, new[] { staff, escherion }) == staff && escherion.State == 2,
             "Escherion must be protected by a living Staff of Inversion and report state 2 while fought");
         staff.HP = 0;
-        Assert(BossMechanics.ProtectorFor("escherion", escherion, new[] { staff, escherion }) == null &&
-               BossMechanics.ProtectorFor("otherMap", escherion, new[] { escherion }) == null, "No protection once the staff is dead or on other maps");
+        Assert(chaosLord.ProtectorOf(escherion, new[] { staff, escherion }) == null && !MonsterRuleCatalog.Default.Of("otherMap", "Escherion").Any, "No protection once the staff is dead or on other maps");
 
         // Complete equipment (default): empty Weapon/Helm/Cape slots get basic gear enhanced at the character's level;
         // when disabled only a weapon is ensured (AQW has no weaponless state).

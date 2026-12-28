@@ -32,6 +32,7 @@ public sealed partial class SimWorld
         public const long PlayerUpkeep = 1_000_000;
         public const long MonsterAttack = 2_000_000; // + MapID
         public const long MonsterEffect = 2_500_000; // + MapID, after the monster's attack
+        public const long MonsterAura = 2_700_000; // + MapID: what it puts on itself
         public const long PlayerEffect = 2_900_000; // + the caster's account: another player's buff or heal
         // The server's answer to an action (SimWorld.Latency.cs): before Skua's poll of the same millisecond, which already sees it.
         public const long ServerAnswer = 2_998_000;
@@ -39,6 +40,7 @@ public sealed partial class SimWorld
         // Skua's skill executor poll: before the auto attack of the same millisecond, so a rotation entry for slot 0 can
         // pass when the auto attack becomes ready (SimWorld.Cooldowns.cs, ExecutorPollEvent).
         public const long PlayerExecutor = 2_999_000;
+        public const long ReturnedDamage = 3_500_000; // what a monster gives back for a hit of the same millisecond
         // Aura ticks (DoT/HoT, OnTick effects; B3) after the player's sources of the same millisecond, + the aura's order.
         public const long AuraTick = 4_000_000;
         // Delayed class effects (B3).
@@ -142,18 +144,7 @@ public sealed partial class SimWorld
             var damage = (int)Math.Round(RollCombatDamageTick(target, out var isCrit) * perUse * AuraDamageMultiplier(target) * InventedHasteGain);
             isCrit &= damage != 0;
             AddAggro(target);
-            if (BossMechanics.ProtectorFor(MapName, target, Map?.Monsters) is { } protector)
-            {
-                // Boss invulnerable while its protector lives (e.g. Escherion while the Staff of Inversion is alive).
-                damage = 0;
-                if (_lastInvulnerableNote != target)
-                {
-                    _lastInvulnerableNote = target;
-                    Trace.World($"{target.Name} is invulnerable while {protector.Name} (MapID {protector.MapID}) is alive: no damage dealt.");
-                }
-            }
-            else if (_lastInvulnerableNote == target)
-                _lastInvulnerableNote = null;
+            damage = ThroughRules(target, damage, procs: null, tick: false, out var why);
 
             PlayerAttacks++;
             if (isCrit)
@@ -163,7 +154,7 @@ public sealed partial class SimWorld
             TotalDamageDealt += damage;
             _kpm.RecordHit(target, damage, Now);
             target.HP = Math.Max(0, target.HP - damage);
-            RecordHit(slot, target, damage, isCrit);
+            RecordHit(slot, target, damage, isCrit, why);
             ApplyCombatSustain(damage, perSecondHeal: false);
 
             if (target.HP <= 0)
@@ -267,24 +258,13 @@ public sealed partial class SimWorld
                     ApplyMeasuredDot(measured, monster);
             }
             ApplyHitDot(measured, monster);
-            if (BossMechanics.ProtectorFor(MapName, monster, Map?.Monsters) is { } protector)
-            {
-                damage = 0;
-                if (_lastInvulnerableNote != monster)
-                {
-                    _lastInvulnerableNote = monster;
-                    Trace.World($"{monster.Name} is invulnerable while {protector.Name} (MapID {protector.MapID}) is alive: no damage dealt.");
-                }
-            }
-            else if (_lastInvulnerableNote == monster)
-                _lastInvulnerableNote = null;
-
+            damage = ThroughRules(monster, damage, monster == target ? _procHits : null, tick: false, out var why);
             if (HealsMonster(slot, monster, damage))
                 continue;
             TotalDamageDealt += damage;
             _kpm.RecordHit(monster, damage, Now);
             monster.HP = Math.Max(0, monster.HP - damage);
-            RecordHit(slot, monster, damage, isCrit);
+            RecordHit(slot, monster, damage, isCrit, why);
             ShareDebuffs(slot, monster);
             ApplyCombatSustain(damage, perSecondHeal: false);
         }

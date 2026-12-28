@@ -17,6 +17,10 @@
     <ProjectReference Include="..\SkuaSim.Collector\SkuaSim.Collector.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Data\monster_rules.default.json" LogicalName="SkuaSim.Core.Data.monster_rules.default.json" />
+  </ItemGroup>
+
   <!-- Skua/VibeSkua assemblies are resolved at runtime from the installed client (see SkuaAssemblyResolver),
        so the simulator always runs against the exact API version the user has installed. -->
   <ItemGroup>

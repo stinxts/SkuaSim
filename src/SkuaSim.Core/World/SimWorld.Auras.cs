@@ -409,14 +409,12 @@ public sealed partial class SimWorld
     {
         if (!target.Alive)
             return;
-        if (BossMechanics.ProtectorFor(MapName, target, Map?.Monsters) != null)
-            damage = 0;
-        damage = Math.Max(0, damage);
+        damage = Math.Max(0, ThroughRules(target, damage, procs: null, tick: true, out var why));
         AuraTickDamage += damage;
         TotalDamageDealt += damage;
         _kpm.RecordHit(target, damage, Now);
         target.HP = Math.Max(0, target.HP - damage); // a tick gives no aggro by itself: no source says it does
-        RecordHit(-1, target, damage, crit: false, "damage over time");
+        RecordHit(-1, target, damage, crit: false, why == null ? "damage over time" : "damage over time, " + why);
         if (target.HP > 0)
             return;
         EndAttackOn(target);

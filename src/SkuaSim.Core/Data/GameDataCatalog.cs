@@ -51,12 +51,16 @@ public sealed partial class GameDataCatalog
     /// <summary>What the potions, elixirs, tonics and scrolls do.</summary>
     public UsableItemCatalog Usables => _usables.Value;
 
+    /// <summary>What monsters do for themselves (shields, protection by others): the embedded rules and the file next to gamedata.json.</summary>
+    public MonsterRuleCatalog MonsterRules { get; }
+
     private GameDataCatalog(GameDatabase captured, string? capturedPath, Dictionary<int, QuestData> quests, string? questDataPath)
     {
         Captured = captured;
         // The wiki file next to gamedata.json, read once when the data is loaded.
         var wiki = UsableItemWiki.TryLoad(capturedPath == null ? null : Path.Combine(Path.GetDirectoryName(capturedPath)!, UsableItemWiki.DefaultFileName));
         _usables = new(() => new UsableItemCatalog(captured, wiki));
+        MonsterRules = new(MonsterRulesFile.TryLoad(capturedPath == null ? null : Path.Combine(Path.GetDirectoryName(capturedPath)!, MonsterRulesFile.DefaultFileName)));
         CapturedPath = capturedPath;
         Quests = quests;
         QuestDataPath = questDataPath;

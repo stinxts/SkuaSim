@@ -46,6 +46,7 @@ public sealed partial class SimWorld
     {
         var buff = OutsideBuff(-1, monster);
         double damage = 0;
+        _procHits.Clear();
         foreach (var proc in measured.Procs)
             for (var n = RollCount(proc.PerHit); n > 0; n--)
             {
@@ -57,7 +58,9 @@ public sealed partial class SimWorld
                 if (proc.Id == "p4")
                     HealPlayer(CombatProfile.HealthVampHeal);
                 var isCrit = _ctx.CombatRng.NextDouble() < (source.CritChance > 0 ? source.CritChance + buff.CritChance : 0);
-                damage += (isCrit ? CritDamage(source, buff) : source.HitMean) * CoreStatRatings.RangeFactor(WeaponRangePercent, _ctx.CombatRng.NextDouble()) * race * buff.Damage * (isCrit ? buff.CritMean : 1);
+                var hit = (isCrit ? CritDamage(source, buff) : source.HitMean) * CoreStatRatings.RangeFactor(WeaponRangePercent, _ctx.CombatRng.NextDouble()) * race * buff.Damage * (isCrit ? buff.CritMean : 1);
+                _procHits.Add(hit);
+                damage += hit;
             }
         return (int)Math.Round(damage);
     }

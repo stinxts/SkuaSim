@@ -36,6 +36,7 @@ internal static partial class CliEntry
             "servers-show" => RunServersShow(rest, installation),
             "classes-update" => RunClassesUpdate(rest, installation),
             "items-update" => RunItemsUpdate(rest, installation),
+            "monster-rules-update" => RunMonsterRulesUpdate(rest, installation),
             "class-specs" => RunClassSpecs(rest, installation),
             "whatif" => RunWhatIf(rest, installation),
             "experiment" => RunExperiment(rest, installation),
@@ -138,6 +139,29 @@ internal static partial class CliEntry
         Console.WriteLine($"{result.Written} of {result.Wanted} actions written to {itemsPath}; {fetcher.RequestsMade} requests.");
         if (fetcher.StopReason != null)
             Console.WriteLine($"Stopped: {fetcher.StopReason}");
+        return 0;
+    }
+
+    /// <summary>Reads the Collector's fight recordings of this PC into data\monster_rules.json: shields, protection and returned damage of monsters. No network.</summary>
+    private static int RunMonsterRulesUpdate(string[] args, SkuaInstallation installation)
+    {
+        var folders = GetOptions(args, "--fights").Select(Path.GetFullPath).ToList();
+        if (folders.Count == 0)
+            folders.Add(Path.Combine(installation.UserDataDirectory, "SkuaSim", SkuaSim.Collector.Storage.FightRecordingStore.DirectoryName));
+        if (folders.FirstOrDefault(f => !Directory.Exists(f)) is { } missing)
+        {
+            Console.Error.WriteLine($"No fight recordings at '{missing}' (Collector 1.18 or newer writes them while you play).");
+            return 1;
+        }
+        var path = GetOption(args, "--out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(new SimulationRunner(installation).FindDefaultCalendarPath()))!, MonsterRulesFile.DefaultFileName);
+        var file = MonsterRulesReader.Read(folders, problem => Console.Error.WriteLine("  not read: " + problem));
+        file.Save(path);
+        foreach (var r in file.Rules)
+            Console.WriteLine($"  {r.Map} / {r.Monster}: {r.Kind}{(r.Aura != null ? $" '{r.Aura}'" : "")}{(r.Value > 0 ? $" {r.Value}" : "")}{(r.Protectors.Count > 0 ? $" by {string.Join(", ", r.Protectors)}" : "")}" +
+                              $" ({r.Evidence!.Fights} fights, {r.Evidence.Casts} casts, {r.Evidence.Hits} hits for it, {r.Evidence.Against} against){(r.IsAura && r.FirstMs == null ? ", when is not known" : "")}");
+        foreach (var d in file.Dropped)
+            Console.WriteLine("  too little evidence: " + d);
+        Console.WriteLine($"{file.Rules.Count} rules written to {path}; {file.Source}.");
         return 0;
     }
 
@@ -942,6 +966,8 @@ internal static partial class CliEntry
         Console.WriteLine("  skuasim items-update [--max-requests <n>] [--offline] [--gamedata <path>] [--items <path>] [--cache <dir>]");
         Console.WriteLine("                                 Build data\\aqw_items.json from AQW Wiki item pages: effects of potions and scrolls the");
         Console.WriteLine("                                 collected data does not tell (polite, cached, at most 50 requests)");
+        Console.WriteLine("  skuasim monster-rules-update [--fights <folder> ...] [--out <path>]   Read the Collector's fight recordings of this PC into data\\monster_rules.json:");
+        Console.WriteLine("                                 shields, invulnerability, returned damage of monsters and which one protects another (offline)");
         Console.WriteLine("  skuasim class-specs census [--classes <path>] [--out <path>] [--coverage <file.md>] [--no-parse] [--captured <names.txt> [--a4-queue <file.md>]]");
         Console.WriteLine("                                 List every class-page sentence by skill set in data\\aqw_class_specs.json (offline)");
         Console.WriteLine("  skuasim whatif <script.cs> --add \"Item\" [--add ...] [--scenario <file.json>] [--max-virtual-min <num>]   Compare a run with and without items (quest pets...)");
