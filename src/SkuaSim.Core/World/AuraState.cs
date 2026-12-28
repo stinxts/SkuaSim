@@ -47,6 +47,8 @@ public sealed class AuraInstance
     public bool Outside => Consumable != null || FromMonster || Share == AuraShare.FromAlly;
     /// <summary>Kept when the auras are cleared (death): the server's <c>persist</c> flag, seen on every tonic and elixir.</summary>
     public bool Persist { get; init; }
+    /// <summary>The damage a monster's shield still absorbs (SimWorld.MonsterRules.cs).</summary>
+    internal long ShieldLeft { get; set; }
     /// <summary>Id of the aura's running tick chain (a re-application keeps the chain, a new instance gets a new one).</summary>
     internal long TickChain { get; set; }
 

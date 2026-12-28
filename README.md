@@ -388,6 +388,19 @@ their measured time: stat changes (a mana cost of 51 times its size when silence
 action while stunned or turned to stone. `Bot.Self.Auras` and `ExtensionPacketReceived` show them. An effect whose meaning was never measured is there
 too, but changes nothing: the report's `Effects of Monsters on the Player` section lists the uses and what is not known.
 
+### What monsters do for themselves
+
+Some bosses put a shield on themselves, are invulnerable for a while, give damage back to whoever hits them, or take no damage while another monster lives (Escherion and
+his staff). SkuaSim simulates what the Collector's fight recordings on this PC prove. Read them again after new boss fights:
+
+```powershell
+dotnet run --project src\SkuaSim.Cli -- monster-rules-update
+```
+
+It works offline and writes `data\monster_rules.json`: one rule per monster and map with its numbers and how many fights and hits speak for and against it, no player
+names. Without that file only the built-in rule of Escherion is used. The report's `Auras Monsters Put on Themselves` section lists the casts and the damage absorbed or returned; an aura
+that no recording explains is shown there too and changes nothing. A new data snapshot takes the file with it; older snapshots have none.
+
 ### Effects between players
 
 With several accounts in one room, a skill for allies (Shielded, Depravity, Clarity...) reaches the living players in the cell, up to its captured target count, a healing skill heals them, and

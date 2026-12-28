@@ -55,6 +55,19 @@ public sealed class SimMonster
     internal long AttackChain { get; set; }
     internal bool Attacking { get; set; }
 
+    /// <summary>What it does for itself; null until somebody asked (SimWorld.MonsterRules.cs).</summary>
+    internal MonsterRuleSet? Rules { get; set; }
+
+    /// <summary>Grows when the last fighter is gone: what was scheduled for an older fight does nothing.</summary>
+    internal long FightNumber { get; private set; }
+
+    private Dictionary<MonsterRule, long>? _ruleTurns;
+    private long _lastRuleTurn;
+
+    /// <summary>The scheduled cast of a rule; an older one of the same rule does nothing any more.</summary>
+    internal long NextRuleTurn(MonsterRule rule) => (_ruleTurns ??= new(ReferenceEqualityComparer.Instance))[rule] = ++_lastRuleTurn;
+    internal bool IsRuleTurn(MonsterRule rule, long turn) => _ruleTurns?.GetValueOrDefault(rule) == turn;
+
     /// <summary>A captured class's DoT on this monster, until when, and its tick chain (SimWorld.MeasuredExtras.cs); gone when it dies.</summary>
     internal sealed class DotState
     {
@@ -91,6 +104,8 @@ public sealed class SimMonster
             return false;
         Engaged = Attacking = false;
         AttackChain++; // its scheduled attack stops by itself
+        FightNumber++;
+        _ruleTurns?.Clear();
         return true;
     }
 
@@ -1517,6 +1532,7 @@ public sealed partial class SimWorld
     {
         monster.HP = 0;
         monster.Deaths++;
+        EndProtectionBy(monster);
         CreditKill(monster, ShareKill(monster), killer: true);
     }
 
@@ -2770,6 +2786,7 @@ public sealed partial class SimWorld
                 SkillsRefusedForMana = SkillsRefusedForMana,
                 ConsumablesUsed = ConsumablesUsed,
                 MonsterEffects = MonsterEffects,
+                MonsterRuleUses = MonsterRuleUses,
                 PlayerEffects = PlayerEffects,
                 RestRequests = RestRequests,
                 RestCallsIgnored = RestCallsIgnored,
@@ -2877,6 +2894,7 @@ public sealed class WorldSnapshot
     public IReadOnlyList<ConsumableUse> ConsumablesUsed { get; init; } = [];
     /// <summary>The auras monsters put on the player, in the order of the first one.</summary>
     public IReadOnlyList<MonsterEffectUse> MonsterEffects { get; init; } = [];
+    public IReadOnlyList<MonsterRuleUse> MonsterRuleUses { get; init; } = [];
     /// <summary>The buffs and heals the player got from other accounts and his debuffs that count for them, in the order of the first one.</summary>
     public IReadOnlyList<PlayerEffectUse> PlayerEffects { get; init; } = [];
     /// <summary>Rest requests sent and Rest calls the client ignored (in combat, or within 2 s of the last request).</summary>

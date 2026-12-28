@@ -2,7 +2,7 @@ namespace SkuaSim.Core.World;
 
 /// <summary>
 /// Group PvP maps where a match is played against NPCs (Bludrut Brawl…): who counts for the reward and what a win pays.
-/// Kept as a small explicit table like <see cref="BossMechanics"/>; each rule names its source.
+/// Kept as a small explicit table; each rule names its source.
 /// </summary>
 public static class PvpMatchRules
 {

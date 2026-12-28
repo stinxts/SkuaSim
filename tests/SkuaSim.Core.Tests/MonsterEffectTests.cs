@@ -114,9 +114,9 @@ internal static class MonsterEffectTests
 
     // ---------------------------------------------------------------- fights
 
-    private sealed record Seen(long T, string Kind, int Actor, string Source, string Target, int Skill, string Name, long Amount, long Left, bool Crit, long Quantity, string Reason);
+    internal sealed record Seen(long T, string Kind, int Actor, string Source, string Target, int Skill, string Name, long Amount, long Left, bool Crit, long Quantity, string Reason);
 
-    private static SimulationReport Fight(SimulationRunner runner, string dir, string name, string monster, string body, out List<Seen> events, string? className = null, int hp = 500_000_000,
+    internal static SimulationReport Fight(SimulationRunner runner, string dir, string name, string monster, string body, out List<Seen> events, string? className = null, int hp = 500_000_000,
         Action<Scenario>? change = null, string data = "gamedata.json", Func<GameDatabase>? database = null)
     {
         var script = Path.Combine(dir, name + ".cs");
@@ -176,8 +176,8 @@ internal static class MonsterEffectTests
         return report;
     }
 
-    private static List<long> On(List<Seen> events, string aura) => events.Where(e => e.Kind == "auraOn" && e.Name == aura).Select(e => e.T).ToList();
-    private static List<long> Off(List<Seen> events, string aura) => events.Where(e => e.Kind == "auraOff" && e.Name == aura).Select(e => e.T).ToList();
+    internal static List<long> On(List<Seen> events, string aura) => events.Where(e => e.Kind == "auraOn" && e.Name == aura).Select(e => e.T).ToList();
+    internal static List<long> Off(List<Seen> events, string aura) => events.Where(e => e.Kind == "auraOff" && e.Name == aura).Select(e => e.T).ToList();
     private static string Log(SimulationReport r, string tag) => r.ScriptLogs.Select(l => l.Text).First(t => t.Contains(tag, StringComparison.Ordinal)) is var l ? l[(l.IndexOf(tag, StringComparison.Ordinal) + tag.Length)..].Trim() : "";
 
     /// <summary>The aura comes one interval after the fight starts and again every interval, stays for its time, and while it is on every crit heals; for a captured and for an uncaptured class.</summary>

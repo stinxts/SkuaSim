@@ -293,6 +293,16 @@ public sealed partial class SimulationReport
             sb.AppendLine();
         }
 
+        if (FinalState.MonsterRuleUses.Count > 0)
+        {
+            sb.AppendLine("## Auras Monsters Put on Themselves");
+            sb.AppendLine("| Monster | Aura | Times | Simulated effect | Damage absorbed or returned | Not known, not simulated |");
+            sb.AppendLine("|---|---|---|---|---|---|");
+            foreach (var use in FinalState.MonsterRuleUses)
+                sb.AppendLine($"| {use.Monster} | {use.Aura} | {use.Casts:N0} | {(use.Does.Length > 0 ? use.Does : "none")} | {(use.Amount > 0 ? use.Amount.ToString("N0") : "-")} | {(use.Unknown.Length > 0 ? use.Unknown : "-")} |");
+            sb.AppendLine();
+        }
+
         if (FinalState.PlayerEffects.Count > 0)
         {
             sb.AppendLine("## Effects Between Players");
