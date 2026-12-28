@@ -398,6 +398,18 @@ internal static class MonsterRuleTests
             Assert(Absorbed(under) == 200_000 && under.Select(h => h.Actor).Distinct().Count() == 2, $"One shield for both: {Absorbed(under)} by {under.Select(h => h.Actor).Distinct().Count()}");
         }
         Assert(new[] { r }.Concat(r.Accounts!.Select(a => a.Report)).Sum(a => a.FinalState.MonsterRuleUses.Sum(u => u.Amount)) == 600_000, "Each account's report counts what its own hits lost");
+
+        // Whoever kills it: an aura still on it ends with it, once in the record, also when another account wrote its beginning.
+        MonsterEffectTests.Fight(runner, dir, "Kills", "Warder", "bot.Sleep(1000); Hit(1, 90, 1, 2);", out events, hp: 600_000, change: s =>
+        {
+            s.Player.Username = "Aaone";
+            s.Player.MaxHealth = 10_000_000;
+            s.Accounts = [new() { Name = "Bbtwo" }];
+        });
+        var (begun, ended) = (MonsterEffectTests.On(events, "Thorns"), MonsterEffectTests.Off(events, "Thorns"));
+        var deaths = events.Where(e => e.Kind == "monsterDeath").Select(e => (e.T, e.Actor)).ToList();
+        Assert(ended.Count > 4 && deaths.Select(d => d.Actor).Distinct().Count() == 2 && begun.Count - ended.Count is 0 or 1 && ended.SequenceEqual(deaths.Select(d => d.T).Distinct()),
+            $"On {string.Join(" ", begun)}, off {string.Join(" ", ended)}, deaths {string.Join(" ", deaths)}");
     }
 
     private static void TestNothingWithout(SimulationRunner runner, string dir, string bare)
