@@ -285,8 +285,9 @@ public sealed partial class SimClock
             }
             if (ReferenceEquals(_turn, flow))
                 _turn = null; // stopping
+            // Before the lock opens: a waiting flow must not take the time spent in this turn for a main thread that has stopped.
+            LastAdvanceRealUtc = DateTime.UtcNow;
         }
-        LastAdvanceRealUtc = DateTime.UtcNow;
     }
 
     /// <summary>Flow thread: wait until the main thread gives this flow the turn (or it is detached / stopping).</summary>
@@ -332,7 +333,10 @@ public sealed partial class SimClock
             flow.Order = ++_flowOrder;
             _pendingFlows.Add(flow);
             if (ReferenceEquals(_turn, flow))
+            {
+                LastAdvanceRealUtc = DateTime.UtcNow; // as in RunFlowTurn: another waiting flow may get the lock before the main thread
                 _turn = null;
+            }
             Monitor.PulseAll(_gate);
         }
         using (cancellationToken.CanBeCanceled ? cancellationToken.Register(() => WakeFlowNow(flow)) : default)
@@ -411,7 +415,10 @@ public sealed partial class SimClock
         {
             _pendingFlows.Remove(flow);
             if (ReferenceEquals(_turn, flow))
+            {
+                LastAdvanceRealUtc = DateTime.UtcNow; // as in RunFlowTurn: another waiting flow may get the lock before the main thread
                 _turn = null;
+            }
             Monitor.PulseAll(_gate);
         }
     }
