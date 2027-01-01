@@ -10,7 +10,7 @@ Development runs as a team (main session = director, developer agents in `.claud
 ```powershell
 dotnet build SkuaSim.slnx                                   # must stay at 0 warnings / 0 errors
 dotnet run --project tests\SkuaSim.Collector.Tests          # ~10 s
-dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|coverage|livefile|army|rooms|meeting|monstereffects|playereffects|samplerclients|hitdot|monsterrules runs a subset
+dotnet run --project tests\SkuaSim.Core.Tests               # ~8 min alone (test 48 ~1.5 min); never two runs at once. SKUASIM_CORE_ONLY=sampler|samplerview|skills|specs|kpm|farm|range|ping|relic|killdelay|defense|healing|area|cbo|consumables|isolation|waits|wikiitems|record|experiment|hunt|coverage|livefile|army|rooms|meeting|monstereffects|playereffects|samplerclients|hitdot|monsterrules|rotations runs a subset
 dotnet run --project src\SkuaSim.Cli -- run "Story/Lair.cs" --scenario scenarios\farmerjoe_lv1_mage.json --max-virtual-min 600 --report out.md
 dotnet run --project src\SkuaSim.UI
 ```
@@ -56,6 +56,8 @@ dotnet run --project src\SkuaSim.UI
   filled `docs\BUG_REPORT_TEMPLATE.md` (`Runtime/BugReportWriter.cs`). Core test 26 runs that Skua script inside the
   simulator, so a change to it must keep compiling against the real Skua DLLs and must never write the character name
   or name-like script options.
+
+- `"rotations"` in a scenario (`Scenarios/Scenario.cs` `RotationSetup`, `World/SkillRotation.cs` `ScenarioRotations`) wins over Skua's rotations file for that class; a mistake ends the run. Core test 131.
 
 ## Layout
 

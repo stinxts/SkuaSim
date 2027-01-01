@@ -75,6 +75,12 @@ public sealed class Scenario
     /// <summary>An existing CBO file to start from (only read; relative to the scenario file). Exports store the values, not this path.</summary>
     public string? CboFile { get; set; }
 
+    /// <summary>
+    /// Skill rotations by class name, used instead of the class's entry in Skua's rotations file whenever the script loads that class's rotation
+    /// (any mode), e.g. to compare two rotations in an experiment. A rotation the script gives as text stays the script's own. Null = the file's.
+    /// </summary>
+    public Dictionary<string, RotationSetup>? Rotations { get; set; }
+
     /// <summary>Extra/override map definitions (used when the collector has no data for a map).</summary>
     public Dictionary<string, MapSetup> Maps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -228,6 +234,17 @@ public sealed class PlayerSetup
     public int InventorySlots { get; set; } = 200;
     public int BankSlots { get; set; } = 600;
     public int HouseSlots { get; set; } = 100;
+}
+
+/// <summary>A class's rotation in <see cref="Scenario.Rotations"/>, written as in Skua's Advanced Skills window.</summary>
+public sealed class RotationSetup
+{
+    /// <summary>Skua's rotation text, e.g. <c>4 | 2 H&lt;60% | 3 | 1</c>.</summary>
+    public string Skills { get; set; } = "";
+    /// <summary><c>UseIfAvailable</c> (default) or <c>WaitForCooldown</c>.</summary>
+    public string? UseMode { get; set; }
+    /// <summary>WaitForCooldown: how many looks a skill is waited for (Skua's skill timeout); null = no limit.</summary>
+    public int? Timeout { get; set; }
 }
 
 public sealed class LocationSetup

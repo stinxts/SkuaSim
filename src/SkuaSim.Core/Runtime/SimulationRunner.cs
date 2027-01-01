@@ -283,8 +283,11 @@ public sealed class SimulationRunner
         }
 
         List<Scenario>? accounts;
+        var unusable = "the scenario's rotations cannot be used";
         try
         {
+            World.ScenarioRotations.Read(scenario);
+            unusable = "the scenario's accounts cannot be used";
             accounts = AccountSetup.Expand(scenario);
         }
         catch (InvalidDataException ex)
@@ -295,7 +298,7 @@ public sealed class SimulationRunner
                 ScenarioName = scenario.Name,
                 Seed = seed,
                 Outcome = SimulationOutcome.ScriptException,
-                StopReason = "the scenario's accounts cannot be used",
+                StopReason = unusable,
                 ExceptionText = ex.Message,
                 CompileDuration = compileResult.Elapsed,
                 RealDuration = session.CurrentActiveRealDuration(null)
@@ -507,6 +510,7 @@ public sealed class SimulationRunner
         // Skill rotations: the snapshot's copies (never the live files), else the Skua data folder's.
         var advancedSkillsPaths = snapshot?.AdvancedSkillsPaths ?? options.AdvancedSkillsPaths ?? DefaultAdvancedSkillsPaths(_installation);
         ctx.AdvancedSkills = sharedData?.AdvancedSkills(advancedSkillsPaths, trace.Warn) ?? World.AdvancedSkillSets.Load(advancedSkillsPaths, trace.Warn);
+        ctx.ScenarioRotations = World.ScenarioRotations.Read(scenario);
 
         // Class mechanics specs (B3): the snapshot's copy (never the live file), else the given path, else data\.
         var classSpecsPath = snapshot?.ClassSpecsPath ?? options.ClassSpecsPath ??
@@ -697,6 +701,9 @@ public sealed class SimulationRunner
         // and cleanup code (ScriptStopping handlers) may start new ones that simply run free.
         clock.EndFlows();
         var ledToTheEnd = ctx.Record.Recent(); // before the script's cleanup adds its own events
+        if (account.Names == null) // with several accounts a rotation may be meant for another one
+            foreach (var name in ctx.ScenarioRotations.Unused)
+                trace.Warn($"The scenario's rotation for '{name}' was not used: the script never loaded the rotation of a class with that name.");
 
         try
         {

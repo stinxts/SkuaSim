@@ -351,6 +351,24 @@ does not have is an error, and so are two parts that set the same field. A run s
 - A line marked * rests on data the simulator made up; the report lists it.
 - `--jobs <n>` sets how many runs go at the same time (default: from the processors and the free memory). It changes the time, never the result. `--json <file>` saves the numbers.
 
+### Comparing rotations
+
+`"rotations"` in a scenario gives a class its own rotation, written as in Skua's Advanced Skills window. It takes the place of the class's entry in
+Skua's rotations file, in every mode, whenever the script loads that class's rotation. Vary it in an experiment to compare two of them:
+
+```json
+{ "name": "Rotation", "values": {
+    "file":   {},
+    "buff 1st": { "rotations": { "Void Highlord": { "skills": "4 | 2 | 3 | 1" } } },
+    "waiting":  { "rotations": { "Void Highlord": { "skills": "4 | 2 H<60% | 3 | 1", "useMode": "WaitForCooldown", "timeout": 100 } } } } }
+```
+
+- `useMode` is `UseIfAvailable` (default) or `WaitForCooldown`; `timeout` is Skua's skill timeout, the number of looks a skill is waited for (none: no limit).
+- A part that does not start with a skill slot from 0 to 5 ends the run with an error; Skua would skip it and use something else than you wrote.
+- A rotation that was never used, e.g. because the class name is misspelled, is a warning in the report (not in runs with several accounts).
+- A rotation the script gives as text (`Bot.Skills.StartAdvanced("1 | 2", ...)`) stays the script's own.
+- The comparison is only as good as the class's captured skills: without them the class deals invented damage, which the report says.
+
 ### What a result rests on, and what is missing
 
 Every report starts with one word for how far to trust it, with its rule: **high** (at least 90 % measured in every line), **low** (more than 25 %

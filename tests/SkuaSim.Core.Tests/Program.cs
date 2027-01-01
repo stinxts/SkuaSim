@@ -286,6 +286,12 @@ internal static class CoreTests
                 return 0;
             }
 
+            if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "rotations") // rotations given by the scenario only (131)
+            {
+                RotationTests.Run(installation, tempDir);
+                return 0;
+            }
+
             if (Environment.GetEnvironmentVariable("SKUASIM_CORE_ONLY") == "experiment") // experiments: patches, jobs, the search, failures, whatif (120)
             {
                 ExperimentTests.Run(installation, tempDir);
@@ -407,6 +413,7 @@ internal static class CoreTests
             PlayerEffectTests.Run(installation, tempDir);
             HitDotTests.Run(installation, tempDir);
             MonsterRuleTests.Run(installation, tempDir);
+            RotationTests.Run(installation, tempDir);
             TestAbandonedTempFolders();
 
             Console.WriteLine("All SkuaSim.Core tests passed successfully!");

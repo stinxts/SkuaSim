@@ -97,7 +97,7 @@ internal static class SkillExecutorTests
         Console.WriteLine($"   OK: in turn {wait[1]}/{wait[2]}, given up {given[1]}/{given[2]}, no limit {patient[1]}/{patient[2]}, over targets {over[1]} uses");
     }
 
-    private static GameDatabase Data(int firstCooldownMs, string? firstText)
+    internal static GameDatabase Data(int firstCooldownMs, string? firstText)
     {
         CapturedSkillUseStats Uses(long damage) => new() { Uses = 100, Results = 100, Hits = 100, HitDamageSum = 100 * damage };
         var cls = new CapturedClassProfile

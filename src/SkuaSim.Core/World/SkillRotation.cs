@@ -1,4 +1,5 @@
 using Newtonsoft.Json.Linq;
+using SkuaSim.Core.Scenarios;
 
 namespace SkuaSim.Core.World;
 
@@ -88,6 +89,55 @@ public sealed class SkillRotation
             SkillIds = entries.Select(e => e.SkillId).ToList(), Source = source, UseMode = useMode, SkillTimeout = skillTimeout,
             Rules = rules, HasRules = rules.Any(r => r[0].Kind != SkillRuleKind.None)
         };
+    }
+}
+
+/// <summary>The rotations a scenario gives (<see cref="Scenario.Rotations"/>), checked and read once per run.</summary>
+public sealed class ScenarioRotations
+{
+    private readonly Dictionary<string, SkillRotation> _byClass = new(StringComparer.OrdinalIgnoreCase);
+
+    public static ScenarioRotations None { get; } = new();
+
+    /// <summary>
+    /// Skua skips a part it cannot read and a class without a usable rotation gets the generic one. Here that would quietly compare something
+    /// else than what was written, so it is an error (<see cref="InvalidDataException"/>).
+    /// </summary>
+    public static ScenarioRotations Read(Scenario scenario)
+    {
+        if (scenario.Rotations is not { Count: > 0 } given)
+            return None;
+        var read = new ScenarioRotations();
+        foreach (var (name, setup) in given)
+        {
+            var where = $"The scenario's rotation for '{name}'";
+            var parts = (setup?.Skills ?? "").Split('|').Select(p => p.Trim()).ToList();
+            if (parts.FirstOrDefault(p => p.Length == 0 || p[0] is < '0' or > '5') is { } wrong)
+                throw new InvalidDataException($"{where}: every part between '|' starts with a skill slot from 0 to 5, not '{wrong}'.");
+            if (setup!.UseMode is { } mode && !UseModes.Contains(mode, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException($"{where}: \"useMode\" is {string.Join(" or ", UseModes)}, not '{mode}'.");
+            SkillRotation rotation;
+            try { rotation = SkillRotation.FromText(setup.Skills, $"scenario rotation for {name.Trim()}", setup.UseMode ?? UseModes[0], setup.Timeout ?? -1)!; }
+            catch (OverflowException) { throw new InvalidDataException($"{where} has a rule with a number that is too large."); }
+            if (!read._byClass.TryAdd(name.Trim(), rotation))
+                throw new InvalidDataException($"{where} is given twice.");
+        }
+        return read;
+    }
+
+    private static readonly string[] UseModes = ["UseIfAvailable", "WaitForCooldown"];
+
+    private readonly HashSet<string> _used = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The classes whose rotation the script never loaded, e.g. a misspelled name: the run used another rotation than the scenario seems to say.</summary>
+    public IEnumerable<string> Unused => _byClass.Keys.Where(name => !_used.Contains(name));
+
+    public SkillRotation? Find(string? className)
+    {
+        if (className == null || !_byClass.TryGetValue(className.Trim(), out var rotation))
+            return null;
+        _used.Add(className.Trim());
+        return rotation;
     }
 }
 
