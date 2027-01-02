@@ -52,6 +52,9 @@ public sealed class SkillRotation
     /// <summary>The rules of entry <paramref name="index"/> (<see cref="SkillUseRule.None"/> when it has none).</summary>
     public SkillUseRule[] RulesAt(int index) => index >= 0 && index < Rules.Count ? Rules[index] : [SkillUseRule.None];
 
+    /// <summary>Rules that do not do what they seem to say (<see cref="SkuaRuleText.Doubts"/>), for the report; the run follows Skua all the same.</summary>
+    public IReadOnlyList<string> Doubts { get; init; } = [];
+
     /// <summary>Skill 0 is in the rotation at all, with or without a rule.</summary>
     public bool UsesSlot0 => SkillIds.Contains(0);
 
@@ -87,7 +90,7 @@ public sealed class SkillRotation
         return new SkillRotation
         {
             SkillIds = entries.Select(e => e.SkillId).ToList(), Source = source, UseMode = useMode, SkillTimeout = skillTimeout,
-            Rules = rules, HasRules = rules.Any(r => r[0].Kind != SkillRuleKind.None)
+            Rules = rules, HasRules = rules.Any(r => r[0].Kind != SkillRuleKind.None), Doubts = SkuaRuleText.Doubts(skills)
         };
     }
 }

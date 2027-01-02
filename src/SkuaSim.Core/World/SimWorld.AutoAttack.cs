@@ -86,8 +86,13 @@ public sealed partial class SimWorld
             Rotation = rotation;
             ResetRotation(); // a new provider starts at the first entry
             Trace.Info($"Skill rotation loaded: {rotation.Describe()}.");
+            foreach (var doubt in rotation.Doubts)
+                if (_doubtsTold.Add(rotation.Source + doubt)) // a script may load the same rotation again and again
+                    Trace.Warn($"Skill rotation {rotation.Source}, {doubt}");
         }
     }
+
+    private readonly HashSet<string> _doubtsTold = new();
 
     /// <summary>Skua's Combat.CancelAutoAttack: stops the auto attack loop; the target stays selected.</summary>
     public void CancelAutoAttack()

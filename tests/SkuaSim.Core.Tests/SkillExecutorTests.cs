@@ -3,6 +3,7 @@ using SkuaSim.Collector.Models;
 using SkuaSim.Core.Hosting;
 using SkuaSim.Core.Runtime;
 using SkuaSim.Core.Scenarios;
+using SkuaSim.Core.World;
 
 /// <summary>
 /// 104. Skua's skill thread (World/SimWorld.Rules.cs): the rotation always advances, WaitForCooldown waits for a skill at most SkillTimeout
@@ -20,6 +21,7 @@ internal static class SkillExecutorTests
         Directory.CreateDirectory(dir);
 
         double damage = 0;
+        List<string> warnings = [];
         long[] Fight(string name, string mode, int timeout, string skills, int firstCooldownMs = 3000, int monsterHp = 100_000_000, string? firstText = null)
         {
             var script = Path.Combine(dir, name + ".cs");
@@ -66,6 +68,7 @@ internal static class SkillExecutorTests
             });
             Assert(report.FinalState != null, $"The {name} fight must finish: {report.ExceptionText}");
             damage = report.FinalState!.TotalDamageDealt;
+            warnings = report.Warnings.Select(w => w.Text).Where(w => w.StartsWith("Skill rotation")).ToList();
             return report.FinalState.SkillUses;
         }
 
@@ -93,6 +96,21 @@ internal static class SkillExecutorTests
         Assert(ratio is > 2.6 and < 3.2, $"107. The aura must let the skills hit three monsters, the auto attack one: {ratio:0.00} times the damage");
         Fight("AllyText", "UseIfAvailable", 100, Rotation, firstText: "For 20 seconds, Flame of Citrinitas can target up to 6 allies.");
         Assert(damage == singleDamage, "107. A text about allies must not add targets");
+
+        // 104. Rules that read differently than they look are told once; the fight itself follows Skua.
+        Assert(warnings.Count == 0, "An ordinary rotation has nothing to tell: " + string.Join("\n", warnings));
+        var always = Fight("AlwaysTrue", "UseIfAvailable", 100, """{ "skillId": 1, "rules": [ { "type": "Aura", "auraName": "Nobody", "value": 0, "comparison": "greater" } ] }, { "skillId": 2 }""");
+        Assert(always.SequenceEqual(single) && warnings.Single().Contains("'more than 0 stacks' of 'nobody' is always true"), $"The rule changes nothing and is told once: {string.Join("/", always)} {string.Join("\n", warnings)}");
+        // The word right after an aura check is taken for TARGET/SELF: another rule there is lost, whatever it is.
+        void Lost(string rotation, string part) => Assert(SkuaRuleText.Doubts(rotation).Count(d => d.Contains($"does not read '{part}'")) == 1, $"{rotation}: '{part}' is lost");
+        Lost("4 A>\"Flux\" 1 A<\"Dark Form\" 0 TARGET | 2", "A<\"Dark Form\"");
+        Lost("4 A>\"Flux\" 1 A<\"Flux\" 3", "A<\"Flux\"");
+        Lost("4 A>\"Flux\" 1 H<60%", "H<60%");
+        Lost("4 MA>\"Flux\" 1 MA<\"Form\" 2", "MA<\"Form\"");
+        Assert(SkuaRuleText.ParseSkills("4 A>\"Flux\" 1 H<60%").Single().Rules.Length == 1 && SkuaRuleText.ParseSkills("4 H<60% A>\"Flux\" 1").Single().Rules.Length == 2, "The advice is right: the other rule goes first");
+        Assert(SkuaRuleText.Doubts("4 A> \"Flux\" 1").Single().Contains("check of 'Flux'"), "A space before the name loses the check");
+        foreach (var fine in new[] { "4 MA>\"Flux\" 1& MA<\"Form\" 0 TARGET", "1 A<\"Form\" 0 TARGET S", "1 A<\"Form\" 0S", "1 A<\"Form\" 0 TARGETS", "1 A<\"Form\" 0 SELF", "2 H<60% M>20#", "2 H<60% A>\"Flux\" 1", "3 WW1000", "0", "4 A>\"Flux\" 1 TARGET A<\"Form\" 0", "4 A>\"The \\\"One\\\"\" 1", "4 MA>\"Flux\" 2: MA>\"Form\" 1 S" })
+            Assert(SkuaRuleText.Doubts(fine).Count == 0, $"{fine} is read in full: " + string.Join("\n", SkuaRuleText.Doubts(fine)));
 
         Console.WriteLine($"   OK: in turn {wait[1]}/{wait[2]}, given up {given[1]}/{given[2]}, no limit {patient[1]}/{patient[2]}, over targets {over[1]} uses");
     }

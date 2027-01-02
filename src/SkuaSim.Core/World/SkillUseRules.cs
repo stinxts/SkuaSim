@@ -48,6 +48,41 @@ public static class SkuaRuleText
         return result;
     }
 
+    /// <summary>An aura check as a person writes it: A or MA, a comparison, the name in quotes, the stacks; then the word right after it, with what belongs to it.</summary>
+    private static readonly System.Text.RegularExpressions.Regex WrittenCheck = new(
+        "m?a\\s*[<>]?\\s*\"(?<name>(?:\\\\\"|[^\"])*)\" *[\\d.]* *(?<next>(?<word>[a-z]+)(?:[<>]?\"[^\"]*\"|\\S*))?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Rules that read differently than they look. Skua's comparisons include the value, so "more than 0 stacks" is always true; and the word right
+    /// after an aura check is taken for TARGET/SELF, which swallows the start of another rule (<c>A&gt;"x" 1 A&lt;"y" 0</c>, <c>A&gt;"x" 1 H&lt;60%</c>).
+    /// </summary>
+    public static List<string> Doubts(string skills)
+    {
+        var doubts = new List<string>();
+        var number = 0;
+        foreach (var raw in skills.Split('|'))
+        {
+            var text = raw.Trim();
+            if (text.Length == 0 || !char.IsAsciiDigit(text[0]))
+                continue;
+            number++;
+            var read = text.Length <= 1 ? [] : ParseUseRule(text[1..].ToLowerInvariant()).SelectMany(r => r.AuraChecks).ToList();
+            foreach (System.Text.RegularExpressions.Match written in WrittenCheck.Matches(text))
+            {
+                var name = written.Groups["name"].Value.Replace("\\\"", "\"").Trim();
+                if (name.Length > 0 && !read.Any(c => c.AuraName.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                    doubts.Add($"entry {number} ({text}): Skua does not read the check of '{name}'. The name in quotes follows right after < or >, without a space.");
+                var word = written.Groups["word"].Value.ToLowerInvariant();
+                if (word is not ("" or "s" or "self" or "selfs") && !word.Contains("target")) // a last S marks a skip rule
+                    doubts.Add($"entry {number} ({text}): Skua does not read '{written.Groups["next"].Value}', because it takes the word right after an aura check for TARGET or SELF. " +
+                        "Two aura checks are written as a list, e.g. MA>\"X\" 1& MA<\"Y\" 0; other rules go before the aura check.");
+            }
+            foreach (var check in read.Where(c => c is { Greater: true, StackCount: <= 0 }))
+                doubts.Add($"entry {number} ({text}): 'more than 0 stacks' of '{check.AuraName}' is always true, because Skua's comparisons include the number. Write 1 for \"the aura is up\".");
+        }
+        return doubts;
+    }
+
     /// <summary><see cref="FromJson(JArray)"/> for the JSON text of a <c>skills</c> array.</summary>
     public static string FromJsonText(string skillsJson) => FromJson(JArray.Parse(skillsJson));
 
