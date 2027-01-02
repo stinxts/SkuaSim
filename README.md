@@ -200,8 +200,8 @@ SkuaSim/
 │   ├── SkuaSim.UI/                 # Avalonia 12 desktop application
 │   └── SkuaSim.Cli/                # Headless CLI executable (skuasim)
 ├── tests/
-│   ├── SkuaSim.Collector.Tests/    # Parsing (incl. real anonymized packets), privacy, merge, schema v2 (9 suites)
-│   └── SkuaSim.Core.Tests/         # Compilation, determinism (incl. cross-process), stats, boosts, stall detector, drops (27 suites)
+│   ├── SkuaSim.Collector.Tests/    # Parsing (incl. real anonymized packets), privacy, merge, schema (49 numbered tests)
+│   └── SkuaSim.Core.Tests/         # Compilation, determinism (incl. cross-process), stats, boosts, stall detector, drops, armies (130 numbered tests)
 ├── tools/skua/                     # Skua scripts to run in Skua/VibeSkua (SkuaSim_Diagnostic.cs: bug-report diagnostic file; SkuaSim_SkillRange.cs: measures each skill's real range)
 ├── docs/                           # BUG_REPORT_TEMPLATE.md, COLLECTOR_TESTERS.md
 ├── scenarios/                      # Ready-to-use JSON scenarios (starter, leveling, dailies, VHL farm, Forge unlocks, ...)
@@ -317,7 +317,7 @@ change the result, and is byte-identical for the same script, scenario, seed and
   scenario's `world.lockedZoneMaps`). Groups hold up to 5 and change nothing about kills or drops. The `aggroMon` packet draws the named monsters of any cell onto the account that sent it.
 - **Waiting for each other works:** `WaitForParty` with Butler, `WaitForArmy`, `CheckArmyProgress` and the like. Files the accounts write have the run's virtual time, and named mutexes, events and
   semaphores belong to the run, so nothing carries over to the next one or to a Skua that is open.
-- **Not simulated yet:** buffs or heals for other players (they act on their owner only).
+- **Buffs, heals and debuffs count for the others** ([Effects between players](#effects-between-players)). Not simulated yet: heals over time and mana for allies, stuns on monsters.
 - The run ends when all accounts have ended. An account that fails, stalls or stops does not end the others.
 - The report starts with a table of the accounts, one of the rooms (accounts, kills, KPM, drops) and what had to be assumed about them ([docs/ROOM_RULES.md](docs/ROOM_RULES.md)), then the main account's report, then a short section for each other account.
 - Exit code: `0` only when no account ended with a script exception or a stall; else that of the first account that did, and the report names all of them. Asserts decide
@@ -430,7 +430,7 @@ The suite scenarios name `"dataSnapshot": "2026-11-24"`; on another machine crea
 
 - **Armies are half done.** A run can have [several accounts](#several-accounts-in-one-run) that share rooms and monsters, find each other, wait for each other, and count each other's buffs, heals and debuffs. Heals over time for allies and stuns on monsters are not simulated yet.
 - **Fidelity follows the data.** Script logic bugs (loops, conditions, inventory/bank/quest accounting, purchase math) reproduce very well; anything not yet captured is synthesized and flagged. Exact server timing, Ultra boss choreography and Flash client quirks need later phases.
-- **Still estimated:** the XP/gold of monsters never measured (rule by level), quest reputation for quests never turned in while collecting, and the gold returned when selling (25 % of the shop price, flagged; AC items return nothing yet). AE resource boosts (Legion Token, Void Aura, Blood Gems…) are listed in the calendar but not simulated. Consumables (potions/elixirs/tonics/scrolls) are not captured.
+- **Still estimated:** the XP/gold of monsters never measured (rule by level), quest reputation for quests never turned in while collecting, and the gold returned when selling (25 % of the shop price, flagged; AC items return nothing yet). AE resource boosts (Legion Token, Void Aura, Blood Gems…) are listed in the calendar but not simulated. Consumables whose effect no source tells are reported, not simulated ([Potions, elixirs, tonics and scrolls](#potions-elixirs-tonics-and-scrolls)).
 - **House items** are set in the scenario JSON (`"house": [...]`), like inventory and bank; the editor has no item lists yet.
 - **Equipment:** with `player.completeEquipment` (default on) empty Weapon/Helm/Cape slots get basic gear enhanced at the starting level (flagged); it is not re-enhanced while a run levels up. A weapon is always equipped.
 - **Legacy drop data:** data collected before schema v2 may still contain some quest rewards counted as drops (they cannot be separated reliably), and permanent quest items keep a diluted all-kills rate until re-measured.
