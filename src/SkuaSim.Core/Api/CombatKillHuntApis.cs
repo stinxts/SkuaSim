@@ -634,7 +634,7 @@ public sealed class SkillsApi : ApiBase
         }
         var rotation = string.Equals(className?.Trim(), "generic", StringComparison.OrdinalIgnoreCase)
             ? SkillRotation.Generic("class name \"generic\"")
-            : Ctx.AdvancedSkills.Find(className, mode);
+            : Ctx.ScenarioRotations.Find(className) ?? Ctx.AdvancedSkills.Find(className, mode);
         if (rotation == null && !string.Equals(className?.Trim(), "generic", StringComparison.OrdinalIgnoreCase) &&
             ClassClones.FindRotation(Ctx.AdvancedSkills, Ctx.ClassCatalog, className, mode) is { } fromClone)
         {
