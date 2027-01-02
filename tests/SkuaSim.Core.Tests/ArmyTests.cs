@@ -44,6 +44,7 @@ internal static class ArmyTests
         TestSameAsAlone(runner, dir);
         TestEndings(runner, dir);
         TestBlocked(runner, dir);
+        TestLongTurn(runner, dir);
         TestStartDelay(runner, dir);
         TestSession(runner, dir);
         TestProcesses(runner, dir);
@@ -326,6 +327,25 @@ internal static class ArmyTests
 
         var bad = runner.Run(Setup(dir, "ArmyBad", "bot.Log(\"x\");", Named("Aaone")));
         Assert(bad.Outcome == SimulationOutcome.ScriptException && bad.ExceptionText!.Contains("Aaone") && bad.ScriptLogs.Count == 0, Log(bad));
+    }
+
+    // A pool thread is outside the turn order. It waits on while a task has a turn of more than 2 s of real time: the clock stands still, but the script is not stuck.
+    private static void TestLongTurn(SimulationRunner runner, string dir)
+    {
+        var r = runner.Run(Setup(dir, "LongTurn", """
+            var real = new ManualResetEventSlim(false); // its waits take real time
+            var waiting = new ManualResetEventSlim(false);
+            double woke = -1;
+            ThreadPool.QueueUserWorkItem(_ => { waiting.Set(); Thread.Sleep(1000); woke = (DateTime.Now - Start).TotalMilliseconds; });
+            waiting.Wait(5000);
+            real.Wait(200);
+            _ = Task.Run(() => { for (int i = 0; i < 16; i++) { real.Wait(200); _ = bot.Player.Gold; } });
+            Thread.Sleep(5000);
+            real.Wait(500);
+            bot.Log($"late={woke >= 1000}");
+            """, null));
+        Assert(r.Outcome == SimulationOutcome.Completed && Said(r, "late") == "True" && r.CutByRealTime == null && r.Warnings.Count == 0, Log(r) + r.CutByRealTime);
+        Console.WriteLine("   OK: a pool thread waits through a long turn of a task");
     }
 
     // A task that blocks on something outside the simulator leaves the turn order after 2 s, as in a run of one account; the others are not harmed.

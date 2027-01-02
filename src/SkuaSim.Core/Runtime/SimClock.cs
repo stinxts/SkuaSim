@@ -448,7 +448,8 @@ public sealed partial class SimClock : SkuaSim.Runtime.ISimTimeSource
                 Monitor.Wait(_gate, 20);
                 var now = DateTime.UtcNow;
                 var pausedDelta = TotalPausedMs - startPausedMs;
-                if (!_paused && HasTurn &&
+                // A task that has the turn keeps the clock still as well; RunFlowTurn ends that by itself when the task is blocked.
+                if (_turn == null && !_paused && HasTurn &&
                     (now - LastAdvanceRealUtc).TotalSeconds > FlowDetachRealSeconds * RealTimePatience &&
                     (now - realStart).TotalMilliseconds - pausedDelta > FlowDetachRealSeconds * RealTimePatience * 1000)
                 {
